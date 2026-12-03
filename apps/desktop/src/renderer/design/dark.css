@@ -1,0 +1,193 @@
+:root[data-color-scheme='dark'] {
+  color-scheme: dark;
+  --canvas: #1c1c1c;
+  --sidebar: #1c1c1c;
+  --sidebar-selected: #2e2e2e;
+  --keyboard-wash: rgb(255 255 255 / 12%);
+  --workspace-paper: #181818;
+  --surface: #242424;
+  --surface-soft: #292929;
+  --surface-sunken: #2e2e2e;
+  --panel: #202020;
+  --composer-surface: #363636;
+  --user-bubble: #2e2e2e;
+  --line: #2b2b2b;
+  --line-strong: #474747;
+  --text: #ffffff;
+  --text-secondary: #bcbcbc;
+  --text-muted: #a2a2a2;
+  --text-faint: #909090;
+  --text-inverse: #171717;
+  --accent: #8ab8ff;
+  --accent-strong: #a3c7ff;
+  --accent-soft: #303030;
+  --positive: #8ed1a0;
+  --positive-soft: #233a2d;
+  --warning: #e5bc82;
+  --warning-soft: #3c3023;
+  --danger: #f1a09a;
+  --danger-soft: #41282b;
+  --diff-add: #9cdab0;
+  --diff-remove: #eeadaa;
+  --diff-add-bg: #25392b;
+  --diff-remove-bg: #422a2b;
+  --muted: var(--text-secondary);
+  --faint: var(--text-muted);
+  --hover: var(--surface-soft);
+  background: var(--canvas);
+  color: var(--text);
+}
+:root[data-color-scheme='dark'][data-appearance='paper'] {
+  --text: #eee8dc;
+  --text-secondary: #c7bdae;
+  --text-muted: #aba192;
+  --text-faint: #958b7e;
+  --text-inverse: #281a12;
+  --accent: #edb48c;
+  --accent-strong: #f5c39e;
+}
+
+:root[data-color-scheme='dark'] :is(.app-shell, .desktop-titlebar, .app-rail) {
+  background: var(--canvas);
+}
+:root[data-color-scheme='dark'] .sidebar {
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+:root[data-color-scheme='dark']
+  :is(.conversation-row.selected, .project-row.selected, .settings-nav-group > button.selected) {
+  background: var(--surface-sunken);
+}
+:root[data-color-scheme='dark'] .chat-composer {
+  background: var(--composer-surface);
+  border-color: var(--line-strong);
+}
+:root[data-color-scheme='dark'] :is(.workspace, .settings-page, .welcome-workspace) {
+  background: var(--workspace-paper);
+  color: var(--text);
+}
+:root[data-color-scheme='dark']
+  :is(
+    .breadcrumb,
+    .welcome-center h1,
+    .settings-nav-group > button,
+    .composer-mic,
+    .project-picker-trigger,
+    .composer-option-trigger,
+    .welcome-environment-chip,
+    .brand
+  ) {
+  color: var(--text);
+}
+:root[data-color-scheme='dark'] :is(.settings-search, .welcome-environment) {
+  background: var(--surface-soft);
+  border-color: var(--line);
+  color: var(--text);
+}
+:root[data-color-scheme='dark']
+  :is(
+    .composer-popover,
+    .message-more > div,
+    .rail-more > div,
+    .mode-menu-panel,
+    .profile-popover,
+    .window-menu > div,
+    .conversation-menu > div,
+    .sidebar-menu > [popover],
+    .dock-panel,
+    .dock-panel-header,
+    .project-picker-panel,
+    .skip-link
+  ) {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--line-strong);
+}
+:root[data-color-scheme='dark']
+  :is(
+    .icon-button,
+    .composer-menu-caption,
+    .composer-menu-note,
+    .welcome-environment-gear,
+    .settings-row-copy p,
+    .settings-section-heading p
+  ) {
+  color: var(--text-secondary);
+}
+:root[data-color-scheme='dark']
+  :is(
+    .composer-popover button,
+    .mode-menu-option-copy,
+    .desktop-menu-popup button,
+    .profile-popover button,
+    .permission-menu-copy
+  )
+  strong,
+:root[data-color-scheme='dark']
+  .composer-popover
+  .permission-menu-item
+  > :is(.permission-menu-icon, .permission-menu-check) {
+  color: var(--text);
+}
+:root[data-color-scheme='dark'] .composer-popover .permission-menu-copy > span {
+  color: var(--text-secondary);
+}
+:root[data-color-scheme='dark']
+  .composer-popover
+  :is(.permission-menu-full, .is-danger)
+  :is(strong, .permission-menu-icon) {
+  color: var(--warning);
+}
+:root[data-color-scheme='dark']
+  :is(
+    .composer-mic,
+    .composer-option-trigger,
+    .settings-nav-group > button,
+    .composer-popover button,
+    .profile-popover button,
+    .desktop-menu-popup button,
+    .message-more button
+  ):hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface-sunken);
+}
+:root[data-color-scheme='dark'] :is(.composer-menu-divider, .profile-divider) {
+  background: var(--line);
+}
+:root[data-color-scheme='dark'] .composer-send:disabled {
+  background: var(--surface-sunken);
+  color: var(--text-faint);
+}
+:root[data-color-scheme='dark'] :is(.chat-content a, .search-group-more button) {
+  color: var(--accent-strong);
+}
+:root[data-color-scheme='dark'] .chat-message .chat-content :not(pre) > code {
+  background: var(--surface-sunken);
+  color: var(--text);
+}
+:root[data-color-scheme='dark'] .chat-content blockquote {
+  color: var(--text-secondary);
+  border-color: var(--line-strong);
+}
+:root[data-color-scheme='dark'] .code-token.is-string {
+  color: var(--positive);
+}
+:root[data-color-scheme='dark'] .code-token.is-variable {
+  color: #c9adf2;
+}
+:root[data-color-scheme='dark'] :is(.code-token.is-comment, .code-block-copy) {
+  color: var(--text-secondary);
+}
+:root[data-color-scheme='dark']
+  :is(
+    input:not([type='checkbox'], [type='radio'], [type='range'], [type='color']),
+    select,
+    textarea
+  ) {
+  background-color: var(--surface);
+  color: var(--text);
+  border-color: var(--line-strong);
+}
+:root[data-color-scheme='dark']
+  :is(.chat-composer textarea, .search-palette-input-row input, .settings-search input) {
+  background: transparent;
+}

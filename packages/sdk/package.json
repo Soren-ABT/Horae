@@ -1,0 +1,33 @@
+{
+  "name": "@horae/sdk",
+  "version": "0.0.1",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/sdk/src/index.d.ts",
+      "import": "./dist/sdk/src/index.js"
+    }
+  },
+  "files": [
+    "dist/sdk/src/*.js",
+    "dist/sdk/src/*.d.ts",
+    "dist/contracts/src/*.d.ts",
+    "dist/contracts/src/session-bundle-format.js",
+    "dist/contracts/src/session-api.js",
+    "dist/contracts/src/protocol-primitives.js",
+    "dist/contracts/src/session-stream.js"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepack": "pnpm run build"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@horae/contracts": "workspace:*"
+  }
+}

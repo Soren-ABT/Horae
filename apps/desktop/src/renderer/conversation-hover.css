@@ -1,0 +1,134 @@
+.conversation-row [interestfor] {
+  interest-delay-start: 450ms;
+  interest-delay-end: 80ms;
+}
+.conversation-preview,
+.conversation-action-tip {
+  position: fixed;
+  inset: auto;
+  position-visibility: anchors-visible;
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+}
+.conversation-preview {
+  position-area: right span-bottom;
+  align-self: start;
+  position-try-fallbacks:
+    flip-block,
+    flip-inline,
+    flip-block flip-inline,
+    --chat-preview-below;
+  box-sizing: border-box;
+  width: min(318px, 90vw);
+  max-height: min(24rem, 80vh);
+  overflow-y: auto;
+  margin: 0 5px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  color: var(--text-secondary);
+  background: var(--surface);
+  box-shadow: var(--shadow-menu);
+}
+@position-try --chat-preview-below {
+  position-area: bottom span-right;
+  justify-self: start;
+}
+.conversation-preview:popover-open {
+  display: grid;
+  gap: 6px;
+}
+.conversation-preview header,
+.conversation-preview > div {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+}
+.conversation-preview strong,
+.conversation-preview > div span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.conversation-preview strong {
+  flex: 1;
+  color: var(--text);
+  font-weight: 600;
+  text-wrap: balance;
+}
+.conversation-preview svg {
+  flex: none;
+  align-self: center;
+}
+.conversation-preview time {
+  flex: none;
+  font-size: var(--text-xs);
+}
+.conversation-quick-actions {
+  position: absolute;
+  inset-inline-end: 3px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  pointer-events: none;
+}
+.conversation-row:is(:hover, :has(:focus-visible, .conversation-preview:popover-open))
+  > .conversation-quick-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+.conversation-quick-action {
+  display: grid;
+  place-items: center;
+  width: 25px;
+  height: 26px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+}
+.conversation-quick-action:is(:hover, :focus-visible) {
+  color: var(--text);
+  background-color: color-mix(in srgb, var(--text) 8%, transparent);
+}
+.conversation-action-tip {
+  position-area: top;
+  position-try-fallbacks: flip-block;
+  margin: 4px 0;
+  padding: 5px 11px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  color: var(--surface);
+  background: var(--text);
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: var(--shadow-menu);
+}
+@media (any-pointer: fine) {
+  .sidebar .conversation-row:has(.conversation-quick-actions) .sidebar-menu-trigger {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .sidebar
+    .conversation-row:has(.conversation-quick-actions):is(:hover, :has(:focus-visible))
+    > .conversation-name {
+    padding-inline-end: 60px;
+  }
+  .sidebar
+    .conversation-row
+    .sidebar-menu:has(:focus-visible, [role='menu']:popover-open)
+    .sidebar-menu-trigger {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .conversation-row:has(.sidebar-menu :focus-visible, .sidebar-menu [role='menu']:popover-open)
+    .conversation-quick-actions {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+@media (any-pointer: coarse) {
+  .conversation-quick-actions {
+    display: none;
+  }
+}

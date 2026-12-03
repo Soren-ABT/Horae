@@ -1,0 +1,83 @@
+/* Keep each style's existing type scale until the user changes a size. */
+:root[data-content-font='theme'] {
+  --chosen-reading-font: var(--font-reading-default);
+  --chosen-table-font: var(--font-system);
+}
+:root[data-content-font='source-han'] {
+  --chosen-reading-font: var(--font-source-han);
+  --chosen-table-font: var(--font-source-han);
+}
+:root:is([data-content-font='theme'], [data-content-font='source-han'])
+  .chat-message:is(.from-user, .from-assistant)
+  > .chat-content {
+  font-family: var(--chosen-reading-font);
+}
+:root:is([data-content-font='theme'], [data-content-font='source-han'])
+  .chat-message:is(.from-user, .from-assistant)
+  > .chat-content
+  :is(table, figcaption) {
+  font-family: var(--chosen-table-font);
+}
+:root[data-custom-interface-size] {
+  font-size: var(--app-interface-size);
+  --text-xs: calc(var(--app-interface-size) - 2px);
+  --text-sm: calc(var(--app-interface-size) - 1px);
+  --text-base: var(--app-interface-size);
+  --text-lg: calc(var(--app-interface-size) + 2px);
+  --text-xl: calc(var(--app-interface-size) + 6px);
+  --text-2xl: calc(var(--app-interface-size) + 12px);
+}
+:root[data-custom-interface-size] :is(.breadcrumb, .chat-input, .settings-nav-group > button) {
+  font-size: calc(var(--app-interface-size) + 1px);
+}
+:root[data-custom-interface-size]
+  :is(
+    .desktop-menu-trigger,
+    .composer-selected-model,
+    .composer-option-model,
+    .st-row-copy label,
+    .st-row-label
+  ) {
+  font-size: var(--text-base);
+}
+:root[data-custom-interface-size]
+  :is(
+    .settings-search input,
+    .settings-nav-group h3,
+    .st-segmented button,
+    .st-number input,
+    .st-select select,
+    .st-button,
+    .st-unit,
+    .st-row-copy p
+  ) {
+  font-size: var(--text-sm);
+}
+:root[data-custom-interface-size] .settings-page .st-page-head h1 {
+  font-size: calc(var(--app-interface-size) + 13px);
+  line-height: 1.35;
+}
+:root[data-custom-interface-size] .chat-table-scroll > table {
+  font-size: var(--app-content-size, 14px);
+}
+:root[data-custom-content-size] .chat-message:is(.from-user, .from-assistant) > .chat-content {
+  font-size: var(--app-content-size);
+}
+:root[data-custom-content-size] .chat-message .chat-content :is(h1, h2, h3, h4) {
+  line-height: 1.4;
+}
+:root[data-custom-content-size] .chat-message .chat-content h1 {
+  font-size: 1.6em;
+}
+:root[data-custom-content-size] .chat-message .chat-content h2 {
+  font-size: 1.333em;
+}
+:root[data-custom-content-size] .chat-message .chat-content h3 {
+  font-size: 1.133em;
+}
+:root[data-custom-content-size] .chat-message .chat-content h4 {
+  font-size: 1em;
+}
+:root[data-custom-content-size] .chat-table-scroll > table {
+  font-size: var(--app-content-size);
+}

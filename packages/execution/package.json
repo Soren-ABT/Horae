@@ -1,0 +1,17 @@
+{
+  "name": "@horae/execution",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@daytona/sdk": "2.1.0",
+    "@horae/contracts": "workspace:*",
+    "@horae/projects": "workspace:*",
+    "@horae/storage": "workspace:*",
+    "@horae/workspaces": "workspace:*",
+    "@vercel/sandbox": "4.1.0",
+    "modal": "0.11.2",
+    "zod": "4.6.7"
+  }
+}

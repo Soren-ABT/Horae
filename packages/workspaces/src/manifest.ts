@@ -1,0 +1,71 @@
+import type { ProjectManifest } from '../../contracts/src/project.js';
+import type { WorkspaceChange, WorkspaceRevision } from '../../contracts/src/workspace.js';
+import { projectPathExclusion } from '../../projects/src/index.js';
+
+export function assertWorkspaceAncestor(
+  head: WorkspaceRevision,
+  target: WorkspaceRevision,
+  targetHash: string,
+  read: (hash: string) => WorkspaceRevision,
+): void {
+  const reject = () => new Error('WORKSPACE_REVERT_NOT_ANCESTOR');
+  if (target.sequence >= head.sequence) throw reject();
+  let current = head;
+  while (current.parentRevisionHash) {
+    const hash = current.parentRevisionHash;
+    const parent = read(hash);
+    if (parent.sequence + 1 !== current.sequence || parent.workspaceId !== head.workspaceId)
+      throw reject();
+    if (parent.sequence === target.sequence) {
+      if (hash !== targetHash) throw reject();
+      return;
+    }
+    current = parent;
+  }
+  throw reject();
+}
+
+export function namespace(manifest: ProjectManifest): void {
+  const paths = new Set(manifest.entries.map((entry) => entry.path.toLowerCase()));
+  const spelling = new Map<string, string>();
+  for (const entry of manifest.entries) {
+    if (projectPathExclusion(entry.path)) throw new Error('WORKSPACE_EXCLUDED_PATH');
+    const segments = entry.path.toLowerCase().split('/');
+    for (let i = 1; i < segments.length; i++)
+      if (paths.has(segments.slice(0, i).join('/'))) throw new Error('WORKSPACE_PATH_COLLISION');
+    const original = entry.path.split('/');
+    for (let i = 1; i <= original.length; i++) {
+      const path = original.slice(0, i).join('/'),
+        lower = path.toLowerCase();
+      if (spelling.has(lower) && spelling.get(lower) !== path)
+        throw new Error('WORKSPACE_PATH_COLLISION');
+      spelling.set(lower, path);
+    }
+  }
+}
+export function diff(before: ProjectManifest, after: ProjectManifest): WorkspaceChange[] {
+  const oldFiles = new Map(before.entries.map((entry) => [entry.path, entry.artifactHash]));
+  const newFiles = new Map(after.entries.map((entry) => [entry.path, entry.artifactHash]));
+  return [...new Set([...oldFiles.keys(), ...newFiles.keys()])].sort().flatMap((path) => {
+    const beforeHash = oldFiles.get(path) ?? null,
+      afterHash = newFiles.get(path) ?? null;
+    return beforeHash === afterHash ? [] : [{ path, beforeHash, afterHash }];
+  });
+}
+export function text(bytes: Uint8Array): string {
+  const value = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  if (value.includes('\0')) throw new Error('WORKSPACE_BINARY_TEXT');
+  return value;
+}
+/** Preserve the original BOM and dominant line ending before hashing edited bytes. */
+export function preserveFileStyle(next: Buffer, previous: Buffer): Buffer {
+  const hadBom =
+    previous.length >= 3 && previous[0] === 0xef && previous[1] === 0xbb && previous[2] === 0xbf;
+  let value = next.toString('utf8');
+  if (value.charCodeAt(0) === 0xfeff) value = value.slice(1);
+  const previousText = previous.toString('utf8');
+  const crlf = previousText.includes('\r\n') && !/[^\r]\n/.test(previousText);
+  value = value.replace(/\r\n/g, '\n');
+  if (crlf) value = value.replace(/\n/g, '\r\n');
+  return Buffer.from((hadBom ? '\uFEFF' : '') + value, 'utf8');
+}

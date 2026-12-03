@@ -1,0 +1,11 @@
+{
+  "name": "@horae/projects",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@horae/contracts": "workspace:*",
+    "@horae/host": "workspace:*",
+    "@horae/storage": "workspace:*"
+  }
+}

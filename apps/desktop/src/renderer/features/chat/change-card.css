@@ -1,0 +1,197 @@
+/* Change review: one card per write, with a real undo.
+   Colours, spacing and type come from design/tokens.css; nothing here is a
+   literal colour so a theme change reaches this panel too. */
+
+.change-review {
+  border-top: 1px solid var(--line);
+  padding: var(--space-5) var(--space-5) var(--space-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.change-review-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.change-review-head h2 {
+  margin: 2px 0 0;
+  font-size: var(--text-lg);
+  font-weight: 500;
+  color: var(--text);
+}
+
+.change-review .eyebrow {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.change-review-sets {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.change-review-sets > li {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.change-review-sets > li.is-newest {
+  border-color: var(--line-strong);
+  background: var(--surface-soft);
+}
+
+.change-review-set-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-3) var(--space-4);
+  text-align: left;
+  color: var(--text);
+  background: none;
+  border: 0;
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--ease-out);
+}
+
+.change-review-set-head:hover {
+  background: var(--surface-sunken);
+}
+
+.change-review-set-title {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  flex: 1;
+  min-width: 0;
+}
+
+.change-review-set-title small {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.change-review-set-stats {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.change-review-set-stats .is-added,
+.change-review .is-added {
+  color: var(--positive);
+}
+
+.change-review-set-stats .is-removed,
+.change-review .is-removed {
+  color: var(--danger);
+}
+
+.change-review-partial {
+  font-family: var(--font-sans);
+  color: var(--warning);
+  background: var(--warning-soft);
+  border-radius: var(--radius-pill);
+  padding: 1px 7px;
+}
+
+.change-review-chevron {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.change-review-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: 0 var(--space-4) var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+.change-review-files {
+  list-style: none;
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.change-review-files > li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 5px 6px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+}
+
+.change-review-files > li:hover {
+  background: var(--surface-sunken);
+}
+
+.change-review-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
+  font-family: var(--font-mono);
+}
+
+.change-review-counts {
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.change-review-diff {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  overflow: auto;
+  max-height: 420px;
+  background: var(--surface);
+}
+
+.change-review-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.change-review-actions small {
+  color: var(--text-muted);
+  font-size: 11px;
+  flex: 1;
+  min-width: 160px;
+}
+
+.change-review-more {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.change-review-hint {
+  margin: 0;
+}

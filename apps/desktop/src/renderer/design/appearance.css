@@ -1,0 +1,91 @@
+/* Shell surfaces follow the device appearance. File previews keep their own document styles. */
+:root[data-appearance='paper'] {
+  --canvas: #eee8de;
+  --workspace-paper: #faf8f3;
+  --surface: #fffdf8;
+  --surface-soft: #f0ece3;
+  --surface-sunken: #eae5da;
+  --sidebar: #f8f8f8;
+  --panel: #f6f2e9;
+  --user-bubble: #f0eadf;
+  --line: #e4dfd4;
+  --line-strong: #cfc7ba;
+  --text: #312e29;
+  --text-secondary: #645e55;
+  --text-muted: #736c61;
+  --text-faint: #938c7f;
+  --accent: #9c5235;
+  --accent-strong: #814126;
+  --accent-soft: #f1e0d2;
+  --muted: var(--text-secondary);
+  --faint: var(--text-muted);
+  --hover: var(--surface-soft);
+  --font-reading-default:
+    Georgia, 'Noto Serif SC', 'Songti SC', 'Source Han Serif SC', SimSun, serif;
+  --font-reading: var(--font-reading-default);
+  background: var(--canvas);
+}
+
+:root[data-appearance='paper'] .desktop-titlebar,
+:root[data-appearance='paper'] .app-rail {
+  background: var(--canvas);
+}
+:root[data-appearance='paper'] .desktop-titlebar {
+  box-shadow: 0 1px 0 var(--line);
+}
+:root[data-appearance='paper'] :is(.breadcrumb, .welcome-center h1) {
+  color: var(--text);
+}
+:root[data-appearance='paper'] .welcome-environment {
+  background: var(--surface-soft);
+  border-color: var(--line);
+}
+:root[data-appearance='paper']
+  :is(.composer-popover, .message-more > div, .rail-more > div, .dock-panel, .dock-panel-header) {
+  background: var(--surface);
+  border-color: var(--line);
+}
+:root[data-appearance='paper']
+  :is(.settings-search, .settings-nav-group > button:hover:not(.selected)) {
+  background: var(--surface-soft);
+}
+:root[data-appearance='paper'] .settings-nav-group > button.selected {
+  background: var(--surface-sunken);
+  color: var(--text);
+}
+:root[data-appearance='paper'] .chat-message.from-assistant > .chat-content {
+  font-family: var(--font-reading);
+  font-size: 16px;
+}
+:root[data-appearance='paper'] .chat-message.from-assistant > .chat-content :is(p, li) {
+  line-height: 1.72;
+}
+:root[data-appearance='paper'] .chat-message.from-assistant > .chat-content :is(table, figcaption) {
+  font-family: var(--font-sans);
+}
+:root[data-appearance='paper'] .chat-content :is(th, td) {
+  border-color: var(--line);
+}
+:root[data-appearance='paper'] .chat-content a {
+  color: var(--accent-strong);
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+}
+
+@font-face {
+  font-family: 'Horae Source Han Sans SC';
+  src: url('/fonts/source-han-sans-sc/SourceHanSansSC-Regular.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Horae Source Han Sans SC';
+  src: url('/fonts/source-han-sans-sc/SourceHanSansSC-Bold.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
+:root[data-interface-font='source-han'] {
+  --font-sans: var(--font-source-han);
+  --font-reading: var(--font-sans);
+}

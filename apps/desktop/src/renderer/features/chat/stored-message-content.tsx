@@ -1,0 +1,107 @@
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import type { AssistantPreviewPage } from '../../../../../../packages/contracts/src/assistant-preview.js';
+import type { UserTaskView } from '../../../../../../packages/contracts/src/user-task.js';
+import { ChatContent } from './chat-content.js';
+
+export type StoredText = Pick<
+  UserTaskView['messages'][number],
+  'artifactHash' | 'excerpt' | 'truncated'
+>;
+
+export async function readStoredText(message: StoredText): Promise<string> {
+  if (!message.truncated) return message.excerpt;
+  return (await window.horae.getArtifact(message.artifactHash)).content;
+}
+
+export function StoredMessageContent({ message }: { message: StoredText | AssistantPreviewPage }) {
+  const id = useId();
+  const saved = 'artifactHash' in message ? message : null;
+  const streaming = 'text' in message ? message.text : null;
+  const lastShown = useRef('');
+  const [full, setFull] = useState<string>();
+  const [expanded, setExpanded] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  useLayoutEffect(() => {
+    if (streaming !== null) lastShown.current = streaming;
+  }, [streaming]);
+
+  // A settled list excerpt can be shorter than the already displayed live prefix.
+  // The row is keyed to its original operation. Only bridge an agreeing public prefix.
+  const prefix =
+    saved?.truncated &&
+    lastShown.current.length > saved.excerpt.length &&
+    lastShown.current.startsWith(saved.excerpt)
+      ? lastShown.current
+      : null;
+  const fullHash = prefix ? saved?.artifactHash : undefined;
+  useEffect(() => {
+    if (!fullHash) return;
+    let current = true;
+    setLoading(true);
+    void window.horae.getArtifact(fullHash).then(
+      (artifact) => {
+        if (!current) return;
+        setFull(artifact.content);
+        setExpanded(true);
+        setLoading(false);
+      },
+      () => {
+        if (!current) return;
+        setError('未能读取完整消息。可以重试。');
+        setLoading(false);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [fullHash]);
+
+  const toggle = async () => {
+    if (!saved) return;
+    if (full !== undefined) {
+      setExpanded(!expanded);
+      return;
+    }
+    setLoading(true);
+    setError('');
+    try {
+      setFull(await readStoredText(saved));
+      setExpanded(true);
+    } catch {
+      setError('未能读取完整消息。可以重试。');
+    } finally {
+      setLoading(false);
+    }
+  };
+  const text =
+    streaming ??
+    (expanded ? full : undefined) ??
+    (full === undefined ? prefix : null) ??
+    saved?.excerpt ??
+    '';
+  return (
+    <>
+      <ChatContent id={id} text={text} />
+      {saved?.truncated ? (
+        <button
+          type="button"
+          className="message-expand"
+          disabled={loading}
+          aria-expanded={expanded}
+          aria-controls={id}
+          onClick={() => void toggle()}
+        >
+          {expanded ? '收起全文' : loading ? '正在读取全文…' : '展开完整消息'}
+        </button>
+      ) : streaming !== null && message.truncated ? (
+        <p className="model-reason">其余内容将在回复完成后显示。</p>
+      ) : null}
+      {error && (
+        <p role="alert" className="model-reason">
+          {error}
+        </p>
+      )}
+    </>
+  );
+}

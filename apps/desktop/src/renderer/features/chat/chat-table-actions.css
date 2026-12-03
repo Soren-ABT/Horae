@@ -1,0 +1,66 @@
+.chat-table-frame {
+  position: relative;
+  min-width: 0;
+  margin-block: 18px;
+}
+.chat-table-frame > .chat-table-scroll {
+  margin-block: 0;
+}
+.chat-table-actions {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: 2px;
+  inset-inline-end: 0;
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  pointer-events: none;
+}
+.chat-table-actions[data-above] {
+  inset-block-start: 5px;
+  transform: translateY(-100%);
+}
+.chat-table-frame:is(:hover, :focus-within) > .chat-table-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+.chat-table-dialog {
+  box-sizing: border-box;
+  width: min(76rem, calc(100% - 32px));
+  max-height: calc(100% - 48px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-overlay);
+  color: var(--text);
+}
+.chat-table-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.chat-table-dialog::backdrop {
+  background: var(--scrim, #0005);
+}
+.chat-table-dialog > .chat-table-scroll {
+  min-height: 0;
+  margin: 0;
+  padding: var(--space-4) var(--space-5);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+@media (hover: none), (any-pointer: coarse) {
+  .chat-table-frame > .chat-table-actions {
+    position: static;
+    justify-content: flex-end;
+    transform: none;
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .chat-table-actions .hp-icon-button,
+  .chat-table-dialog .hp-icon-button {
+    width: 44px;
+    height: 44px;
+  }
+}

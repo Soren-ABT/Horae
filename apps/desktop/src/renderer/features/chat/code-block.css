@@ -1,0 +1,111 @@
+/* Code block anatomy from the reference: a quiet grey card, a compact
+   language header, and a circular copy control. No border, no line numbers. */
+.code-block {
+  margin: 14px -8px 20px;
+  border-radius: var(--radius-lg);
+  background: var(--surface-soft);
+  overflow: clip;
+}
+
+.code-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+  padding: 0 14px 0 20px;
+}
+.code-block[data-foldable] > .code-block-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: inherit;
+}
+.code-block-fold {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+  min-height: 28px;
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-md);
+  color: color-mix(in srgb, var(--text) 68%, var(--text-muted));
+  font-size: var(--text-xs);
+}
+.code-block-fold[aria-expanded='false'] svg {
+  transform: rotate(-90deg);
+}
+
+.code-block-language {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.code-block-copy {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 50%;
+  color: var(--text-secondary);
+}
+
+.code-block-head :is(.code-block-copy, .code-block-fold):hover:not(:disabled) {
+  background: var(--surface);
+  color: var(--text);
+}
+.code-block-head :is(.code-block-copy, .code-block-fold):focus-visible {
+  outline-offset: 0;
+}
+@media (hover: none), (any-pointer: coarse) {
+  .code-block-copy,
+  .code-block-fold {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+/* Higher specificity than the generic .chat-content pre rule in task-input.css;
+   the reference block is one flat grey surface, not a grey card inside a code panel. */
+.chat-content .code-block > pre,
+.code-block > pre {
+  margin: 0;
+  padding: 0 20px 20px;
+  background: transparent;
+  border: 0;
+  font-family: var(--font-mono);
+  font-size: var(--app-code-size, 13px);
+  line-height: 1.6;
+  white-space: pre;
+  overflow-x: auto;
+  color: var(--text);
+}
+
+.chat-content .code-block > pre > code,
+.code-block > pre > code {
+  display: block;
+  min-width: max-content;
+  padding: 0;
+  background: none;
+  border-radius: 0;
+  color: inherit;
+  font: inherit;
+}
+
+.code-token.is-string {
+  color: color-mix(in srgb, var(--positive) 65%, var(--text));
+}
+
+.code-token.is-variable {
+  color: var(--accent-strong);
+}
+
+.code-token.is-comment {
+  color: var(--text-secondary);
+}

@@ -1,0 +1,135 @@
+#task-header-tools,
+.task-header-controls {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.task-header-controls {
+  position: relative;
+}
+.task-header-controls > .icon-button {
+  width: 30px;
+  height: 30px;
+  color: #929494;
+}
+.task-header-controls > .icon-button[aria-expanded='true'],
+.task-header-controls > .icon-button[aria-pressed='true'] {
+  background: #f1f1ef;
+  color: #424545;
+}
+.task-header-local {
+  position: absolute;
+  right: 14px;
+  top: 4px;
+  z-index: 8;
+}
+.task-overview-popover {
+  position: absolute;
+  z-index: 40;
+  right: 0;
+  top: calc(100% + 8px);
+  width: 330px;
+  max-width: calc(100vw - 28px);
+  max-height: min(640px, calc(100dvh - 95px));
+  overflow: auto;
+  padding: 9px 14px;
+  border: 1px solid #e8e8e5;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.98);
+  box-shadow:
+    0 8px 30px #24282712,
+    0 2px 7px #24282706;
+}
+.task-overview-popover section {
+  padding: 11px 0;
+}
+.task-overview-popover section + section {
+  border-top: 1px solid #efefed;
+}
+.task-overview-popover h2 {
+  margin: 0 6px 8px;
+  color: #929494;
+  font-size: 12px;
+  font-weight: 500;
+}
+.workspace-tab-picker {
+  width: 280px;
+  max-height: min(490px, calc(100dvh - 110px));
+  padding: 12px 7px 7px;
+  border-radius: 14px;
+  overscroll-behavior: contain;
+  animation: side-tool-enter var(--motion-fast) var(--ease-out);
+}
+.workspace-tab-picker .workspace-tab-check {
+  flex: 0 0 14px;
+  color: var(--text-muted);
+}
+@media (prefers-reduced-motion: reduce) {
+  .workspace-tab-picker {
+    animation: none;
+  }
+}
+.task-overview-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 34px;
+  padding: 7px 6px;
+  border-radius: 8px;
+  font-size: 12px;
+  text-align: left;
+}
+.task-overview-row:hover,
+.task-overview-row:focus-visible,
+.task-overview-link:hover {
+  background: #f4f4f2;
+}
+.task-overview-row > svg:first-child {
+  color: #8d908e;
+  flex-shrink: 0;
+}
+.task-overview-row > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.task-overview-row small {
+  font-size: 10px;
+  color: #969995;
+  white-space: nowrap;
+}
+.task-overview-note {
+  margin: 2px 6px 6px;
+  color: #999b98;
+  font-size: 10px;
+  line-height: 1.65;
+}
+.task-overview-link {
+  margin-top: 4px;
+  padding: 7px 6px;
+  border-radius: 8px;
+  color: #8a8d89;
+  font-size: 11px;
+}
+.task-overview-shortcuts {
+  display: grid;
+  gap: 1px;
+}
+.task-overview-review {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 2px;
+  flex-wrap: wrap;
+}
+.task-overview-review .primary-button {
+  font-size: 12px;
+  padding: 5px 10px;
+}
+.task-overview-review .text-button {
+  font-size: 12px;
+  padding: 5px 8px;
+}

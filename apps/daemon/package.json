@@ -1,0 +1,10 @@
+{
+  "name": "@horae/daemon",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@horae/control": "workspace:*",
+    "@horae/kernel": "workspace:*"
+  }
+}

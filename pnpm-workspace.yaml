@@ -1,0 +1,25 @@
+packages:
+  - apps/*
+  - packages/*
+
+storeDir: .cache/pnpm-store
+cacheDir: .cache/pnpm-cache
+engineStrict: true
+
+allowBuilds:
+  # v13 ships N-API prebuilds; do not invoke node-gyp on Windows during install.
+  better-sqlite3: false
+  # Linux lacks a published PTY prebuild and needs the package's node-gyp fallback.
+  node-pty: true
+  esbuild: true
+  electron: true
+  # Published SDKs work without these lifecycle hooks; Squirrel is not our installer target.
+  '@google/genai': false
+  electron-winstaller: false
+  protobufjs: false
+  # Copilot uses the official spawned CLI transport. Its in-process FFI build is unused.
+  koffi: false
+  # Modal's CBOR implementation uses its published JavaScript fallback.
+  cbor-extract: false
+
+minimumReleaseAge: 1440

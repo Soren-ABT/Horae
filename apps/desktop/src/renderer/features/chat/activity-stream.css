@@ -1,0 +1,170 @@
+/* Executed-tool rows. Colours and spacing come from design/tokens.css. */
+
+.activity-stream {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+.activity-stream-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.activity-stream-head h3 {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--text);
+}
+
+.activity-stream-head span {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.activity-stream-empty {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  line-height: var(--leading-base);
+}
+
+.activity-stream-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.activity-row {
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+}
+
+.activity-row:hover {
+  background: var(--surface-soft);
+}
+
+.activity-row.is-denied,
+.activity-row.is-failed {
+  border-color: var(--warning-soft);
+}
+
+.activity-row-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: 5px 6px;
+  background: none;
+  border: 0;
+  text-align: left;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.activity-row-head:disabled {
+  cursor: default;
+}
+
+.activity-row-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  overflow: hidden;
+}
+
+.activity-row-title small {
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.activity-row-lines {
+  display: flex;
+  gap: var(--space-1);
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+
+.activity-row-lines .is-added {
+  color: var(--positive);
+}
+
+.activity-row-lines .is-removed {
+  color: var(--danger);
+}
+
+.activity-row-duration {
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.activity-row-status {
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.activity-row.is-running .activity-row-status {
+  color: var(--accent);
+}
+
+.activity-row.is-denied .activity-row-status,
+.activity-row.is-failed .activity-row-status {
+  color: var(--warning);
+}
+
+.activity-row.is-ok .activity-row-status {
+  color: var(--positive);
+}
+
+.activity-row-body {
+  padding: 0 var(--space-3) var(--space-2);
+}
+
+.activity-row-files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.activity-row-files li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.activity-row-files code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  color: var(--text);
+}
+
+.activity-row-files li > span:last-child {
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}

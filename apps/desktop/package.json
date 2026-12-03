@@ -1,0 +1,32 @@
+{
+  "name": "@horae/desktop",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "main": "out/main/index.js",
+  "dependencies": {
+    "@horae/contracts": "workspace:*",
+    "@horae/control": "workspace:*",
+    "@horae/documents": "workspace:*",
+    "@horae/host": "workspace:*",
+    "@horae/kernel": "workspace:*",
+    "@horae/storage": "workspace:*",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
+    "electron-updater": "6.8.11",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-markdown": "10.1.0",
+    "rehype-katex": "7.0.1",
+    "remark-breaks": "4.0.0",
+    "remark-gfm": "4.0.1",
+    "remark-math": "6.0.0",
+    "typescript": "6.0.3",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "6.1.2",
+    "electron": "45.1.0",
+    "electron-vite": "6.0.0"
+  }
+}

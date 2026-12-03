@@ -1,0 +1,8 @@
+research/
+node_modules/
+dist/
+.cache/
+.tools/
+.horae/
+apps/desktop/out/
+pnpm-lock.yaml

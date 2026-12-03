@@ -1,0 +1,9 @@
+{
+  "name": "@horae/verification",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "zod": "4.6.7"
+  }
+}

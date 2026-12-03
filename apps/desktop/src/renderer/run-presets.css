@@ -1,0 +1,172 @@
+.preset-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: 12px;
+  padding: 12px 0 24px;
+}
+.preset-mode-card {
+  position: relative;
+  display: flex;
+  min-height: 150px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 15px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.preset-mode-card:hover:not(:disabled) {
+  border-color: #c6c8ca;
+  background: var(--surface-soft);
+}
+.preset-mode-glyph {
+  display: grid;
+  width: 48px;
+  height: 48px;
+  place-items: center;
+  color: #555a63;
+}
+.preset-mode-card strong {
+  font-weight: 500;
+}
+.preset-mode-count {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.preset-list-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 12px;
+}
+.preset-list-actions > button {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+}
+.preset-editor-heading {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+.preset-editor-heading .preset-name {
+  flex: 1;
+  min-width: 0;
+}
+.preset-name input {
+  width: 100%;
+}
+.preset-role-flow {
+  display: flex;
+  gap: 12px;
+  align-items: stretch;
+  flex-wrap: wrap;
+}
+.preset-role-node,
+.preset-role-add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 150px;
+  max-width: 100%;
+  min-height: 110px;
+  padding: 14px 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.preset-role-node span,
+.preset-role-add span {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.preset-role-node strong {
+  font-size: 13px;
+  max-width: 220px;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+.preset-flow-arrow {
+  align-self: center;
+  color: var(--text-muted);
+}
+.preset-role-item {
+  position: relative;
+  max-width: 100%;
+}
+.preset-role-item > .icon-button {
+  position: absolute;
+  right: 2px;
+  top: 2px;
+}
+.preset-role-add {
+  border-style: dashed;
+}
+.preset-reasoning-kind {
+  display: flex;
+  gap: 10px;
+}
+.preset-reasoning-kind > button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 6px 12px;
+}
+.preset-reasoning-kind > button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.preset-reasoning-kind svg {
+  width: 27px;
+  height: 27px;
+}
+.model-connection-picker {
+  display: flex;
+  gap: 8px;
+  align-items: end;
+}
+.model-connection-picker > label {
+  flex: 1;
+  min-width: 0;
+}
+.model-connection-picker select {
+  width: 100%;
+}
+.model-connection-picker > .icon-button {
+  margin-bottom: 4px;
+  flex-shrink: 0;
+}
+.preset-runtime-options > .form-columns {
+  margin-top: 12px;
+}
+.preset-runtime-options .inline-check {
+  margin-top: 14px;
+}
+.model-task-form .connection-editor {
+  margin-top: 8px;
+}
+@media (max-width: 650px) {
+  .preset-mode-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .preset-mode-card {
+    min-height: 125px;
+  }
+  .preset-editor-heading {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .preset-role-node,
+  .preset-role-add {
+    min-width: 125px;
+    padding: 12px;
+  }
+}

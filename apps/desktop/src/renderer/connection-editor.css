@@ -1,0 +1,86 @@
+.connection-editor {
+  width: 100%;
+}
+.connection-editor fieldset {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+.connection-editor label {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.connection-editor input,
+.connection-editor select {
+  width: 100%;
+  min-width: 0;
+}
+.connection-services {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.connection-service {
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+}
+.connection-service:hover {
+  background: var(--surface-soft);
+}
+.connection-parameters {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.connection-parameters summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  font-size: 12px;
+}
+.connection-parameter-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+.connection-parameters small {
+  display: block;
+  margin-top: 12px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.connection-editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+.connection-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.connection-test-result {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.connection-test-result[data-status='success'] {
+  color: #2e7961;
+}
+.connection-test-result[data-status='error'] {
+  color: #ab4545;
+}
+@media (max-width: 640px) {
+  .connection-parameter-grid {
+    grid-template-columns: 1fr;
+  }
+}

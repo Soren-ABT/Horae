@@ -1,0 +1,10 @@
+{
+  "name": "@horae/host",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@horae/contracts": "workspace:*",
+    "node-pty": "1.1.0"
+  }
+}

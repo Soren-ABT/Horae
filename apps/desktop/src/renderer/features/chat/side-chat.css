@@ -1,0 +1,312 @@
+.side-chat-panel {
+  --side-chat-gutter: clamp(16px, 4cqw, 32px);
+  --side-chat-measure: 704px;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  background: var(--surface);
+  container: side-chat / inline-size;
+}
+
+.side-chat-column {
+  width: min(100%, var(--side-chat-measure));
+  margin-inline: auto;
+  padding-inline: var(--side-chat-gutter);
+}
+
+.side-chat-header {
+  flex: none;
+  border-bottom: 1px solid var(--line);
+  background: var(--sidebar);
+}
+
+.side-chat-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  height: 44px;
+}
+
+.side-chat-origin,
+.side-chat-open,
+.side-chat-latest {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.side-chat-origin {
+  min-width: 0;
+  font-size: var(--text-xs);
+  color: color-mix(in srgb, var(--text) 56%, var(--text-muted));
+}
+
+.side-chat-origin > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.side-chat-origin > svg,
+.side-chat-open > svg,
+.side-chat-error > svg {
+  flex: none;
+}
+
+.side-chat-open {
+  flex: none;
+  min-height: 28px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.side-chat-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.side-chat-scroll {
+  height: 100%;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+  scrollbar-gutter: stable both-edges;
+}
+
+.side-chat-content {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  padding-block: var(--space-6) var(--space-5);
+}
+
+.side-chat-empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding-block: var(--space-4);
+  text-align: center;
+}
+
+.side-chat-mark {
+  display: grid;
+  place-items: center;
+  width: 50px;
+  height: 50px;
+  margin-bottom: var(--space-4);
+  border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--line));
+  border-radius: 15px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.side-chat-panel .side-chat-empty h2 {
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: 600;
+  line-height: var(--leading-tight);
+}
+
+.side-chat-empty p,
+.side-chat-reading {
+  margin: var(--space-2) 0 0;
+  color: color-mix(in srgb, var(--text) 40%, var(--text-muted));
+  font-size: var(--text-sm);
+  line-height: 1.65;
+}
+
+.side-chat-reading {
+  margin: auto;
+  padding: var(--space-4);
+}
+
+.side-chat-thread {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+}
+
+.side-chat-entry {
+  min-width: 0;
+}
+
+.side-chat-entry.from-user {
+  justify-self: end;
+  max-width: 89%;
+  padding: 9px 13px;
+  border-radius: 15px 15px 5px 15px;
+  background: var(--accent-soft);
+}
+
+.side-chat-panel .side-chat-entry > .chat-content {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--text-base);
+  line-height: 1.75;
+}
+
+.side-chat-panel .side-chat-entry > .chat-content > :first-child {
+  margin-top: 0;
+}
+
+.side-chat-panel .side-chat-entry > .chat-content > :last-child {
+  margin-bottom: 0;
+}
+
+.side-chat-panel .side-chat-entry > .chat-content :is(p, li) {
+  line-height: inherit;
+}
+
+.side-chat-panel .side-chat-entry > .chat-content :is(h1, h2, h3) {
+  margin-block: var(--space-4) var(--space-2);
+  line-height: 1.4;
+}
+
+.side-chat-panel .side-chat-entry > .chat-content h1 {
+  font-size: var(--text-xl);
+}
+
+.side-chat-panel .side-chat-entry > .chat-content h2 {
+  font-size: 18px;
+}
+
+.side-chat-panel .side-chat-entry > .chat-content h3 {
+  font-size: var(--text-lg);
+}
+
+.side-chat-entry .code-block {
+  margin-inline: 0;
+  border-radius: var(--radius-lg);
+}
+
+.side-chat-entry :is(pre, table) {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+.side-chat-latest {
+  position: absolute;
+  z-index: 1;
+  right: var(--side-chat-gutter);
+  bottom: var(--space-2);
+  min-height: 30px;
+  padding: 3px var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  box-shadow: var(--shadow-menu);
+  font-size: var(--text-xs);
+}
+
+.side-chat-footer {
+  flex: none;
+  padding-block: var(--space-2) var(--space-4);
+}
+
+.side-chat-error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  max-height: min(130px, 18vh);
+  margin: 0 0 var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border-radius: var(--radius-md);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: var(--text-xs);
+  line-height: 1.55;
+}
+
+.side-chat-error > svg {
+  margin-top: 2px;
+}
+
+.side-chat-composer {
+  padding: 10px 10px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgb(35 38 40 / 6%);
+  transition: border-color var(--motion-fast) var(--ease-out);
+}
+
+.side-chat-composer textarea {
+  display: block;
+  field-sizing: content;
+  min-height: 44px;
+  max-height: min(156px, 25vh);
+  padding: 1px 3px 5px;
+  border: none;
+  border-radius: 0;
+  resize: none;
+  background: transparent;
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+}
+
+.side-chat-composer textarea:focus-visible {
+  outline: none;
+}
+
+.side-chat-composer textarea::placeholder {
+  color: color-mix(in srgb, var(--text) 36%, var(--text-muted));
+}
+
+.side-chat-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: var(--space-2);
+}
+
+.side-chat-status {
+  grid-column: 1;
+  padding-inline: 3px;
+  font-size: var(--text-xs);
+  color: color-mix(in srgb, var(--text) 40%, var(--text-muted));
+}
+
+.side-chat-actions > .composer-send {
+  grid-column: 3;
+  grid-row: 1;
+  margin: 0;
+}
+
+.side-chat-actions > .task-stop-controls {
+  display: contents;
+}
+
+.side-chat-actions .task-stop-actions {
+  grid-column: 2;
+  grid-row: 1;
+  margin: 0;
+}
+
+.side-chat-actions .stop-feedback {
+  grid-column: 1 / -1;
+  margin: var(--space-1) 3px 0;
+  max-height: min(104px, 15vh);
+  overflow: auto;
+}
+
+@container side-chat (max-width: 320px) {
+  .side-chat-open > span {
+    display: none;
+  }
+
+  .side-chat-panel .side-chat-empty h2 {
+    font-size: 18px;
+  }
+}

@@ -1,0 +1,118 @@
+.project-navigation-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.project-navigation-tool {
+  display: grid;
+  place-items: center;
+  width: 27px;
+  height: 27px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  interest-delay-start: 420ms;
+  interest-delay-end: 70ms;
+}
+.project-navigation-tool:is(:hover, :focus-visible, [aria-expanded='true']) {
+  color: var(--text);
+  background-color: var(--surface-soft);
+}
+@media (hover: hover) and (pointer: fine) {
+  .nav-group-heading:not(:hover, :focus-within, :has(.project-navigation-popover:popover-open))
+    .project-navigation-tool {
+    opacity: 0;
+  }
+}
+.project-navigation-tip,
+.project-navigation-popover {
+  position: fixed;
+  inset: auto;
+  position-visibility: anchors-visible;
+  box-sizing: border-box;
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+}
+.project-navigation-tip {
+  position-area: top;
+  position-try-fallbacks: flip-block;
+  margin: 5px 0;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  line-height: 1.35;
+  white-space: nowrap;
+  background: #191a1b;
+  color: #fff;
+  box-shadow: var(--shadow-menu);
+  pointer-events: none;
+}
+.project-navigation-popover {
+  position-area: bottom span-right;
+  justify-self: start;
+  position-try-fallbacks:
+    flip-inline,
+    flip-block,
+    flip-block flip-inline;
+  width: min(198px, calc(100vw - 12px));
+  max-height: calc(100dvh - 12px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 2px 0;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-menu);
+}
+.project-navigation-submenu {
+  position-area: right span-bottom;
+  align-self: start;
+  justify-self: start;
+  position-try-fallbacks:
+    flip-inline,
+    flip-block,
+    flip-block flip-inline,
+    --project-menu-below;
+  margin: 0 3px;
+}
+@position-try --project-menu-below {
+  position-area: bottom center;
+}
+.project-navigation-popover button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 9px;
+  border-radius: 9px;
+  font: inherit;
+  font-weight: 400;
+  color: inherit;
+  text-align: start;
+}
+.project-navigation-popover button > span {
+  flex: 1;
+}
+.project-navigation-popover button:is(:hover, :focus-visible, [aria-expanded='true']) {
+  background: var(--surface-soft);
+}
+.project-navigation-popover button > svg {
+  flex-shrink: 0;
+}
+@media (any-pointer: coarse) {
+  .project-navigation-tool {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .project-navigation-popover button {
+    min-height: 44px;
+  }
+}
+@media (forced-colors: active) {
+  .project-navigation-tip {
+    border: 1px solid CanvasText;
+  }
+}

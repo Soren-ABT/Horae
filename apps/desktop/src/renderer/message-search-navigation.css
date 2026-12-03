@@ -1,0 +1,46 @@
+.chat-message.search-message-target {
+  background-color: var(--surface-soft);
+  border-radius: 12px;
+}
+
+.chat-message[data-report-answer] {
+  position: relative;
+  outline: none;
+}
+.chat-message[data-report-answer]::before {
+  content: '';
+  position: absolute;
+  inset-block: 1px;
+  inset-inline-start: calc(-1 * var(--space-3));
+  width: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+}
+.chat-message[data-report-answer]:focus-visible::before {
+  width: 3px;
+  background: var(--accent-strong);
+}
+.report-answer-caption {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  gap: var(--space-1);
+  margin-block-end: var(--space-2);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-strong);
+  font-family: inherit;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: var(--leading-base);
+  cursor: pointer;
+}
+.report-answer-caption:hover {
+  text-decoration: underline;
+}
+@media (pointer: coarse) {
+  .report-answer-caption {
+    min-height: 44px;
+  }
+}

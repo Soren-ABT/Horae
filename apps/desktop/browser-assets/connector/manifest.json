@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Horae 浏览器连接",
+  "description": "将当前网页交给选定的 Horae 任务，随时取回控制。",
+  "version": "1.0.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA43F4MQzDaqxiS/3SzoovlAKbul6hcPKR3kPjzPHJnSEJ6lVmbhsmAOeqsbDaVoRyQ3aIPcD5xQ6/aKcY3dw6asiurnhm0DllHAcjcuNQeDtigOcnnzetnlogk1QhhfeFwR8M/Tfu7jIlIYUw/3Yr5wyFx2tH6Wj8I8VCcQuTD2p6lL21FbHwfrr97WnkEmajEw24NOytgeKlNicRVwz64BmVBvMselkASIDXLmKF0EIrX1e75vgCxLMBy919uhRqwhDW5ozwkqU/Cg5gB6b7Dim8n0XGMLKdBqv+l8YQ9XPcOcvE3a/2FBeeUSM8KCKONA7ZTcw3pu702jeEDEVT3QIDAQAB",
+  "permissions": ["activeTab", "scripting", "nativeMessaging", "debugger", "storage"],
+  "action": {
+    "default_title": "Horae · 共享当前标签",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "worker.js"
+  }
+}

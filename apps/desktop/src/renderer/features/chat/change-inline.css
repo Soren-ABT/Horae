@@ -1,0 +1,230 @@
+/*
+ * Inline change card. The reference is one bordered surface: a 68px header with
+ * the file count and line totals, then up to three file rows and a "show the
+ * rest" disclosure. It is not a stack of cards.
+ */
+
+.change-inline {
+  container: change-summary / inline-size;
+  margin: 8px 0 16px;
+  border: 1px solid #e7e7e5;
+  border-radius: 16px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+/* The assistant article is inset 8px from the 810px column; the change card is
+   full-bleed like the reference, while the toolbar stays on the text edge. */
+.chat-message.from-assistant .change-inline {
+  margin-left: -8px;
+  margin-right: -8px;
+  margin-bottom: 8px;
+}
+
+.change-inline-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 47px;
+  padding: 8px 14px;
+}
+
+.change-inline.is-multi .change-inline-head {
+  min-height: 68px;
+  padding: 12px 16px;
+}
+
+.change-inline-file-target {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  text-align: left;
+}
+
+.change-inline-file-target:hover .change-inline-title {
+  color: var(--accent);
+}
+
+.change-inline-icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 8px;
+  background: #f4f4f2;
+  color: #5f6365;
+}
+
+.change-inline-body {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+}
+
+.change-inline.is-multi .change-inline-body {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.change-inline-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.change-inline-actions .text-button {
+  font-size: 13px;
+}
+
+.change-inline-open {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.change-inline-open:hover {
+  background: var(--surface-soft);
+}
+
+.change-inline-title {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.change-inline.is-single .change-inline-title {
+  flex: 1;
+}
+
+.change-inline-stats {
+  display: inline-flex;
+  gap: 4px;
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.change-inline.is-multi .change-inline-stats {
+  margin-left: 0;
+  font-size: 13px;
+}
+
+.change-inline-stats .is-added,
+.change-inline-file-stats .is-added {
+  color: #1a7f37;
+}
+
+.change-inline-stats .is-removed,
+.change-inline-file-stats .is-removed {
+  color: #c0392b;
+}
+
+.change-inline-stats .is-muted,
+.change-inline-file-stats .is-muted {
+  color: var(--text-faint);
+}
+
+.change-inline-files {
+  border-top: 1px solid #ededeb;
+  padding: 6px 0 4px;
+}
+
+.change-inline-files ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.change-inline-files li {
+  padding: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.change-inline-file {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 16px;
+  text-align: left;
+}
+
+.change-inline-file:hover {
+  background: #f7f7f5;
+}
+
+.change-inline-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #4f5250;
+}
+
+.change-inline-file-stats {
+  display: inline-flex;
+  gap: 6px;
+  flex: none;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.change-inline-more {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 16px 6px 16px;
+  padding: 6px 0;
+  color: var(--text);
+  font-size: 14px;
+  text-align: left;
+}
+
+.change-inline-more:hover {
+  color: #000;
+}
+
+.change-inline-note {
+  padding: 0 16px 8px;
+  color: var(--text-faint);
+  font-size: 12px;
+}
+
+@container change-summary (max-width: 330px) {
+  .change-inline-head {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 4px 10px;
+  }
+
+  .change-inline-file-target,
+  .change-inline-actions {
+    grid-column: 1 / -1;
+  }
+
+  .change-inline-actions {
+    justify-content: flex-end;
+  }
+}

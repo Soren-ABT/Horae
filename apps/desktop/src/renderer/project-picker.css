@@ -1,0 +1,275 @@
+.welcome-environment.project-environment {
+  align-items: center;
+  gap: 8px;
+}
+.project-picker {
+  position: relative;
+  min-width: 0;
+  max-width: 72%;
+}
+.project-picker-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+  min-width: 0;
+  max-width: 100%;
+  color: inherit;
+  border-radius: 5px;
+  text-align: left;
+}
+.project-picker-trigger > svg {
+  flex: 0 0 auto;
+}
+.project-picker-trigger > svg:last-child {
+  transform: rotate(90deg);
+  color: #999c98;
+}
+.project-picker-trigger > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-picker-trigger > small {
+  flex: 0 0 auto;
+  color: #94968f;
+  font-size: 10px;
+}
+.project-picker-trigger:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.project-picker-panel {
+  position: absolute;
+  z-index: 50;
+  left: -10px;
+  bottom: calc(100% + 14px);
+  display: flex;
+  flex-direction: column;
+  width: min(370px, calc(100vw - 100px));
+  max-height: min(450px, calc(100vh - 230px));
+  background: #fff;
+  color: #424640;
+  border: 1px solid #e7e8e4;
+  border-radius: 16px;
+  box-shadow:
+    0 12px 40px #20231c17,
+    0 2px 7px #20231c08;
+  padding: 8px;
+  overflow: hidden;
+  animation: projectPickerEnter 0.14s ease-out;
+}
+.project-picker-search {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  padding: 4px 8px 10px;
+  border-bottom: 1px solid #efefec;
+}
+.project-picker-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  padding: 7px 2px;
+  font-size: 12px;
+  color: #424640;
+  outline-offset: 2px;
+}
+.project-picker-search input::-webkit-search-cancel-button {
+  display: none;
+}
+.project-picker-search button {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+  color: #93988e;
+  border-radius: 5px;
+}
+.project-picker-list {
+  overflow-y: auto;
+  min-height: 0;
+  padding: 5px 0;
+}
+.project-picker-list > button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+  padding: 10px;
+  border-radius: 9px;
+  color: #555a50;
+}
+.project-picker-list > button > svg {
+  flex: 0 0 auto;
+  color: #858b80;
+}
+.project-picker-list > button > span:not(.project-picker-check) {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+.project-picker-list strong,
+.project-picker-list small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-picker-list strong {
+  font-size: 12px;
+  font-weight: 500;
+}
+.project-picker-list small {
+  color: #93988f;
+  font-size: 10px;
+}
+.project-picker-list > button[aria-selected='true'] {
+  background: #f3f4f1;
+}
+.project-picker-list > button:hover,
+.project-picker-footer > button:hover,
+.project-picker-search button:hover {
+  background: #f5f5f2;
+}
+.project-picker-list > button:focus-visible,
+.project-picker-footer > button:focus-visible {
+  background: #f2f5fa;
+}
+.project-picker-check {
+  flex: 0 0 auto;
+  font-size: 14px;
+  color: #6f7867;
+}
+.project-picker-empty {
+  margin: 5px 10px 12px;
+  color: #979c92;
+  font-size: 11px;
+  line-height: 1.6;
+}
+.project-picker-footer {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  gap: 2px;
+  border-top: 1px solid #efefec;
+  padding-top: 5px;
+}
+.project-picker-footer > button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  color: #666d60;
+  text-align: left;
+}
+.first-send-recovery {
+  display: block;
+  margin: 8px auto 0;
+  font-size: 12px;
+  color: #547dba;
+}
+@keyframes projectPickerEnter {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@media (max-width: 760px) {
+  .welcome-environment.project-environment {
+    gap: 12px;
+  }
+  .project-picker {
+    max-width: 70%;
+  }
+  .project-picker-trigger > small {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .project-picker-panel {
+    animation: none;
+  }
+}
+
+/* Strip chrome (chip size, pill hover, gear) lives in task-input.css so that the
+   environment bar and the composer card stay one measured spec. */
+.project-picker-panel {
+  left: -6px;
+  bottom: calc(100% + 10px);
+  width: min(300px, calc(100vw - 100px));
+  padding: 6px;
+  border: 1px solid #e6e6e6;
+  border-radius: 12px;
+  color: #232323;
+  box-shadow:
+    0 16px 44px rgb(0 0 0 / 14%),
+    0 2px 6px rgb(0 0 0 / 5%);
+}
+.project-picker-search {
+  gap: 8px;
+  padding: 6px 8px 8px;
+  border-bottom: 1px solid #f0f0f0;
+  color: #8a8a8a;
+}
+.project-picker-search input {
+  padding: 4px 0;
+  font-size: 14px;
+  color: #232323;
+}
+.project-picker-search input:focus-visible {
+  outline: none;
+}
+.project-picker-search input::placeholder {
+  color: #9a9a9a;
+}
+.project-picker-list {
+  padding: 4px 0;
+}
+.project-picker-list > button {
+  gap: 8px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 8px;
+  color: #232323;
+  font-size: 14px;
+}
+.project-picker-list > button > svg {
+  color: #6f6f6f;
+}
+.project-picker-list strong {
+  font-size: 14px;
+  font-weight: 400;
+}
+.project-picker-list > button[aria-selected='true'] {
+  background: #efefef;
+}
+.project-picker-list > button:hover,
+.project-picker-footer > button:hover {
+  background: #f2f2f2;
+}
+.project-picker-footer {
+  border-top: 1px solid #f0f0f0;
+  padding: 4px 0 0;
+}
+.project-picker-footer > button {
+  gap: 8px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 8px;
+  font-size: 14px;
+  color: #232323;
+}
+.project-picker-check {
+  color: #232323;
+}

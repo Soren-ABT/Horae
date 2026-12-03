@@ -1,0 +1,14 @@
+{
+  "name": "@horae/documents",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@horae/contracts": "workspace:*",
+    "@horae/host": "workspace:*",
+    "@horae/projects": "workspace:*",
+    "@horae/storage": "workspace:*",
+    "pdfjs-dist": "6.4.299",
+    "zod": "4.6.7"
+  }
+}

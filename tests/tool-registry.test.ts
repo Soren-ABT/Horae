@@ -1,0 +1,122 @@
+import { createHash } from 'node:crypto';
+import { describe, expect, it } from 'vitest';
+import { canonicalJson } from '../packages/contracts/src/index.js';
+import { CAPABILITY_IDS, findCapability } from '../packages/contracts/src/capabilities.js';
+import { userToolContextSchema } from '../packages/kernel/src/user-context.js';
+import {
+  MODEL_TOOL_NAMES as TOOL_NAMES,
+  TOOL_NAMES as DESKTOP_TOOL_NAMES,
+  nativeToolSchemas,
+  resolveNativeCall,
+  toolDefinition,
+  toolDefinitions,
+  toolNamesFromEnvelope,
+  toolProjectionDigest,
+  toolSchemaHash,
+} from '../packages/kernel/src/tool-registry.js';
+
+/**
+ * H-01 counter-examples, at the layer where they are decidable:
+ *
+ * - one declaration per granted tool, with the tool's own argument schema;
+ * - an unknown name stays unknown instead of collapsing into "invalid request";
+ * - editing what the model is shown changes the manifest hash;
+ * - the envelope projection and the native projection cannot drift apart.
+ */
+
+const sha = (value: unknown) => createHash('sha256').update(canonicalJson(value)).digest('hex');
+
+describe('tool registry', () => {
+  it('keeps backend-only delegation out of the existing desktop catalog without hiding it from model tools', () => {
+    expect(DESKTOP_TOOL_NAMES).not.toContain('agent.delegate');
+    expect(TOOL_NAMES).toContain('agent.delegate');
+    expect(nativeToolSchemas(['agent.delegate'])[0]?.name).toBe('agent.delegate');
+  });
+  it('derives every executable tool from one call schema and the capability catalog', () => {
+    expect(TOOL_NAMES.length).toBeGreaterThanOrEqual(24);
+    for (const name of TOOL_NAMES) {
+      const definition = toolDefinition(name)!;
+      expect(definition.description.length).toBeGreaterThan(0);
+      // Most tools take an object; a few take a union of argument shapes.
+      expect(Object.keys(definition.parameters)).toEqual(
+        expect.arrayContaining([expect.stringMatching(/^(type|oneOf)$/)]),
+      );
+      expect(findCapability(name)).toBeDefined();
+      expect(['read', 'write', 'exclusive']).toContain(definition.concurrency);
+      expect(definition.timeoutMs).toBeGreaterThan(0);
+    }
+  });
+
+  it('keeps the arguments schema free of the name envelope', () => {
+    const read = toolDefinition('workspace.read')!;
+    const properties = (read.parameters as { properties: Record<string, unknown> }).properties;
+    expect(Object.keys(properties)).toContain('path');
+    expect(Object.keys(properties)).not.toContain('name');
+  });
+
+  it('lists one declaration per granted tool, sorted, and drops unknown names', () => {
+    const schemas = nativeToolSchemas(['workspace.read', 'workspace.list', 'workspace.read']);
+    expect(schemas.map((schema) => schema.name)).toEqual(['workspace.list', 'workspace.read']);
+    expect(nativeToolSchemas(['not.a.tool'])).toEqual([]);
+    // Descriptions and parameters are the ones the model will compare against.
+    expect(schemas[0]).toMatchObject({
+      name: 'workspace.list',
+      description: toolDefinition('workspace.list')!.description,
+      parameters: toolDefinition('workspace.list')!.parameters,
+    });
+    // The provider list never leaks the kernel-only metadata.
+    expect(Object.keys(schemas[0]!)).toEqual(['name', 'description', 'parameters']);
+  });
+
+  it('resolves a declared tool, and keeps the three refusals apart', () => {
+    const advertised = ['workspace.read', 'workspace.list'];
+    const call = resolveNativeCall(
+      'workspace.read',
+      { path: 'README.md', offsetBytes: 0, maxBytes: 4096 },
+      advertised,
+    );
+    expect(call).toMatchObject({ kind: 'call', call: { name: 'workspace.read' } });
+
+    expect(resolveNativeCall('not.a.tool', {}, advertised)).toEqual({
+      kind: 'unknown',
+      name: 'not.a.tool',
+    });
+    expect(resolveNativeCall('workspace.edit', {}, advertised)).toEqual({
+      kind: 'not-advertised',
+      name: 'workspace.edit',
+    });
+    const invalid = resolveNativeCall('workspace.read', { path: 42 }, advertised);
+    expect(invalid.kind).toBe('invalid');
+    expect(invalid.kind === 'invalid' ? invalid.reason : '').toContain('path');
+  });
+
+  it('changes the manifest hash when what the model sees changes', () => {
+    const base = toolDefinitions(['workspace.read']);
+    const digest = toolProjectionDigest(base);
+    expect(toolSchemaHash(['workspace.read'])).toBe(digest);
+    // Any of these edits is a schema change; each must invalidate the old hash.
+    expect(toolProjectionDigest([{ ...base[0]!, description: 'Read something else.' }])).not.toBe(
+      digest,
+    );
+    expect(
+      toolProjectionDigest([{ ...base[0]!, parameters: { type: 'object', properties: {} } }]),
+    ).not.toBe(digest);
+    expect(toolProjectionDigest([{ ...base[0]!, timeoutMs: base[0]!.timeoutMs + 1 }])).not.toBe(
+      digest,
+    );
+    // A hash of the names alone would miss all three; guard against that shortcut.
+    expect(sha({ names: ['workspace.read'] })).not.toBe(digest);
+  });
+
+  it('agrees with the legacy envelope about which tools are advertised', () => {
+    const granted = ['project.list', 'workspace.read', 'workspace.edit', 'knowledge.search'];
+    expect(toolNamesFromEnvelope(userToolContextSchema(granted))).toEqual([...granted].sort());
+    expect(nativeToolSchemas(granted).map((schema) => schema.name)).toEqual([...granted].sort());
+    expect(toolNamesFromEnvelope(null)).toEqual([]);
+  });
+
+  it('describes only capabilities the catalog knows', () => {
+    // Every manifest tool name is executable and therefore describable.
+    for (const name of TOOL_NAMES) expect(CAPABILITY_IDS).toContain(name);
+  });
+});

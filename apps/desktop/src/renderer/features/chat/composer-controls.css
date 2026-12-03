@@ -1,0 +1,407 @@
+.composer-bottom {
+  container: composer-toolbar / inline-size;
+}
+.composer-options {
+  position: relative;
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.composer-options-left {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 0;
+  flex: 0 0 auto;
+}
+.composer-option-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 30px;
+  border-radius: 9px;
+  padding: 0 8px;
+  color: var(--text);
+  font-size: 14px;
+  white-space: nowrap;
+  min-width: 0;
+}
+.composer-option-trigger:hover,
+.composer-option-trigger.is-open {
+  background: var(--surface-soft);
+}
+.composer-options :is(.composer-option-trigger, .composer-popover button):focus-visible {
+  outline: none;
+  background-color: var(--surface-sunken);
+  color: var(--accent-strong);
+}
+.composer-option-add {
+  width: 28px;
+  padding: 0;
+  color: var(--text);
+}
+.composer-option-approval {
+  padding: 0 9px;
+  gap: 5.3px;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+.composer-option-approval > svg {
+  color: inherit;
+}
+.composer-option-model {
+  margin-left: auto;
+  gap: 7px;
+  flex-shrink: 1;
+  padding: 0 3.7px 0 6px;
+  color: var(--text);
+  font-size: 14px;
+}
+.composer-option-model > svg {
+  color: var(--text-muted);
+}
+.composer-selected-model {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 220px;
+  font-size: 14px;
+}
+.composer-collaboration {
+  color: #9c70f6;
+  font-size: 11px;
+}
+.composer-popover {
+  position: absolute;
+  z-index: 60;
+  bottom: calc(100% + 12px);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 18px;
+  padding: 6px;
+  box-shadow: var(--shadow-menu);
+  max-height: min(520px, calc(70dvh / var(--app-ui-scale, 1)));
+  overflow: auto;
+  min-width: 320px;
+}
+.composer-popover-model {
+  right: 0;
+  width: 330px;
+}
+.composer-popover-approval {
+  left: 0;
+  width: min(510px, calc(100vw - 110px));
+}
+.composer-popover-add {
+  left: 0;
+  width: min(232px, calc(100vw - 32px));
+  min-width: 0;
+  border-radius: var(--radius-lg);
+}
+.composer-menu-caption {
+  padding: 8px 10px;
+  font-size: 14px;
+  font-weight: 400;
+  color: #6b6b6b;
+}
+.composer-popover button:not(:where(.hp-learn-more)) {
+  display: grid;
+  grid-template-columns: 17px minmax(0, 1fr) 16px;
+  align-items: start;
+  column-gap: 10px;
+  row-gap: 1px;
+  padding: 9px 10px;
+  width: 100%;
+  border-radius: 10px;
+  min-height: 38px;
+  text-align: left;
+  line-height: 1.45;
+}
+.composer-popover button > svg {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  width: 17px;
+  height: 17px;
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--text-secondary);
+}
+.composer-popover button > strong {
+  grid-column: 2;
+  grid-row: 1;
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--text);
+}
+.composer-popover button:not(:where(.hp-learn-more)) > span:not(.composer-menu-check) {
+  grid-column: 2;
+  grid-row: 2;
+  color: var(--text-secondary);
+  font-size: 13.5px;
+}
+.composer-popover button > .composer-menu-check {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  align-self: center;
+  justify-self: end;
+  margin-left: 0;
+  color: var(--text);
+  font-size: 15px;
+}
+/* Codex paints the unrestricted preset as a warning row. */
+.composer-popover button.is-danger > strong,
+.composer-popover button.is-danger > span:not(.composer-menu-check),
+.composer-popover button.is-danger > svg {
+  color: #e25507;
+}
+.composer-menu-note {
+  font-size: 12px;
+  color: #9c9c9c;
+  line-height: 1.6;
+  padding: 8px 10px;
+}
+.composer-menu-divider {
+  height: 1px;
+  margin: 5px 6px;
+  background: #eeeeee;
+}
+.composer-ultra {
+  color: #976ae9 !important;
+}
+@media (max-width: 1100px) {
+  .composer-option-trigger {
+    font-size: var(--text-sm);
+    padding: 4px 6px;
+  }
+  .composer-selected-model,
+  .composer-collaboration {
+    font-size: var(--text-sm);
+  }
+  .composer-selected-model {
+    max-width: 135px;
+  }
+  .has-dock .composer-option-approval > span:not(.composer-tip) {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  .composer-popover-model {
+    width: 285px;
+    min-width: 260px;
+  }
+  .composer-popover-approval {
+    width: 290px;
+    min-width: 240px;
+  }
+  .composer-popover button:not(:where(.hp-learn-more)) {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .composer-popover button:not(:where(.hp-learn-more)) > span:not(.composer-menu-check) {
+    font-size: var(--text-xs);
+  }
+  .composer-option-approval > span:not(.composer-tip) {
+    display: none;
+  }
+  .composer-selected-model {
+    max-width: 105px;
+  }
+  .composer-collaboration {
+    font-size: var(--text-xs);
+  }
+  .composer-options {
+    gap: 3px;
+  }
+  .composer-options-left {
+    gap: 0;
+  }
+}
+.composer-popover-add button[role='menuitem'] {
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: center;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+}
+.composer-popover-add button[role='menuitem'] > svg {
+  grid-row: 1;
+  margin-top: 0;
+}
+.composer-popover-add button[role='menuitem'] > strong {
+  font-weight: 400;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.composer-popover-add button[role='menuitem']:is(:hover, :focus-visible) {
+  background: var(--surface-soft);
+}
+@media (pointer: coarse) {
+  .chat-composer .composer-bottom {
+    height: auto;
+    min-height: 44px;
+  }
+  .chat-composer .composer-bottom :is(.composer-option-trigger, .composer-mic, .composer-send) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .composer-popover button[role^='menuitem']:not(.hp-learn-more) {
+    min-height: 44px;
+  }
+}
+
+/* Hover hint: Codex draws a 31px black pill (r12, 14px) above the trigger. */
+.composer-tip {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 3px);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 14px;
+  border-radius: 12px;
+  background: #0d0d0d;
+  color: #fff;
+  font-size: 14px;
+  line-height: 21px;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.12s ease 0.4s,
+    visibility 0s linear 0.52s;
+  z-index: 70;
+}
+.composer-tip kbd {
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: #3f3f3f;
+  color: #fff;
+  font: inherit;
+  line-height: 15px;
+}
+.has-tip {
+  position: relative;
+}
+.has-tip:hover > .composer-tip,
+.has-tip:focus-visible > .composer-tip {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0.4s, 0s;
+}
+/* A menu that is already open explains the control; keep the hint out of it. */
+.composer-option-trigger.is-open > .composer-tip {
+  opacity: 0;
+  visibility: hidden;
+}
+
+/* Codex-style permission menu: one header, three rows, one sentence each. */
+.composer-popover-approval {
+  width: min(392px, calc(100vw - 110px));
+  padding: 4px 0 8px;
+  border-radius: 16px;
+}
+.permission-menu-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 18px 2px;
+  color: #8b8b8b;
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+.permission-menu-header > .hp-learn-more {
+  margin-inline-start: auto;
+}
+.composer-popover .permission-menu-item {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) 18px;
+  align-items: center;
+  column-gap: 14px;
+  width: calc(100% - 12px);
+  min-height: 48px;
+  margin: 0 6px;
+  padding: 7px 18px;
+  border-radius: 10px;
+  text-align: left;
+}
+.composer-popover .permission-menu-item:hover {
+  background: #f5f5f5;
+}
+.composer-popover .permission-menu-item > .permission-menu-icon {
+  grid-column: 1;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #3f3f3f;
+  font-size: inherit;
+}
+.composer-popover .permission-menu-icon svg {
+  width: 20px;
+  height: 20px;
+}
+.composer-popover .permission-menu-item > .permission-menu-copy {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1px;
+  color: inherit;
+  font-size: inherit;
+}
+.composer-popover .permission-menu-copy > strong {
+  grid-column: auto;
+  grid-row: auto;
+  color: #1f1f1f;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: normal;
+}
+.composer-popover .permission-menu-copy > span {
+  grid-column: auto;
+  grid-row: auto;
+  color: #7d7d7d;
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: normal;
+}
+.composer-popover .permission-menu-item > .permission-menu-check {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
+  align-self: center;
+  color: #1f1f1f;
+  font-size: 17px;
+  line-height: 1;
+}
+.composer-popover .permission-menu-check svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 2;
+}
+.composer-popover .permission-menu-full .permission-menu-icon,
+.composer-popover .permission-menu-full .permission-menu-icon svg,
+.composer-popover .permission-menu-full .permission-menu-copy > strong,
+.composer-popover .permission-menu-full .permission-menu-copy > span {
+  color: #d9480f;
+}
+@container composer-toolbar (max-width: 420px) {
+  .composer-options > .composer-popover {
+    inset-inline: 0 auto;
+    min-width: 0;
+    max-width: 100cqi;
+  }
+  .composer-popover button > strong {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}

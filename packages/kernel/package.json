@@ -1,0 +1,21 @@
+{
+  "name": "@horae/kernel",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@horae/contracts": "workspace:*",
+    "@horae/documents": "workspace:*",
+    "@horae/execution": "workspace:*",
+    "@horae/host": "workspace:*",
+    "@horae/knowledge": "workspace:*",
+    "@horae/projects": "workspace:*",
+    "@horae/providers": "workspace:*",
+    "@horae/storage": "workspace:*",
+    "@horae/verification": "workspace:*",
+    "@horae/workspaces": "workspace:*",
+    "@vscode/tree-sitter-wasm": "0.3.1",
+    "better-sqlite3": "13.0.3",
+    "zod": "4.6.7"
+  }
+}

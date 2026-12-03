@@ -1,0 +1,16 @@
+{
+  "name": "@horae/cli",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@horae/contracts": "workspace:*",
+    "@horae/control": "workspace:*",
+    "@horae/kernel": "workspace:*",
+    "@horae/projects": "workspace:*",
+    "@horae/sdk": "workspace:*",
+    "@horae/storage": "workspace:*",
+    "ajv": "8.20.0",
+    "zod": "4.6.7"
+  }
+}

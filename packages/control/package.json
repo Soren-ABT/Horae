@@ -1,0 +1,27 @@
+{
+  "name": "@horae/control",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@horae/contracts": "workspace:*",
+    "@horae/documents": "workspace:*",
+    "@horae/execution": "workspace:*",
+    "@horae/host": "workspace:*",
+    "@horae/kernel": "workspace:*",
+    "@horae/knowledge": "workspace:*",
+    "@horae/projects": "workspace:*",
+    "@horae/providers": "workspace:*",
+    "@horae/storage": "workspace:*",
+    "@horae/verification": "workspace:*",
+    "@horae/workspaces": "workspace:*",
+    "@modelcontextprotocol/client": "2.4.0",
+    "ajv": "8.20.0",
+    "google-auth-library": "10.9.1",
+    "node-pty": "1.1.0",
+    "pyright": "1.1.414",
+    "typescript": "6.0.3",
+    "vscode-jsonrpc": "8.2.1",
+    "zod": "4.6.7"
+  }
+}

@@ -1,0 +1,309 @@
+:root[data-appearance='prism'] {
+  --canvas: #f2f2f2;
+  --sidebar: #f6f6f6;
+  --workspace-paper: #f9fbfc;
+  --panel: #eff4f6;
+  --surface: #fff;
+  --surface-soft: #edf2f5;
+  --surface-sunken: #dfe8ec;
+  --composer-surface: #fff;
+  --user-bubble: #e3edf0;
+  --line: #d6e0e5;
+  --line-strong: #abbcc4;
+  --text: #1c2a31;
+  --text-secondary: #465a63;
+  --text-muted: #566871;
+  --text-faint: #67747e;
+  --accent: #246c78;
+  --accent-strong: #205f70;
+  --accent-soft: #deedf0;
+  --muted: var(--text-secondary);
+  --faint: var(--text-muted);
+  --hover: var(--surface-soft);
+  --prism-facet-first: #448f98;
+  --prism-facet-last: #8370a7;
+  --prism-highlight: #fff;
+  --prism-nav-selected: #e8e8e8;
+  --prism-nav-line: #d7d7d7;
+  --prism-nav-silver: #888;
+  --prism-shadow: rgb(32 49 65 / 16%);
+  --prism-cut: linear-gradient(
+    115deg,
+    var(--prism-facet-first),
+    var(--prism-highlight) 37%,
+    var(--prism-facet-last) 70%,
+    transparent
+  );
+  background-color: var(--canvas);
+  color: var(--text);
+}
+:root[data-appearance='prism'][data-color-scheme='dark'] {
+  --canvas: #1c1c1c;
+  --sidebar: #1c1c1c;
+  --workspace-paper: #181818;
+  --panel: #202020;
+  --surface: #292929;
+  --surface-soft: #303030;
+  --surface-sunken: #393939;
+  --composer-surface: #363636;
+  --user-bubble: #2c2f31;
+  --line: #3b3e40;
+  --line-strong: #596065;
+  --text: #ecedee;
+  --text-secondary: #c2c6ca;
+  --text-muted: #a5aeb2;
+  --text-faint: #929a9f;
+  --text-inverse: #182126;
+  --accent: #9ad7da;
+  --accent-strong: #ade0e3;
+  --accent-soft: #293a3c;
+  --prism-facet-first: #7dcecf;
+  --prism-facet-last: #ad9bc9;
+  --prism-highlight: #748087;
+  --prism-nav-selected: #2e2e2e;
+  --prism-nav-line: #454545;
+  --prism-nav-silver: #aaa;
+  --prism-shadow: rgb(0 0 0 / 38%);
+}
+
+/* Alabaster keeps the reading surface pale and reserves richer ochre for cut edges. */
+:root[data-appearance='prism'][data-prism-tone='warm'][data-color-scheme='light'] {
+  --workspace-paper: #f6f4ee;
+  --panel: #eee8dc;
+  --surface: #fffbf2;
+  --surface-soft: #eee7d9;
+  --surface-sunken: #e5dac7;
+  --composer-surface: #fffcf5;
+  --user-bubble: #eddfc6;
+  --line: #d9ceba;
+  --line-strong: #ac9579;
+  --text: #352d26;
+  --text-secondary: #655749;
+  --text-muted: #706355;
+  --text-faint: #756859;
+  --text-inverse: #fffaf1;
+  --accent: #88522d;
+  --accent-strong: #744324;
+  --accent-soft: #ebd8b9;
+  --prism-facet-first: #a15a34;
+  --prism-facet-last: #cb962e;
+  --prism-highlight: #fff2cc;
+  --prism-shadow: rgb(77 49 22 / 18%);
+  --prism-code-paper: #f1ebdf;
+  --prism-code-string: #4d633e;
+  --prism-code-variable: #904124;
+  --prism-nav-ink: #303030;
+  --prism-nav-muted: #626262;
+}
+:root[data-appearance='prism'][data-prism-tone='warm'][data-color-scheme='light']
+  :is(.app-rail, .sidebar) {
+  --sidebar: #ebe6dc;
+  --prism-nav-selected: color-mix(in srgb, var(--sidebar) 93%, #382f23);
+  --sidebar-selected: var(--prism-nav-selected);
+  background-color: var(--sidebar);
+}
+:root[data-appearance='prism'][data-prism-tone='warm'][data-color-scheme='light'] .sidebar {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+
+/* Charcoal leaves the workspace, navigation and composer on their neutral bases. */
+:root[data-appearance='prism'][data-prism-tone='warm'][data-color-scheme='dark'] {
+  --panel: #25211e;
+  --surface: #302923;
+  --surface-soft: #3a3028;
+  --surface-sunken: #493a2e;
+  --user-bubble: #40342a;
+  --line: #4a3f35;
+  --line-strong: #81674e;
+  --text: #f4eade;
+  --text-secondary: #d4c3b1;
+  --text-muted: #bbab99;
+  --text-faint: #afa08f;
+  --text-inverse: #2c2119;
+  --accent: #e7b47b;
+  --accent-strong: #f2c995;
+  --accent-soft: #4a382a;
+  --prism-facet-first: #d68b5a;
+  --prism-facet-last: #f0c47d;
+  --prism-highlight: #ad9475;
+  --prism-code-paper: #292521;
+  --prism-code-string: #b6cb9b;
+  --prism-code-variable: #efa978;
+  --prism-nav-ink: #ededed;
+  --prism-nav-muted: #adadad;
+}
+:root[data-appearance='prism'][data-prism-tone='warm'] :is(.sidebar, .app-rail, .desktop-titlebar) {
+  --text: var(--prism-nav-ink);
+  --text-secondary: var(--prism-nav-muted);
+  --text-muted: var(--prism-nav-muted);
+  color: var(--text);
+}
+:root[data-appearance='prism'][data-prism-tone='warm'] .code-block {
+  background: var(--prism-code-paper);
+  border-radius: 7px 13px 7px 13px;
+  corner-shape: round bevel round bevel;
+}
+:root[data-appearance='prism'][data-prism-tone='warm'] .code-block > .code-block-head {
+  background: var(--surface-soft);
+  box-shadow: inset 0 -1px var(--line);
+}
+:root[data-appearance='prism'][data-prism-tone='warm'] .code-block .code-token.is-variable {
+  color: var(--prism-code-variable);
+}
+:root[data-appearance='prism'][data-prism-tone='warm'] .code-block .code-token.is-string {
+  color: var(--prism-code-string);
+}
+:root[data-appearance='prism'][data-prism-tone='warm'] .composer-option-model {
+  color: var(--accent-strong);
+}
+
+:root[data-appearance='prism'] :is(.app-shell, .desktop-titlebar, .app-rail) {
+  background-color: var(--canvas);
+}
+:root[data-appearance='prism'] .sidebar {
+  background: var(--sidebar);
+  box-shadow:
+    inset -1px 0 var(--prism-nav-line),
+    inset -2px 0 var(--sidebar);
+}
+:root[data-appearance='prism'] :is(.sidebar, .app-rail, .desktop-titlebar) {
+  --line: var(--prism-nav-line);
+  --surface-soft: var(--prism-nav-selected);
+  --surface-sunken: var(--prism-nav-selected);
+  --accent-soft: var(--prism-nav-selected);
+  --accent-strong: currentColor;
+  --accent: currentColor;
+}
+:root[data-appearance='prism'] .sidebar .settings-search {
+  background: var(--sidebar);
+  border-color: var(--prism-nav-line);
+  box-shadow: none;
+}
+:root[data-appearance='prism'] :is(.workspace, .settings-page, .welcome-workspace) {
+  background: var(--workspace-paper);
+}
+:root[data-appearance='prism']
+  :is(.conversation-row.selected, .settings-nav-group > button.selected) {
+  position: relative;
+  border-radius: 4px 9px 4px 9px;
+  corner-shape: round bevel round bevel;
+  background: var(--prism-nav-selected);
+  box-shadow: none;
+  color: var(--text);
+}
+:root[data-appearance='prism']
+  :is(.conversation-row.selected, .settings-nav-group > button.selected)::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 1px;
+  inset-block: 5px;
+  width: 3px;
+  clip-path: polygon(0 3px, 100% 0, 100% calc(100% - 3px), 0 100%);
+  background: var(--prism-nav-silver);
+  pointer-events: none;
+}
+:root[data-appearance='prism'] .chat-message.from-user {
+  border-radius: 16px 7px 16px 7px;
+  corner-shape: round bevel round bevel;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+/* A second, inset edge and two short polished facets give the solid surface its depth. */
+:root[data-appearance='prism'] :is(.chat-composer, .composer-popover, .search-palette) {
+  border: 1px solid var(--line-strong);
+  border-radius: 10px 18px 10px 18px;
+  corner-shape: round bevel round bevel;
+  background: var(--surface);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--prism-highlight) 70%, var(--surface)),
+    0 2px 2px -1px var(--prism-shadow),
+    0 10px 22px -10px var(--prism-shadow);
+}
+:root[data-appearance='prism'] .chat-composer {
+  background-color: var(--composer-surface);
+}
+:root[data-appearance='prism'] .search-palette {
+  position: relative;
+  backdrop-filter: none;
+}
+:root[data-appearance='prism'] :is(.chat-composer, .composer-popover, .search-palette)::before,
+:root[data-appearance='prism'] :is(.chat-composer, .composer-popover, .search-palette)::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+}
+:root[data-appearance='prism'] :is(.chat-composer, .composer-popover, .search-palette)::before {
+  inset: 1px 1px auto auto;
+  width: 34px;
+  height: 20px;
+  clip-path: polygon(0 0, 50% 0, 100% 85%, 100% 100%);
+  background: var(--prism-cut);
+}
+:root[data-appearance='prism'] :is(.chat-composer, .composer-popover, .search-palette)::after {
+  inset: auto auto 0 17px;
+  width: min(32%, 122px);
+  height: 2px;
+  background: var(--prism-cut);
+}
+:root[data-appearance='prism'] .composer-option-model {
+  border-radius: 4px 7px 4px 7px;
+  corner-shape: round bevel round bevel;
+  padding-inline: 7px;
+  background: var(--surface-soft);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+:root[data-appearance='prism'] .composer-option-model::before {
+  content: '';
+  flex: 0 0 9px;
+  height: 13px;
+  clip-path: polygon(50% 0, 100% 42%, 56% 100%, 0 61%);
+  background: linear-gradient(
+    69deg,
+    var(--prism-facet-first) 44%,
+    var(--prism-highlight) 46% 52%,
+    var(--prism-facet-last) 54%
+  );
+}
+:root[data-appearance='prism'] .composer-option-model:is(:hover, .is-open) {
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+}
+:root[data-appearance='prism'] .composer-option-model:focus-visible {
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-appearance='prism'] {
+    --prism-cut: linear-gradient(
+      115deg,
+      var(--prism-facet-first),
+      var(--prism-highlight) 40%,
+      var(--prism-facet-last)
+    );
+  }
+  :root[data-appearance='prism'] :is(.chat-composer, .composer-popover, .search-palette) {
+    box-shadow: inset 0 0 0 1px var(--prism-highlight);
+  }
+}
+@media (prefers-contrast: more), (forced-colors: active) {
+  :root[data-appearance='prism'] :is(.chat-composer, .composer-popover, .search-palette) {
+    border-color: var(--text-muted);
+    box-shadow: none;
+  }
+  :root[data-appearance='prism'] :is(.chat-composer, .composer-popover, .search-palette)::before,
+  :root[data-appearance='prism'] :is(.chat-composer, .composer-popover, .search-palette)::after {
+    content: none;
+  }
+  :root[data-appearance='prism'] .composer-option-model::before,
+  :root[data-appearance='prism']
+    :is(.conversation-row.selected, .settings-nav-group > button.selected)::before {
+    background: currentColor;
+  }
+}
+@media (forced-colors: active) {
+  :root[data-appearance='prism'] :is(.chat-composer, .composer-popover, .search-palette) {
+    border-color: CanvasText;
+  }
+}

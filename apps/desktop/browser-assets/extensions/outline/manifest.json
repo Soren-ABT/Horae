@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Horae 页面目录",
+  "version": "1.0.0",
+  "description": "在有多个标题的网页中打开可跳转的目录。",
+  "permissions": ["storage"],
+  "options_page": "options.html",
+  "content_scripts": [
+    { "matches": ["http://*/*", "https://*/*"], "js": ["outline.js"], "run_at": "document_idle" }
+  ]
+}

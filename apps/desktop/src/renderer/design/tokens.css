@@ -1,0 +1,104 @@
+/* Horae design tokens: the single source for colour, type, spacing and motion.
+   Component CSS must reference these variables instead of literal values. */
+
+:root {
+  color-scheme: light;
+
+  --canvas: #f3f3f2;
+  --surface: #ffffff;
+  --surface-soft: #f6f6f5;
+  --surface-sunken: #efefee;
+  --sidebar: #f8f8f8;
+  --sidebar-selected: #ececec;
+  --keyboard-wash: rgb(0 0 0 / 8%);
+  --panel: #fafafa;
+  --workspace-paper: #ffffff;
+  --user-bubble: #e7f2ff;
+  --font-reading: var(--font-sans);
+  --chat-reading-width: 810px;
+
+  --line: #ededeb;
+  --line-strong: #dededb;
+
+  --text: #272829;
+  --text-secondary: #626568;
+  --text-muted: #8b8c8c;
+  --text-faint: #adadad;
+  --text-inverse: #ffffff;
+
+  --accent: #3881f6;
+  --accent-soft: #e8f2ff;
+  --accent-strong: #2a6ed6;
+  --positive: #29955b;
+  --positive-soft: #e7f4ec;
+  --warning: #b7791f;
+  --warning-soft: #fdf3e2;
+  --danger: #c0392b;
+  --danger-soft: #fbeaea;
+  --diff-add-bg: #e6f1e6;
+  --diff-remove-bg: #fae5e1;
+  --diff-add: #108348;
+  --diff-remove: #b63c43;
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 32px;
+  --space-8: 40px;
+
+  /*
+   * Latin from the platform UI face; CJK named explicitly so the fallback is the
+   * same on every Windows machine instead of whatever Chromium picks first.
+   * A different CJK face changes glyph advance, which reads as a letter-spacing
+   * difference even when `letter-spacing` is `normal` everywhere.
+   */
+  --font-system:
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei',
+    'PingFang SC', 'Noto Sans CJK SC', sans-serif;
+  --font-sans: var(--font-system);
+  --font-reading-default: var(--font-system);
+  --font-source-han: 'Horae Source Han Sans SC', 'Microsoft YaHei UI', 'PingFang SC', sans-serif;
+  --font-mono:
+    ui-monospace, 'SFMono-Regular', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+  --text-2xl: 26px;
+
+  --leading-tight: 1.25;
+  --leading-base: 1.55;
+
+  --shadow-menu: 0 8px 24px rgba(35, 38, 40, 0.1), 0 1px 3px rgba(35, 38, 40, 0.06);
+  --shadow-overlay: 0 16px 48px rgba(35, 38, 40, 0.16);
+
+  --motion-fast: 120ms;
+  --motion-base: 160ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  --z-sticky: 10;
+  --z-popover: 40;
+  --z-dialog: 60;
+  --z-toast: 80;
+
+  --rail-width: 56px;
+  --sidebar-width: 323px;
+  --dock-width: 420px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-fast: 0ms;
+    --motion-base: 0ms;
+  }
+}

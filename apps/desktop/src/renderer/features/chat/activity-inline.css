@@ -1,0 +1,135 @@
+/*
+ * Executed-call rows inside the transcript.
+ *
+ * Flat on purpose: the reference product spends one line per command or changed
+ * file. A bordered card around each call made the conversation three times
+ * taller than the reference and pushed real replies off the screen.
+ */
+
+.activity-inline {
+  margin: 4px 0 10px;
+}
+
+.activity-inline-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.activity-inline-head:hover {
+  color: var(--text);
+}
+
+.activity-inline-rows {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.activity-inline-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 26px;
+  /* Under the header's label, not under its chevron. */
+  padding-left: 20px;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+/* A single call has no header, so its row aligns with the reply text. */
+.is-bare .activity-inline-row {
+  padding-left: 0;
+}
+
+.activity-inline-row > svg {
+  flex: none;
+  color: var(--text-faint);
+}
+.activity-inline-row:has(.activity-read-row) {
+  flex-wrap: wrap;
+}
+.activity-inline-target.activity-read-trigger {
+  color: var(--accent-strong);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+}
+.activity-read-row {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+.activity-read-content small,
+small.activity-read-content {
+  color: var(--text-secondary);
+}
+.activity-read-content pre {
+  margin: 3px 0 8px;
+  padding: 6px 10px;
+  max-height: 15rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  background: var(--surface-soft);
+  color: var(--text);
+}
+
+.activity-inline-verb {
+  flex: none;
+}
+
+.activity-inline-target,
+.activity-inline-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-inline-target {
+  font-family: var(--font-mono);
+  color: var(--text);
+}
+
+.activity-inline-row .is-added,
+.activity-inline-row .is-removed {
+  flex: none;
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+
+.activity-inline-row .is-added {
+  color: var(--diff-add);
+}
+
+.activity-inline-row .is-removed {
+  color: var(--danger);
+}
+
+.activity-inline-duration {
+  flex: none;
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.activity-inline-row.is-running .activity-inline-verb {
+  color: var(--accent-strong);
+}
+
+.activity-inline-row.is-denied .activity-inline-verb,
+.activity-inline-row.is-failed .activity-inline-verb {
+  color: color-mix(in srgb, var(--warning) 72%, var(--text));
+}

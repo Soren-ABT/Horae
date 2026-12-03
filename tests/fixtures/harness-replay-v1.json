@@ -1,0 +1,23 @@
+{
+  "initialPrompt": "Initialize the replay workspace.",
+  "prompt": "Apply the recorded workspace change and deliver.",
+  "settledText": "Recorded delivery complete.",
+  "tool": "workspace.edit",
+  "edits": [
+    {
+      "op": "create",
+      "path": "out/result.txt",
+      "expectedHash": null,
+      "content": "Recorded file.\n"
+    }
+  ],
+  "originalTree": {
+    "README.md": "RnJvemVuIHJlcG9zaXRvcnkuCg==",
+    "data/original.bin": "AAr/"
+  },
+  "expectedTree": {
+    "README.md": "RnJvemVuIHJlcG9zaXRvcnkuCg==",
+    "data/original.bin": "AAr/",
+    "out/result.txt": "UmVjb3JkZWQgZmlsZS4K"
+  }
+}

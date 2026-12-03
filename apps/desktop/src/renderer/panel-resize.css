@@ -1,0 +1,44 @@
+.panel-resize-handle {
+  position: absolute;
+  z-index: 32;
+  top: 0;
+  bottom: 0;
+  width: 7px;
+  cursor: col-resize;
+  touch-action: none;
+  outline-offset: -2px;
+}
+.panel-resize-handle[data-edge='start'] {
+  left: 0;
+}
+.panel-resize-handle[data-edge='end'] {
+  right: 0;
+}
+.panel-resize-handle::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: transparent;
+  transition: background-color 120ms ease;
+}
+.panel-resize-handle[data-edge='start']::after {
+  left: 0;
+}
+.panel-resize-handle[data-edge='end']::after {
+  right: 0;
+}
+.panel-resize-handle:hover::after,
+.panel-resize-handle:focus-visible::after,
+.panel-resize-handle.is-resizing::after {
+  background: #8cb4e9;
+}
+.panel-is-resizing,
+.panel-is-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+.panel-is-resizing .app-shell {
+  transition: none;
+}

@@ -1,0 +1,217 @@
+.pdf-reader {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  color: #343a37;
+}
+.pdf-reader-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 20px 12px;
+}
+.pdf-page-controls {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #858b87;
+  font-size: 12px;
+}
+.pdf-page-controls input {
+  width: 43px;
+  padding: 5px;
+  border: 1px solid #e6e8e5;
+  border-radius: 6px;
+  text-align: center;
+  background: #fff;
+  color: #343a37;
+}
+.pdf-page-controls button {
+  min-width: 28px;
+  font-size: 20px;
+}
+.pdf-reader-caption {
+  padding: 0 22px;
+  margin: 0 0 10px;
+  color: #777e79;
+  font-size: 11px;
+}
+.pdf-reader-notice {
+  color: #858b85;
+  font-size: 11px;
+  line-height: 1.7;
+  margin: 0 0 12px;
+  overflow-wrap: anywhere;
+}
+.pdf-reader > .pdf-reader-notice {
+  padding: 0 22px;
+}
+.pdf-reader-body {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  outline-offset: -3px;
+  scrollbar-gutter: stable;
+  background: #f5f5f3;
+}
+.pdf-page-image {
+  margin: 18px;
+}
+.pdf-page-image img {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: white;
+  box-shadow: 0 2px 14px #0000000c;
+}
+.pdf-page-image figcaption {
+  margin: 12px 0;
+  color: #90958f;
+  font-size: 10px;
+  text-align: center;
+}
+.pdf-reader-loading,
+.pdf-reader-empty,
+.pdf-reader-error {
+  padding: 24px;
+  font-size: 12px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+.pdf-reader-error .text-button {
+  margin-right: 12px;
+}
+.pdf-reader-info {
+  padding: 12px 22px;
+  border-top: 1px solid #eceeeb;
+  font-size: 11px;
+  color: #8b918b;
+  max-height: 34%;
+  overflow: auto;
+}
+.pdf-reader-info summary {
+  cursor: pointer;
+}
+.pdf-reader-info dl > div {
+  margin: 12px 0;
+}
+.pdf-reader-info dd {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+  color: #626b63;
+}
+.pdf-reader-info p {
+  line-height: 1.7;
+}
+.registered-text-reader {
+  padding: 15px 22px 20px;
+  min-width: 0;
+  background: white;
+}
+.library-preview > .registered-text-reader {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.pdf-text-pagination {
+  border-top: 1px solid #eeefed;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 12px;
+  margin-top: 18px;
+  font-size: 10px;
+  color: #8c938b;
+}
+.pdf-text-pagination button {
+  font-size: 11px;
+}
+.pdf-text-page-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin-top: 15px;
+  font-size: 11px;
+  color: #92988f;
+}
+.knowledge-collection-picker {
+  border-top: 1px solid #eceeea;
+  padding-top: 10px;
+  margin-top: 10px;
+  font-size: 11px;
+}
+.knowledge-collection-picker .project-file-list li {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.knowledge-collection-picker small {
+  color: #91978e;
+}
+.pdf-import-control {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 9px;
+  font-size: 11px;
+  color: #868e83;
+}
+.pdf-import-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.pdf-import-jobs {
+  width: 100%;
+  padding: 10px 0;
+  border-top: 1px solid #edf0e9;
+}
+.pdf-import-jobs summary {
+  cursor: pointer;
+}
+.pdf-import-job {
+  margin: 12px 0;
+  line-height: 1.7;
+}
+.pdf-import-job header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: #50594f;
+}
+.pdf-import-job ul {
+  padding-left: 16px;
+}
+.pdf-import-job p {
+  margin: 5px 0;
+}
+.pdf-import-job-id {
+  overflow-wrap: anywhere;
+  font-size: 10px;
+}
+.library-heading .pdf-import-control {
+  align-items: flex-end;
+}
+.library-pdf-import {
+  margin: -10px 0 18px;
+}
+@media (max-width: 850px) {
+  .pdf-reader-toolbar {
+    padding-right: 14px;
+    padding-left: 14px;
+  }
+  .pdf-page-image {
+    margin: 10px;
+  }
+  .registered-text-reader {
+    padding: 12px 15px;
+  }
+}

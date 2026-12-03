@@ -1,0 +1,47 @@
+/* Keyboard navigation uses the control's fill, text or caret in every theme. */
+:focus {
+  outline: none;
+}
+:is(button, summary, [role='button'], [role='menuitem'], [role='menuitemradio']):focus-visible {
+  background-image: linear-gradient(var(--keyboard-wash), var(--keyboard-wash));
+}
+:is(a[href], summary):focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+:is(input, textarea, [contenteditable='true']):focus {
+  caret-color: currentColor;
+}
+:is(
+  input:not([type]),
+  input[type='text'],
+  input[type='search'],
+  input[type='number'],
+  select
+):focus-visible {
+  color: var(--text);
+}
+.sidebar :is(.conversation-name, .project-name):focus-visible {
+  background: transparent;
+  font-weight: 600;
+}
+.sidebar :is(.conversation-row, .project-row):has(:focus-visible) {
+  background: var(--sidebar-selected);
+}
+.chat-table-scroll:focus-visible {
+  scrollbar-color: var(--text-secondary) var(--surface-soft);
+}
+@media (forced-colors: active) {
+  :is(
+    button,
+    summary,
+    a[href],
+    [role='button'],
+    [role='menuitem'],
+    [role='menuitemradio']
+  ):focus-visible {
+    forced-color-adjust: none;
+    color: HighlightText;
+    background: Highlight;
+  }
+}

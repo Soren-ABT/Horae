@@ -1,0 +1,556 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { constants, openSync, closeSync, fstatSync, lstatSync, readFileSync } from 'node:fs';
+import { join, extname, basename } from 'node:path';
+import { canonicalJson } from '../../contracts/src/index.js';
+import { ArtifactStore, MAX_ARTIFACT_BYTES } from '../../storage/src/index.js';
+import { importProjectSnapshot, loadProjectManifest } from '../../projects/src/index.js';
+import type { ProjectSnapshotSummary } from '../../contracts/src/project.js';
+import {
+  KnowledgeGenerationSchema,
+  KnowledgeSummarySchema,
+  KnowledgeToolCallSchema,
+  KnowledgeToolResultSchema,
+  KnowledgeBindingSchema,
+  KNOWLEDGE_PROFILE,
+  KNOWLEDGE_LIMITS,
+  type KnowledgeGeneration,
+  type KnowledgeSummary,
+  type KnowledgeToolCall,
+  type KnowledgeToolResult,
+  type KnowledgeBinding,
+} from '../../contracts/src/knowledge.js';
+import { getExpectedKnowledgeCatalog } from './catalog.js';
+import {
+  BLOCK_INDEX_VERSION,
+  splitTextBlocks,
+  rankTextBlocks,
+  type SearchBlockInput,
+} from './text-blocks.js';
+import {
+  validatePdfKnowledgeDocument,
+  getPdfTextProvenance,
+  validatePdfKnowledgeGeneration,
+} from './pdf-generation.js';
+
+const sha = (v: string | Uint8Array) => createHash('sha256').update(v).digest('hex');
+/** Read-only CAS access. The service is given the artifacts directory, never a database path or credential. */
+export function readKnowledgeArtifact(
+  artifactsDirectory: string,
+  hash: string,
+  maximum = MAX_ARTIFACT_BYTES,
+): Buffer {
+  if (!/^[a-f0-9]{64}$/.test(hash)) throw new Error('INVALID_KNOWLEDGE_HASH');
+  const path = join(artifactsDirectory, hash),
+    stat = lstatSync(path);
+  if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('UNSAFE_KNOWLEDGE_ARTIFACT');
+  const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const current = fstatSync(fd);
+    if (!current.isFile() || current.size > maximum || maximum > MAX_ARTIFACT_BYTES)
+      throw new Error('INVALID_KNOWLEDGE_ARTIFACT');
+    const bytes = readFileSync(fd);
+    if (sha(bytes) !== hash) throw new Error('CORRUPT_KNOWLEDGE_ARTIFACT');
+    return bytes;
+  } finally {
+    closeSync(fd);
+  }
+}
+export function loadKnowledgeGenerationFromArtifacts(
+  artifactsDirectory: string,
+  generationHash: string,
+  onPdfMetadataRead?: (bytes: number) => void,
+): KnowledgeGeneration {
+  const generation = KnowledgeGenerationSchema.parse(
+    JSON.parse(readKnowledgeArtifact(artifactsDirectory, generationHash).toString('utf8')),
+  );
+  for (const doc of generation.documents)
+    if (doc.id !== sha(doc.path)) throw new Error('KNOWLEDGE_DOCUMENT_ID_MISMATCH');
+  const metadata = validatePdfKnowledgeGeneration(artifactsDirectory, generation, {
+    metadataOnly: true,
+  });
+  onPdfMetadataRead?.(metadata.scannedBytes);
+  return generation;
+}
+export function loadKnowledgeGeneration(
+  dataDir: string,
+  generationHash: string,
+): KnowledgeGeneration {
+  return loadKnowledgeGenerationFromArtifacts(join(dataDir, 'artifacts'), generationHash);
+}
+export function createKnowledgeGeneration(
+  dataDir: string,
+  source: ProjectSnapshotSummary,
+  collection: { id: string; label: string },
+  previousGenerationHash: string | null = null,
+): KnowledgeSummary {
+  const store = new ArtifactStore(dataDir);
+  try {
+    const manifest = loadProjectManifest(dataDir, source);
+    if (
+      previousGenerationHash &&
+      loadKnowledgeGeneration(dataDir, previousGenerationHash).collectionId !== collection.id
+    )
+      throw new Error('KNOWLEDGE_COLLECTION_MISMATCH');
+    let omitted = 0;
+    const documents: KnowledgeGeneration['documents'] = [];
+    for (const entry of manifest.entries) {
+      const extension = extname(entry.path).toLowerCase();
+      if (!['.md', '.markdown', '.txt'].includes(extension)) {
+        omitted++;
+        continue;
+      }
+      const bytes = store.read(entry.artifactHash);
+      if (bytes.length !== entry.size) throw new Error('KNOWLEDGE_DOCUMENT_SIZE_MISMATCH');
+      const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+      if (text.includes('\0')) throw new Error('INVALID_KNOWLEDGE_TEXT');
+      const title = (/^#{1,6}\s+(.+)$/m.exec(text)?.[1] ?? basename(entry.path)).slice(0, 256);
+      documents.push({
+        id: sha(entry.path),
+        path: entry.path,
+        title,
+        artifactHash: entry.artifactHash,
+        size: entry.size,
+        mediaType: extension === '.txt' ? 'text/plain' : 'text/markdown',
+        provenance: 'user-imported-text',
+        extractor: 'utf8-identity-v1',
+      });
+    }
+    if (!documents.length) throw new Error('KNOWLEDGE_TEXT_REQUIRED');
+    const generation = KnowledgeGenerationSchema.parse({
+      version: 1,
+      kind: 'knowledge-generation',
+      collectionId: collection.id,
+      label: collection.label,
+      createdAt: new Date().toISOString(),
+      previousGenerationHash,
+      sourceManifestHash: source.manifestHash,
+      consistency: 'per-file-capture',
+      indexVersion: BLOCK_INDEX_VERSION,
+      documents,
+      totalBytes: documents.reduce((n, d) => n + d.size, 0),
+      excludedCount: source.excludedCount + omitted,
+      partial: source.partial || omitted > 0,
+    });
+    const artifact = store.put(canonicalJson(generation));
+    return KnowledgeSummarySchema.parse({
+      id: collection.id,
+      label: generation.label,
+      generationHash: artifact.hash,
+      previousGenerationHash,
+      createdAt: generation.createdAt,
+      documentCount: documents.length,
+      totalBytes: generation.totalBytes,
+      excludedCount: generation.excludedCount,
+      partial: generation.partial,
+      profile: KNOWLEDGE_PROFILE,
+    });
+  } finally {
+    store.close();
+  }
+}
+export async function importKnowledgeCollection(
+  dataDir: string,
+  rootPath: string,
+  label: string,
+): Promise<KnowledgeSummary> {
+  const source = await importProjectSnapshot(dataDir, rootPath, { label });
+  return createKnowledgeGeneration(dataDir, source.summary, { id: randomUUID(), label });
+}
+function* tokens(text: string): Generator<string> {
+  for (const match of text.toLowerCase().matchAll(/[\p{Script=Han}]+|[\p{L}\p{N}_]+/gu)) {
+    const value = match[0];
+    if (/^\p{Script=Han}+$/u.test(value)) {
+      const chars = Array.from(value);
+      if (chars.length === 1) yield value;
+      else for (let i = 0; i < chars.length - 1; i++) yield chars[i]! + chars[i + 1]!;
+    } else yield value;
+  }
+}
+/** Deterministic read-only retrieval over a published generation; derived statistics are rebuilt, never authority. */
+export class KnowledgeCorpus {
+  readonly generation: KnowledgeGeneration;
+  private readonly metadataScannedBytes: number;
+  constructor(
+    readonly artifactsDirectory: string,
+    readonly generationHash: string,
+    documentIds?: string[],
+  ) {
+    let metadata = 0;
+    this.generation = loadKnowledgeGenerationFromArtifacts(
+      artifactsDirectory,
+      generationHash,
+      (bytes) => {
+        metadata = bytes;
+      },
+    );
+    if (documentIds !== undefined) {
+      const ids = KnowledgeBindingSchema.shape.documentIds.parse(documentIds)!;
+      const allowed = new Set(ids);
+      if (ids.some((id) => !this.generation.documents.some((document) => document.id === id)))
+        throw new Error('KNOWLEDGE_DOCUMENT_SCOPE_MISMATCH');
+      this.generation = {
+        ...this.generation,
+        documents: this.generation.documents.filter((document) => allowed.has(document.id)),
+        totalBytes: this.generation.documents
+          .filter((document) => allowed.has(document.id))
+          .reduce((sum, document) => sum + document.size, 0),
+      } as KnowledgeGeneration;
+    }
+    this.metadataScannedBytes = metadata;
+  }
+  private read(document: KnowledgeGeneration['documents'][number]) {
+    const pdf =
+      document.mediaType === 'application/pdf'
+        ? validatePdfKnowledgeDocument(this.artifactsDirectory, document, {
+            verifyOriginal: false,
+            verifyPageArtifacts: false,
+          })
+        : null;
+    const bytes =
+      pdf?.bytes ??
+      readKnowledgeArtifact(this.artifactsDirectory, document.artifactHash, document.size);
+    if (bytes.length !== document.size) throw new Error('KNOWLEDGE_DOCUMENT_SIZE_MISMATCH');
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+    if (text.includes('\0')) throw new Error('INVALID_KNOWLEDGE_TEXT');
+    return {
+      bytes,
+      text,
+      extraScannedBytes: pdf?.manifestBytes ?? 0,
+      provenance:
+        pdf && document.mediaType === 'application/pdf'
+          ? (offset: number, length: number) =>
+              getPdfTextProvenance(pdf.manifest, document.origin, offset, length)
+          : undefined,
+    };
+  }
+  /** Statistics are computed only over this corpus's authorized documents. */
+  searchBlocks(query: string) {
+    const rows: SearchBlockInput[] = [];
+    const provenance = new Map<string, ReturnType<KnowledgeCorpus['read']>['provenance']>();
+    let scannedBytes = this.metadataScannedBytes;
+    for (const doc of this.generation.documents) {
+      const source = this.read(doc);
+      scannedBytes += doc.size + source.extraScannedBytes;
+      provenance.set(doc.id, source.provenance);
+      for (const block of splitTextBlocks(source.text, doc.artifactHash))
+        rows.push({
+          ...block,
+          documentId: doc.id,
+          path: doc.path,
+          title: doc.title,
+          text: source.bytes
+            .subarray(block.offsetBytes, block.offsetBytes + block.lengthBytes)
+            .toString('utf8'),
+        });
+    }
+    const hits = rankTextBlocks(rows, query).map((h) => ({
+      ...h,
+      ...(provenance.get(h.documentId)?.(h.excerptOffsetBytes, h.excerptBytes) ?? {}),
+    }));
+    return {
+      indexVersion: BLOCK_INDEX_VERSION,
+      scannedBytes,
+      hits,
+      blocks: rows.map(({ text: _text, ...block }) => ({
+        ...block,
+        ...(provenance.get(block.documentId)?.(block.offsetBytes, block.lengthBytes) ?? {}),
+      })),
+    };
+  }
+  execute(raw: KnowledgeToolCall): KnowledgeToolResult {
+    const call = KnowledgeToolCallSchema.parse(raw),
+      g = this.generation;
+    const base = {
+      collectionId: g.collectionId,
+      generationHash: this.generationHash,
+      status: 'OK' as const,
+      truncated: false,
+      nextCursor: null as number | null,
+      nextOffsetBytes: null as number | null,
+      scannedBytes: 0,
+      sourceRefs: [] as KnowledgeToolResult['sourceRefs'],
+    };
+    const error = (code: string, message: string, scannedBytes = this.metadataScannedBytes) =>
+      KnowledgeToolResultSchema.parse({
+        ...base,
+        status: 'ERROR',
+        scannedBytes,
+        payload: { kind: 'error', code, message },
+      });
+    if (call.name === 'knowledge.read') {
+      const doc = g.documents.find((d) => d.id === call.arguments.documentId);
+      if (!doc)
+        return error(
+          'DOCUMENT_NOT_FOUND',
+          'Document is not a member of the authorized knowledge generation.',
+        );
+      const { bytes, provenance, extraScannedBytes } = this.read(doc),
+        offset = call.arguments.offsetBytes;
+      const scannedBytes = doc.size + this.metadataScannedBytes + extraScannedBytes;
+      if (offset > bytes.length || (offset < bytes.length && (bytes[offset]! & 0xc0) === 0x80))
+        return error(
+          'INVALID_OFFSET',
+          'Use a byte boundary from the preceding page.',
+          scannedBytes,
+        );
+      let end = Math.min(bytes.length, offset + call.arguments.maxBytes);
+      while (end > offset && end < bytes.length && (bytes[end]! & 0xc0) === 0x80) end--;
+      if (end === offset && offset < bytes.length)
+        return error(
+          'READ_WINDOW_TOO_SMALL',
+          'The read window must contain the next UTF-8 character.',
+          scannedBytes,
+        );
+      const render = () => {
+        const content = bytes.subarray(offset, end).toString('utf8'),
+          startLine = bytes.subarray(0, offset).toString('utf8').split('\n').length,
+          endLine = startLine + (content.match(/\n/g)?.length ?? 0);
+        return {
+          ...base,
+          scannedBytes,
+          truncated: end < bytes.length,
+          nextOffsetBytes: end < bytes.length ? end : null,
+          sourceRefs: [
+            {
+              documentId: doc.id,
+              path: doc.path,
+              artifactHash: doc.artifactHash,
+              offsetBytes: offset,
+              bytesRead: end - offset,
+              startLine,
+              endLine,
+              ...(provenance?.(offset, end - offset) ?? {}),
+            },
+          ],
+          payload: {
+            kind: 'read' as const,
+            documentId: doc.id,
+            path: doc.path,
+            artifactHash: doc.artifactHash,
+            offsetBytes: offset,
+            bytesRead: end - offset,
+            totalBytes: bytes.length,
+            content,
+            encoding: 'utf8' as const,
+            startLine,
+            endLine,
+            ...(provenance?.(offset, end - offset) ?? {}),
+          },
+        };
+      };
+      if (provenance) {
+        while (Buffer.byteLength(canonicalJson(render())) > KNOWLEDGE_LIMITS.resultBytes) {
+          end = offset + Math.floor((end - offset) / 2);
+          while (end > offset && end < bytes.length && (bytes[end]! & 0xc0) === 0x80) end--;
+          if (end === offset && offset < bytes.length)
+            return error(
+              'READ_WINDOW_TOO_SMALL',
+              'PDF page provenance exceeds the bounded read result.',
+              scannedBytes,
+            );
+        }
+      }
+      return KnowledgeToolResultSchema.parse(render());
+    }
+    const terms = [...new Set(tokens(call.arguments.query))];
+    if (!terms.length || terms.length > 64)
+      return error('INVALID_QUERY', 'Use one to 64 searchable words or CJK bigrams.');
+    if (g.indexVersion === BLOCK_INDEX_VERSION) {
+      const result = this.searchBlocks(call.arguments.query);
+      const seen = new Set<string>();
+      const hits = result.hits.filter((h) => {
+        if (seen.has(h.documentId)) return false;
+        seen.add(h.documentId);
+        return true;
+      });
+      if (call.arguments.cursor > hits.length)
+        return error(
+          'INVALID_CURSOR',
+          'Search cursor is outside the current query results.',
+          result.scannedBytes,
+        );
+      const selected: typeof hits = [];
+      let next = call.arguments.cursor;
+      const pdf = (h: (typeof hits)[number]) =>
+        'origin' in h
+          ? {
+              origin: h.origin,
+              pdfSpans: h.pdfSpans,
+              includesSyntheticSeparator: h.includesSyntheticSeparator,
+            }
+          : {};
+      const render = () => ({
+        ...base,
+        scannedBytes: result.scannedBytes,
+        truncated: next < hits.length,
+        nextCursor: next < hits.length ? next : null,
+        sourceRefs: selected.map((h) => ({
+          documentId: h.documentId,
+          path: h.path,
+          artifactHash: h.artifactHash,
+          offsetBytes: h.excerptOffsetBytes,
+          bytesRead: h.excerptBytes,
+          startLine: h.excerptStartLine,
+          endLine: h.excerptEndLine,
+          ...pdf(h),
+        })),
+        payload: {
+          kind: 'search' as const,
+          query: call.arguments.query,
+          totalMatches: hits.length,
+          hits: selected.map((h) => ({
+            documentId: h.documentId,
+            path: h.path,
+            title: h.title,
+            artifactHash: h.artifactHash,
+            score: h.score,
+            excerpt: h.excerpt,
+            startLine: h.excerptStartLine,
+            endLine: h.excerptEndLine,
+            ...pdf(h),
+          })),
+        },
+      });
+      while (next < hits.length && selected.length < call.arguments.limit) {
+        selected.push(hits[next++]!);
+        if (Buffer.byteLength(canonicalJson(render())) > KNOWLEDGE_LIMITS.resultBytes) {
+          selected.pop();
+          next--;
+          break;
+        }
+      }
+      if (next === call.arguments.cursor && next < hits.length)
+        throw new Error('KNOWLEDGE_RESULT_LIMIT');
+      return KnowledgeToolResultSchema.parse(render());
+    }
+    const termSet = new Set(terms),
+      df = new Map(terms.map((t) => [t, 0]));
+    let totalLength = 0;
+    let extraScanned = this.metadataScannedBytes;
+    const rows = g.documents.map((doc) => {
+      const { text, provenance, extraScannedBytes } = this.read(doc);
+      extraScanned += extraScannedBytes;
+      let length = 0;
+      const tf = new Map<string, number>();
+      for (const token of tokens(text)) {
+        length++;
+        if (termSet.has(token)) tf.set(token, (tf.get(token) ?? 0) + 1);
+      }
+      for (const term of tf.keys()) df.set(term, df.get(term)! + 1);
+      totalLength += length;
+      const firstLine = text
+        .split('\n')
+        .findIndex((line) => [...tokens(line)].some((t) => termSet.has(t)));
+      const line = firstLine < 0 ? '' : text.split('\n')[firstLine]!;
+      const excerpt = line.slice(0, 512).replace(/[\uD800-\uDBFF]$/u, '');
+      const lineOffset =
+        firstLine < 0
+          ? 0
+          : Buffer.byteLength(text.split('\n').slice(0, firstLine).join('\n')) +
+            (firstLine > 0 ? 1 : 0);
+      return {
+        doc,
+        length,
+        tf,
+        excerpt,
+        line: firstLine + 1,
+        pdf: provenance?.(lineOffset, Buffer.byteLength(excerpt)),
+      };
+    });
+    const average = totalLength / Math.max(1, rows.length);
+    const hits = rows
+      .filter((r) => r.tf.size)
+      .map((row) => ({
+        documentId: row.doc.id,
+        path: row.doc.path,
+        title: row.doc.title,
+        artifactHash: row.doc.artifactHash,
+        score: terms.reduce((n, t) => {
+          const tf = row.tf.get(t) ?? 0;
+          if (!tf) return n;
+          const freq = df.get(t)!;
+          return (
+            n +
+            (Math.log(1 + (rows.length - freq + 0.5) / (freq + 0.5)) * tf * 2.2) /
+              (tf + 1.2 * (0.25 + (0.75 * row.length) / Math.max(average, 1)))
+          );
+        }, 0),
+        excerpt: row.excerpt,
+        startLine: row.line,
+        endLine: row.line,
+        ...(row.pdf ?? {}),
+      }))
+      .sort((a, b) => b.score - a.score || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    if (call.arguments.cursor > hits.length)
+      return error(
+        'INVALID_CURSOR',
+        'Search cursor is outside the current query results.',
+        g.totalBytes + extraScanned,
+      );
+    const selected: typeof hits = [];
+    let next = call.arguments.cursor;
+    const render = () => ({
+      ...base,
+      scannedBytes: g.totalBytes + extraScanned,
+      truncated: next < hits.length,
+      nextCursor: next < hits.length ? next : null,
+      sourceRefs: selected.map((h) => ({
+        documentId: h.documentId,
+        path: h.path,
+        artifactHash: h.artifactHash,
+        startLine: h.startLine,
+        endLine: h.endLine,
+        ...('origin' in h
+          ? {
+              origin: h.origin,
+              pdfSpans: h.pdfSpans,
+              includesSyntheticSeparator: h.includesSyntheticSeparator,
+            }
+          : {}),
+      })),
+      payload: {
+        kind: 'search' as const,
+        query: call.arguments.query,
+        totalMatches: hits.length,
+        hits: selected,
+      },
+    });
+    while (next < hits.length && selected.length < call.arguments.limit) {
+      selected.push(hits[next]!);
+      next++;
+      if (Buffer.byteLength(canonicalJson(render())) > KNOWLEDGE_LIMITS.resultBytes) {
+        selected.pop();
+        next--;
+        break;
+      }
+    }
+    if (next === call.arguments.cursor && next < hits.length)
+      throw new Error('KNOWLEDGE_RESULT_LIMIT');
+    return KnowledgeToolResultSchema.parse(render());
+  }
+}
+
+/** Full deterministic evidence verification; its local validation I/O is separate from tool scannedBytes. */
+export function validateKnowledgeResult(
+  dataDir: string,
+  rawBinding: KnowledgeBinding,
+  rawCall: KnowledgeToolCall,
+  candidate: unknown,
+): KnowledgeToolResult {
+  const binding = KnowledgeBindingSchema.parse(rawBinding),
+    call = KnowledgeToolCallSchema.parse(rawCall),
+    result = KnowledgeToolResultSchema.parse(candidate);
+  if (binding.catalogHash !== getExpectedKnowledgeCatalog().catalogHash)
+    throw new Error('KNOWLEDGE_CATALOG_MISMATCH');
+  const corpus = new KnowledgeCorpus(
+    join(dataDir, 'artifacts'),
+    binding.generationHash,
+    binding.documentIds,
+  );
+  if (corpus.generation.collectionId !== binding.collectionId)
+    throw new Error('KNOWLEDGE_COLLECTION_MISMATCH');
+  const expected = corpus.execute(call);
+  if (canonicalJson(result) !== canonicalJson(expected))
+    throw new Error('KNOWLEDGE_RESULT_EVIDENCE_MISMATCH');
+  return result;
+}

@@ -1,0 +1,82 @@
+/* Activity feed: the bell in the sidebar header swaps the project tree for a
+   chronological feed. Measurements follow the reference at 100% zoom:
+   group label 15px in a 34px row, cards 74px tall (22 title + 2x18 preview + 2x8). */
+.activity-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding-bottom: 12px;
+}
+.activity-group-label {
+  display: flex;
+  align-items: center;
+  height: 34px;
+  margin: 13px 0 0;
+  padding: 0 6px;
+  font-size: 15px;
+  font-weight: 400;
+  color: #858585;
+  white-space: nowrap;
+}
+.activity-group-label.is-lead {
+  font-weight: 500;
+}
+.activity-group + .activity-group {
+  margin-top: 18px;
+}
+.activity-row {
+  display: block;
+  width: 100%;
+  margin: 0 0 2px;
+  padding: 8px 9px;
+  border-radius: 12px;
+  text-align: left;
+  color: inherit;
+}
+.activity-row:hover {
+  background: #f2f2f2;
+}
+.activity-row.selected {
+  background: #ededed;
+}
+.activity-title-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  height: 22px;
+}
+.activity-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+  line-height: 22px;
+  color: #2d2d2d;
+}
+.activity-tag {
+  flex: 0 0 auto;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 22px;
+  color: #8a8a8a;
+}
+.activity-preview {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  min-height: 36px;
+  font-size: 13px;
+  line-height: 18px;
+  color: #8a8a8a;
+  overflow-wrap: anywhere;
+}
+.activity-preview.is-loading {
+  opacity: 0;
+}

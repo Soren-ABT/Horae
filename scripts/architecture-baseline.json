@@ -1,0 +1,1571 @@
+{
+  "version": 1,
+  "note": "L0 validated working tree; exact dependency exceptions and per-file ceilings only decrease during migration.",
+  "exceptions": [],
+  "shapes": {
+    "packages/contracts/src/activity.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/approval.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/attachment-intake-internal.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/attachments.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/background-job.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/browser.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/candidates.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/capabilities.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/cluster.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/collaboration.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/connections.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/context-management.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/context-memory.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/context-reading.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/context-recall.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/context-runtime.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/delegation.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/desktop-channels.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/desktop-envelope.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/desktop-events.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/desktop-read.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/document-block.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/endpoints.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/evaluation-research.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/evaluation-tasks.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/evidence-view.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/execution.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/host-exec-grant.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/host-exec.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/index.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/instructions.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/knowledge-library.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/knowledge.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/limits.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/memory-control.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/memory-learning.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/message-search.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/model-execution.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/model-parameters.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/model-resources.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/model-task-plan.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/modes.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/navigation-query.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/navigation.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/net.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/objects.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/pdf-api.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/pdf-import-internal.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/pdf.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/pricing.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/procedures.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/program-broker.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/project-file-query.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/project.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/reading-plan.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/reasoning-assist.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/research-source-query.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/research-tool.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/research.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/review.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/runtime-learning.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/runtime.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/sandbox.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/schedule.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/scheduled-task.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/settings-keys.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/settings.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/storage-breakdown.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/storage.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/subagent.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/task-branch.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/task-view.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/tool-presentation.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/tool-surface.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/user-execution.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/user-knowledge.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/user-open.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/user-task.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/contracts/src/workspace.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/control/src/attachment-coordinator.ts": {
+      "lines": 800,
+      "maxFunction": 154
+    },
+    "packages/control/src/backend-tasks.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/control/src/browser-queue.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/control/src/cluster-supervisor.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/control/src/connection-probe.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/control/src/evaluation-host.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/control/src/evaluation-task-suite.ts": {
+      "lines": 800,
+      "maxFunction": 357
+    },
+    "packages/control/src/evaluation-trace.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/control/src/index.ts": {
+      "lines": 800,
+      "maxFunction": 233
+    },
+    "packages/control/src/model-resources.ts": {
+      "lines": 800,
+      "maxFunction": 183
+    },
+    "packages/control/src/pdf-coordinator.ts": {
+      "lines": 800,
+      "maxFunction": 157
+    },
+    "packages/control/src/pipe-auth.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/control/src/pipe-client.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/control/src/pipe-server.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/control/src/scheduled-coordinator.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/control/src/service.ts": {
+      "lines": 2037,
+      "maxFunction": 150
+    },
+    "packages/control/src/transport.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/control/src/types.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/control/src/vault.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/documents/src/broker.ts": {
+      "lines": 800,
+      "maxFunction": 281
+    },
+    "packages/documents/src/capture.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/documents/src/child.ts": {
+      "lines": 800,
+      "maxFunction": 253
+    },
+    "packages/documents/src/layout.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/documents/src/process-pool.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/documents/src/profile.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/documents/src/protocol.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/execution/src/archive.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/execution/src/artifact-profile.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/execution/src/index.ts": {
+      "lines": 1154,
+      "maxFunction": 150
+    },
+    "packages/execution/src/program-stream.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/execution/src/seccomp.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/execution/src/transport.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/host/src/documents.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/host/src/index.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/host/src/process.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/action-research.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/activity-state.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/approval-state.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/attachment-intake-state.ts": {
+      "lines": 850,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/attachment-state.ts": {
+      "lines": 800,
+      "maxFunction": 152
+    },
+    "packages/kernel/src/background-job-runner.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/background-jobs.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/browser-runner.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/browser-state.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/candidate-attempt.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/candidate-state.ts": {
+      "lines": 800,
+      "maxFunction": 235
+    },
+    "packages/kernel/src/change-review-state.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/cluster-runner.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/cluster-state.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/compaction.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/comparison-experience.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/condition-impact.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/context-candidates.ts": {
+      "lines": 800,
+      "maxFunction": 194
+    },
+    "packages/kernel/src/context-documents.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/context-inspection.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/context-management.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/context-manager-instructions.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/context-manager-runner.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/context-navigation.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/context-reading.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/context-research.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/context-retrieval.ts": {
+      "lines": 800,
+      "maxFunction": 160
+    },
+    "packages/kernel/src/context-runtime.ts": {
+      "lines": 800,
+      "maxFunction": 316
+    },
+    "packages/kernel/src/coordination-validation.ts": {
+      "lines": 800,
+      "maxFunction": 198
+    },
+    "packages/kernel/src/desktop-read.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/engine.ts": {
+      "lines": 5262,
+      "maxFunction": 152
+    },
+    "packages/kernel/src/evaluation-budget.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/evaluation-checkpoint.ts": {
+      "lines": 800,
+      "maxFunction": 167
+    },
+    "packages/kernel/src/evaluation-diagnostics.ts": {
+      "lines": 800,
+      "maxFunction": 163
+    },
+    "packages/kernel/src/evaluation-evidence.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/evaluation-grading.ts": {
+      "lines": 800,
+      "maxFunction": 281
+    },
+    "packages/kernel/src/evaluation-import.ts": {
+      "lines": 800,
+      "maxFunction": 297
+    },
+    "packages/kernel/src/evaluation-intervention.ts": {
+      "lines": 800,
+      "maxFunction": 182
+    },
+    "packages/kernel/src/evaluation-prefix-cost.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/evaluation-protocol.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/evaluation-safety.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/evaluation-statistics.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/evaluation-trials.ts": {
+      "lines": 800,
+      "maxFunction": 271
+    },
+    "packages/kernel/src/evidence-view-state.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/execution-runner.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/execution-state.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/fixture-runner.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/harness-policy.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/host-exec-grant.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/host-exec-policy.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/host-exec-runner.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/host-exec-state.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/index.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/integration-state.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/knowledge-runner.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/knowledge-state.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/memory-dependencies.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/memory-discovery.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/memory-evaluation-runner.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/memory-feedback.ts": {
+      "lines": 800,
+      "maxFunction": 195
+    },
+    "packages/kernel/src/memory-lineage.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/memory-maintenance.ts": {
+      "lines": 800,
+      "maxFunction": 197
+    },
+    "packages/kernel/src/memory-observations.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/memory-policy-evolution.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/memory-publication.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/memory-query.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/memory-retrieval-state.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/memory-selection.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/message-search.ts": {
+      "lines": 800,
+      "maxFunction": 156
+    },
+    "packages/kernel/src/model-contract.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/model-resources.ts": {
+      "lines": 845,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/model-runner.ts": {
+      "lines": 800,
+      "maxFunction": 221
+    },
+    "packages/kernel/src/native-session.ts": {
+      "lines": 831,
+      "maxFunction": 440
+    },
+    "packages/kernel/src/navigation-state.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/net-fetch.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/net-policy.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/net-state.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/object-state.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/pdf-import-state.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/permission-state.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/prepared-attachments.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/procedure-state.ts": {
+      "lines": 800,
+      "maxFunction": 165
+    },
+    "packages/kernel/src/procedure-templates.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/procedure-validation.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/project-file-query.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/project-instructions.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/project-memory.ts": {
+      "lines": 800,
+      "maxFunction": 173
+    },
+    "packages/kernel/src/project-runner.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/proposal-parse.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/reading-plan.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/reasoning-auto.ts": {
+      "lines": 852,
+      "maxFunction": 183
+    },
+    "packages/kernel/src/reasoning-stages.ts": {
+      "lines": 800,
+      "maxFunction": 164
+    },
+    "packages/kernel/src/reasoning-state.ts": {
+      "lines": 1376,
+      "maxFunction": 183
+    },
+    "packages/kernel/src/recurrence.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/released-tool.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/research-source-query.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/research-sources.ts": {
+      "lines": 1412,
+      "maxFunction": 266
+    },
+    "packages/kernel/src/research-state.ts": {
+      "lines": 846,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/resource-quota.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/role-calibration.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/root-instructions.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/runtime-controller-port.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/runtime-evaluation.ts": {
+      "lines": 1060,
+      "maxFunction": 269
+    },
+    "packages/kernel/src/runtime-liveness.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/runtime-state.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/runtime-switch.ts": {
+      "lines": 800,
+      "maxFunction": 359
+    },
+    "packages/kernel/src/sandbox-policy.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/schedule-state.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/scheduled-records.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/scheduled-task-state.ts": {
+      "lines": 941,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/scope-history.ts": {
+      "lines": 800,
+      "maxFunction": 173
+    },
+    "packages/kernel/src/scope-tool-history.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/scoped-project-receipt.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/single-context-compiler.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/single-runtime-controller.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/stage-recall.ts": {
+      "lines": 800,
+      "maxFunction": 177
+    },
+    "packages/kernel/src/storage-usage-state.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/subagent-runner.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/subagent-scope.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/subagent-state.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/task-branch.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/task-commit.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/task-resource-open.ts": {
+      "lines": 800,
+      "maxFunction": 168
+    },
+    "packages/kernel/src/team-scheduler.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/tool-batch-runner.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/tool-batch.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/tool-presentation.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/tool-registry.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/tool-surface.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/ultra-context-compiler.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/ultra-runtime-controller.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/user-context.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/user-open.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/user-runner.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/work-decisions.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/work-plan.ts": {
+      "lines": 800,
+      "maxFunction": 152
+    },
+    "packages/kernel/src/work-sharing.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/work-timing.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/kernel/src/worker.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/knowledge/src/attachment-generation.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/knowledge/src/broker.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/knowledge/src/catalog.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/knowledge/src/corpus.ts": {
+      "lines": 800,
+      "maxFunction": 271
+    },
+    "packages/knowledge/src/index.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/knowledge/src/pdf-generation.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/knowledge/src/server.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/knowledge/src/text-blocks.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/projects/src/index.ts": {
+      "lines": 800,
+      "maxFunction": 162
+    },
+    "packages/providers/src/adapter.ts": {
+      "lines": 800,
+      "maxFunction": 197
+    },
+    "packages/providers/src/billing.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/providers/src/embedding.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/providers/src/evidence.ts": {
+      "lines": 800,
+      "maxFunction": 220
+    },
+    "packages/providers/src/index.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/providers/src/input-meter.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/providers/src/native-conversation.ts": {
+      "lines": 800,
+      "maxFunction": 161
+    },
+    "packages/providers/src/normalize.ts": {
+      "lines": 800,
+      "maxFunction": 229
+    },
+    "packages/providers/src/response-scope.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/providers/src/types.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/storage/src/artifacts.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/storage/src/files.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/storage/src/index.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/storage/src/store.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/storage/src/stream-spool.ts": {
+      "lines": 800,
+      "maxFunction": 175
+    },
+    "packages/verification/src/checkers.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/verification/src/gold.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/verification/src/index.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/verification/src/research-data.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/verification/src/task-packs.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "packages/workspaces/src/index.ts": {
+      "lines": 909,
+      "maxFunction": 172
+    },
+    "packages/workspaces/src/line-counts.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/cli/src/main.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/daemon/src/main.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/electron.vite.config.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/main/browser/browser-host.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/main/index.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/preload/index.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/app.tsx": {
+      "lines": 800,
+      "maxFunction": 503
+    },
+    "apps/desktop/src/renderer/approval-ui.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/attachment-draft.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/attachments-ui.tsx": {
+      "lines": 800,
+      "maxFunction": 194
+    },
+    "apps/desktop/src/renderer/collaboration-history.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/command-registry.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/connection-editor.tsx": {
+      "lines": 800,
+      "maxFunction": 256
+    },
+    "apps/desktop/src/renderer/conversation-title-menu.tsx": {
+      "lines": 800,
+      "maxFunction": 216
+    },
+    "apps/desktop/src/renderer/coordination-status.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/design/primitives.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/desktop-titlebar.tsx": {
+      "lines": 800,
+      "maxFunction": 181
+    },
+    "apps/desktop/src/renderer/document-diff.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/document-reader.tsx": {
+      "lines": 800,
+      "maxFunction": 182
+    },
+    "apps/desktop/src/renderer/draft-storage.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/execution.tsx": {
+      "lines": 800,
+      "maxFunction": 433
+    },
+    "apps/desktop/src/renderer/features/chat/activity-format.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/features/chat/activity-inline.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/features/chat/activity-stream.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/features/chat/change-card.tsx": {
+      "lines": 800,
+      "maxFunction": 318
+    },
+    "apps/desktop/src/renderer/features/chat/change-inline.tsx": {
+      "lines": 800,
+      "maxFunction": 177
+    },
+    "apps/desktop/src/renderer/features/chat/chat-ui.tsx": {
+      "lines": 800,
+      "maxFunction": 312
+    },
+    "apps/desktop/src/renderer/features/chat/code-block.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/features/chat/composer-controls.tsx": {
+      "lines": 800,
+      "maxFunction": 426
+    },
+    "apps/desktop/src/renderer/features/chat/side-panel.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/features/chat/tool-activity.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/features/chat/tool-card.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/features/library/knowledge-library.tsx": {
+      "lines": 800,
+      "maxFunction": 446
+    },
+    "apps/desktop/src/renderer/features/library/library-sidebar.tsx": {
+      "lines": 800,
+      "maxFunction": 180
+    },
+    "apps/desktop/src/renderer/features/library/pdf-reader.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/features/scheduled/scheduled-tasks.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/features/settings/about.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/features/settings/appearance-store.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/features/settings/appearance.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/features/settings/archive.tsx": {
+      "lines": 800,
+      "maxFunction": 241
+    },
+    "apps/desktop/src/renderer/features/settings/data.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/features/settings/general.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/features/settings/import.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/features/settings/notifications.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/features/settings/notify.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/features/settings/preferences.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/features/settings/registry.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/features/settings/shortcuts.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/features/settings/storage.tsx": {
+      "lines": 800,
+      "maxFunction": 216
+    },
+    "apps/desktop/src/renderer/features/settings/usage.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/features/workbench/file-workbench.tsx": {
+      "lines": 800,
+      "maxFunction": 169
+    },
+    "apps/desktop/src/renderer/host-exec.tsx": {
+      "lines": 800,
+      "maxFunction": 317
+    },
+    "apps/desktop/src/renderer/icons.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/knowledge.tsx": {
+      "lines": 800,
+      "maxFunction": 235
+    },
+    "apps/desktop/src/renderer/message-navigation.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/mode-menu.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/model-parameter-fields.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/model-resources.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/model-setup-error.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/model-task.tsx": {
+      "lines": 800,
+      "maxFunction": 268
+    },
+    "apps/desktop/src/renderer/navigation-history.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/navigation.tsx": {
+      "lines": 800,
+      "maxFunction": 158
+    },
+    "apps/desktop/src/renderer/network.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/panel-resize.tsx": {
+      "lines": 800,
+      "maxFunction": 202
+    },
+    "apps/desktop/src/renderer/permission-preset.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/presentation.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/pricing-input.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/profile.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/project-picker.tsx": {
+      "lines": 800,
+      "maxFunction": 219
+    },
+    "apps/desktop/src/renderer/project.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/question-card.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/read-coordinator.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/reader-layer.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/reasoning-draft.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/reasoning-execution-ui.tsx": {
+      "lines": 800,
+      "maxFunction": 290
+    },
+    "apps/desktop/src/renderer/reasoning-policy-ui.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/reasoning-preset.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/reasoning-ui.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/research-ui.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/resource-composer.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/resource-reasoning-editor.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/resource-task-handoff.tsx": {
+      "lines": 800,
+      "maxFunction": 214
+    },
+    "apps/desktop/src/renderer/run-presets.tsx": {
+      "lines": 800,
+      "maxFunction": 500
+    },
+    "apps/desktop/src/renderer/runtime-learning.tsx": {
+      "lines": 800,
+      "maxFunction": 529
+    },
+    "apps/desktop/src/renderer/scoped-pending.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/search-palette.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/shortcuts.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/sidebar-activity.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/src.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/submission-gesture.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/task-agents.tsx": {
+      "lines": 800,
+      "maxFunction": 517
+    },
+    "apps/desktop/src/renderer/task-collaboration.tsx": {
+      "lines": 800,
+      "maxFunction": 215
+    },
+    "apps/desktop/src/renderer/task-handoff.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/task-overview.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/task-stop-controls.tsx": {
+      "lines": 800,
+      "maxFunction": 155
+    },
+    "apps/desktop/src/renderer/ui/index.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/ui/toast.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/ultra-graph.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/user-task.tsx": {
+      "lines": 800,
+      "maxFunction": 234
+    },
+    "apps/desktop/src/renderer/user-workspace.tsx": {
+      "lines": 800,
+      "maxFunction": 628
+    },
+    "apps/desktop/src/renderer/views.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/renderer/welcome.tsx": {
+      "lines": 800,
+      "maxFunction": 386
+    },
+    "apps/desktop/src/renderer/working-copy.tsx": {
+      "lines": 800,
+      "maxFunction": 426
+    },
+    "apps/desktop/src/renderer/workspace-search.tsx": {
+      "lines": 800,
+      "maxFunction": 310
+    },
+    "apps/desktop/src/renderer/workspace.tsx": {
+      "lines": 800,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/shared/security.ts": {
+      "lines": 919,
+      "maxFunction": 150
+    },
+    "apps/desktop/src/shared/types.ts": {
+      "lines": 800,
+      "maxFunction": 150
+    }
+  }
+}

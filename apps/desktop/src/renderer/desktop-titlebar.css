@@ -1,0 +1,110 @@
+.desktop-titlebar {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  height: 42px;
+  gap: 0;
+  padding: 0 138px 6px 6px;
+  color: var(--text-secondary);
+  app-region: drag;
+  z-index: 65;
+  box-shadow: 0 1px 0 var(--line);
+}
+.desktop-titlebar button,
+.desktop-titlebar nav {
+  app-region: no-drag;
+}
+.window-navigation,
+.desktop-menubar {
+  display: flex;
+  align-items: center;
+  gap: 0;
+}
+.window-navigation {
+  gap: 5px;
+  flex: 0 0 auto;
+}
+.window-navigation > button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  color: var(--text-secondary);
+}
+.window-navigation > button:disabled {
+  color: var(--text-faint);
+  opacity: 1;
+}
+.window-navigation > button:not(:disabled):hover,
+.desktop-menu-trigger:hover {
+  background: var(--surface-sunken);
+  color: var(--text);
+}
+.desktop-menubar {
+  margin-left: 10px;
+}
+.desktop-menu-host {
+  position: relative;
+}
+.desktop-menu-trigger {
+  padding: 0 11px;
+  height: 30px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--text-secondary);
+}
+.desktop-menu-trigger[aria-expanded='true'] {
+  background: var(--surface-sunken);
+  color: var(--text);
+}
+.desktop-drag-region {
+  flex: 1;
+  height: 100%;
+}
+.desktop-menu-popup {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  min-width: 250px;
+  max-width: calc(100vw - 28px);
+  padding: 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 12px 35px #00000015;
+  color: var(--text);
+}
+.desktop-menu-popup > button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 33px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  text-align: left;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.desktop-menu-popup > button > span:nth-child(2) {
+  flex: 1;
+}
+.desktop-menu-popup .menu-check {
+  width: 12px;
+  font-size: 11px;
+}
+.desktop-menu-popup kbd {
+  font: inherit;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.desktop-menu-popup .menu-group-start {
+  margin-top: 5px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 6px 6px;
+  padding-top: 10px;
+}
