@@ -1,3 +1,4 @@
+import { DEFAULT_MODEL_CONTEXT_TOKENS, MAX_MODEL_CONTEXT_TOKENS } from './limits.js';
 import { RevisionSchema as Revision } from './protocol-primitives.js';
 import { z } from 'zod';
 import type { ModelBinding } from './index.js';
@@ -40,13 +41,30 @@ export const SaveApiConnectionInputSchema = z
     provider: z.enum(['openai', 'anthropic', 'google']),
     endpoint: ModelEndpointSchema,
     backend: ModelBackendSchema.optional(),
+    openaiProtocol: z.enum(['responses', 'chat-completions']).optional(),
     apiKey: z.string().min(1).max(16384).optional(),
     quotaGroupId: Id.optional(),
     quota: ResourceQuotaSchema.default({ concurrency: 2 }),
     enabled: z.boolean().default(true),
   })
   .superRefine((input, ctx) => {
-    if (!modelEndpointAllowed(input.endpoint, input.backend))
+    if (
+      input.openaiProtocol &&
+      (input.provider !== 'openai' ||
+        (input.backend &&
+          (input.backend.kind !== 'openai-chat' || input.openaiProtocol !== 'chat-completions')))
+    )
+      ctx.addIssue({
+        code: 'custom',
+        path: ['openaiProtocol'],
+        message: 'Choose one OpenAI API format',
+      });
+    if (
+      !modelEndpointAllowed(
+        input.endpoint,
+        input.openaiProtocol === 'chat-completions' ? { kind: 'openai-chat' } : input.backend,
+      )
+    )
       ctx.addIssue({
         code: 'custom',
         path: ['endpoint'],
@@ -94,7 +112,12 @@ export type ApiConnectionSummary = Omit<ApiConnectionRecord, 'credentialRef' | '
 };
 export const ModelCapabilitiesSchema = z
   .strictObject({
-    contextTokens: z.number().int().min(1024).max(10000000).default(262144),
+    contextTokens: z
+      .number()
+      .int()
+      .min(1024)
+      .max(MAX_MODEL_CONTEXT_TOKENS)
+      .default(DEFAULT_MODEL_CONTEXT_TOKENS),
     structuredText: z.boolean().default(true),
     nativeTools: z.boolean().optional(),
     vision: z.boolean().optional(),
@@ -106,7 +129,7 @@ export const ModelCapabilitiesSchema = z
       })
       .optional(),
   })
-  .default({ contextTokens: 262144, structuredText: true });
+  .default({ contextTokens: DEFAULT_MODEL_CONTEXT_TOKENS, structuredText: true });
 export const SaveModelEntryInputSchema = z.strictObject({
   id: Id.optional(),
   expectedRevision: Revision.optional(),
@@ -159,11 +182,21 @@ export const ResourceRunLimitsSchema = z.strictObject({
   maxScopes: z.number().int().min(1).max(32).default(8),
   maxTurnsPerScope: z.number().int().min(1).max(200).default(16),
 });
-export const SaveResourcePreferencesInputSchema = z.strictObject({
+export const UltraRoleSchema = z.enum(['COMMANDER', 'LARGE_EXECUTOR', 'SMALL_EXECUTOR']);
+export type UltraRole = z.infer<typeof UltraRoleSchema>;
+export const ultraPinKeys = {
+  COMMANDER: 'pinnedModelEntryId',
+  LARGE_EXECUTOR: 'ultraLargeModelEntryId',
+  SMALL_EXECUTOR: 'ultraSmallModelEntryId',
+} as const;
+
+export const ResourcePreferenceFieldsSchema = z.strictObject({
   expectedRevision: z.number().int().min(0),
   strategy: z.enum(['SINGLE', 'ULTRA']).default('SINGLE'),
   executorPool: z.enum(['LARGE_EXECUTOR', 'SMALL_EXECUTOR']).default('LARGE_EXECUTOR'),
   pinnedModelEntryId: Id.nullable().default(null),
+  ultraLargeModelEntryId: Id.nullable().optional(),
+  ultraSmallModelEntryId: Id.nullable().optional(),
   extraReview: z.boolean().default(false),
   reviewRounds: z.number().int().min(1).max(8).default(1),
   autoReasoning: z.boolean().default(true),
@@ -180,8 +213,17 @@ export const SaveResourcePreferencesInputSchema = z.strictObject({
   workspaceEdits: z.boolean().default(false),
   approvalMode: z.enum(['ASK', 'AUTO']).default('ASK'),
 });
+// Adding a model is an explicit, versioned command. It is never part of stored preferences.
+export const SaveResourcePreferencesInputSchema = ResourcePreferenceFieldsSchema.extend({
+  addToRole: z
+    .strictObject({
+      role: UltraRoleSchema,
+      expectedCatalogRevision: z.number().int().nonnegative(),
+    })
+    .optional(),
+});
 export type ResourcePreferences = Omit<
-  z.infer<typeof SaveResourcePreferencesInputSchema>,
+  z.infer<typeof ResourcePreferenceFieldsSchema>,
   'expectedRevision'
 > & { revision: number };
 export type SaveResourcePreferencesInput = z.input<typeof SaveResourcePreferencesInputSchema>;
@@ -249,6 +291,7 @@ export interface TaskResourceSnapshot {
   revision: number;
   catalogRevision: number;
   preferences: ResourcePreferences;
+  directChatModelId?: string;
   pools: FrozenRolePool[];
   artifactHash: string;
 }

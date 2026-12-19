@@ -457,9 +457,14 @@ test('role pools reuse one API across models and launch Single and Ultra through
     await apiForm.getByLabel('API Key', { exact: true }).fill('OFFLINE-SHARED-KEY');
     await apiForm.getByRole('button', { name: '保存连接', exact: true }).click();
     const modelForm = page.getByRole('form', { name: '模型配置' });
+    // This replay serves BEGIN_TASK_PACKET text proposals and structured candidates.
+    // Explicitly select that transport for both models, keeping the native desktop bridge.
+    const nativeTools = modelForm.getByLabel('此模型支持原生工具调用与会话续接', { exact: true });
     await modelForm.getByLabel('模型 ID', { exact: true }).fill('deepseek-flash');
     await modelForm.getByLabel('显示名称', { exact: true }).fill('持续执行');
     await modelForm.locator('summary').click();
+    await expect(nativeTools).toBeChecked();
+    await nativeTools.uncheck();
     await modelForm.getByLabel('Temperature', { exact: true }).fill('0.4');
     await modelForm.getByLabel('Top-K', { exact: true }).fill('20');
     await modelForm.getByLabel('思考模式', { exact: true }).selectOption('disabled');
@@ -478,6 +483,8 @@ test('role pools reuse one API across models and launch Single and Ultra through
     await modelForm.getByLabel('模型 ID', { exact: true }).fill('deepseek-v4-pro');
     await modelForm.getByLabel('显示名称', { exact: true }).fill('任务指挥');
     await modelForm.locator('summary').click();
+    await expect(nativeTools).toBeChecked();
+    await nativeTools.uncheck();
     await modelForm.getByLabel('思考模式', { exact: true }).selectOption('disabled');
     await modelForm.getByRole('button', { name: '保存模型', exact: true }).click();
     await expect(page.locator('.resource-member')).toContainText('任务指挥');
@@ -506,9 +513,8 @@ test('role pools reuse one API across models and launch Single and Ultra through
     await expect(page.locator('.resource-api-card')).toHaveCount(1);
     await expect(page.locator('.resource-member')).toHaveCount(2);
     await page.getByRole('button', { name: '编辑 API DeepSeek', exact: true }).click();
-    await apiForm.getByLabel('API 地址', { exact: true }).fill('https://other.invalid/anthropic');
-    await apiForm.getByRole('button', { name: '保存连接', exact: true }).click();
-    await expect(apiForm.getByRole('alert')).toContainText('填写该服务的 API Key');
+    await expect(apiForm.getByLabel('API 地址', { exact: true })).toHaveAttribute('readonly', '');
+    await expect(apiForm.getByLabel('API Key', { exact: true })).toHaveValue('');
     await apiForm.getByRole('button', { name: '取消', exact: true }).click();
     await page.getByRole('button', { name: '测试 持续执行', exact: true }).click();
     await expect(page.getByRole('status')).toContainText('已连通');
@@ -676,7 +682,7 @@ test('role pools reuse one API across models and launch Single and Ultra through
       singleTaskId,
     );
     await page.getByRole('button', { name: '模型与协作模式', exact: true }).click();
-    await page.getByRole('menuitem', { name: /切换执行方式/ }).click();
+    await page.getByRole('menuitem', { name: /协作设置/ }).click();
     const switching = page.getByLabel('切换执行方式', { exact: true });
     await switching.getByLabel('切换后的模型', { exact: true }).selectOption(proId);
     await switching.getByRole('button', { name: '切换为 Ultra', exact: true }).click();
@@ -709,7 +715,10 @@ test('role pools reuse one API across models and launch Single and Ultra through
     expect(afterSwitch!.view.task.contractVersion).toBe(beforeSwitch!.view.task.contractVersion);
     expect(afterSwitch!.state.candidate).toEqual(beforeSwitch!.state.candidate);
     expect(afterSwitch!.run!.state).toBe(beforeSwitch!.run!.state);
-    expect(afterSwitch!.run!.reason).toBe('HUMAN_REVIEW_REQUIRED');
+    // Selecting a delivered result for review does not itself start a review.
+    expect(beforeSwitch!.run!.reason).toBe('DELIVERED');
+    expect(afterSwitch!.run!.reason).toBe(beforeSwitch!.run!.reason);
+    expect(afterSwitch!.reviews).toEqual(beforeSwitch!.reviews);
     expect(afterSwitch!.run!.maxSteps - afterSwitch!.run!.stepsAllocated).toBe(
       beforeSwitch!.run!.maxSteps - beforeSwitch!.run!.stepsAllocated,
     );
@@ -743,7 +752,9 @@ test('role pools reuse one API across models and launch Single and Ultra through
           runPolicy: { maxSteps: 8 },
           ...legacy,
         }),
-      ).rejects.toThrow(/REASONING_DIALOGUE_REQUIRED|requires two discussion seats/);
+      ).rejects.toThrow(
+        /REASONING_DIALOGUE_REQUIRED|Choose an explicit single pass or a bilateral discussion/,
+      );
     }
     expect(requests).toHaveLength(beforeCalls);
     const execution = {
@@ -790,10 +801,13 @@ test('role pools reuse one API across models and launch Single and Ultra through
     await capture('reasoning-result');
     await page.keyboard.press('Control+n');
     await expect(page.locator('#root-goal')).toBeVisible();
-    await page.getByRole('button', { name: '模型与协作模式', exact: true }).click();
+    await page.getByRole('button', { name: '协作方式', exact: true }).click();
     await expect(page.getByRole('menu')).not.toContainText('多 Agent');
     await expect(page.getByRole('menu')).not.toContainText('双模型');
-    await page.getByRole('menuitemradio', { name: 'Ultra', exact: true }).click();
+    const ultra = page.getByRole('menuitemradio', { name: 'Ultra', exact: true });
+    await ultra.click();
+    await expect(ultra).toHaveAttribute('aria-checked', 'true');
+    await page.keyboard.press('Escape');
     await page.locator('#root-goal').fill('用 Ultra 派发独立检查，汇合实数平方非负的结论。');
     await page.getByRole('button', { name: '发送并开始', exact: true }).click();
     await expect
@@ -931,45 +945,41 @@ test('role pools reuse one API across models and launch Single and Ultra through
 
     await page.keyboard.press('Control+n');
     await expect(page.locator('#root-goal')).toBeVisible();
-    await page.getByRole('button', { name: '模型与协作模式', exact: true }).click();
-    await page.getByRole('menuitemradio', { name: '单执行者', exact: true }).click();
-    await page.getByRole('button', { name: '模型与协作模式', exact: true }).click();
-    await page.getByRole('menuitemcheckbox', { name: /额外审阅/ }).click();
-    await page.locator('#root-goal').fill('通过额外审阅核对实数平方非负的适用条件。');
+    await page.getByRole('button', { name: '协作方式', exact: true }).click();
+    const single = page.getByRole('menuitemradio', { name: '单执行者', exact: true });
+    await single.click();
+    await expect(single).toHaveAttribute('aria-checked', 'true');
+    // New resource tasks expose only Single and Ultra. Selecting Single must
+    // not silently introduce an extra model call after leaving an Ultra task.
+    await expect(page.getByRole('menu')).not.toContainText('额外审阅');
+    await page.keyboard.press('Escape');
+    const beforeSingle = requests.length;
+    await page.locator('#root-goal').fill('用单执行者核对实数平方非负的适用条件。');
     await page.getByRole('button', { name: '发送并开始', exact: true }).click();
     await expect
       .poll(async () => (await page.evaluate(() => window.horae.getSnapshot())).tasks.length)
       .toBe(3);
-    const paired = (await page.evaluate(() => window.horae.getSnapshot())).tasks.find(
+    const last = (await page.evaluate(() => window.horae.getSnapshot())).tasks.find(
       (item) => item.task.id !== singleTaskId && item.task.id !== ultraTask.task.id,
     )!;
+    const current = () =>
+      page.evaluate((taskId) => window.horae.getUserTask({ taskId }), last.task.id);
     await expect
-      .poll(
-        async () =>
-          (await page.evaluate((taskId) => window.horae.getUserTask({ taskId }), paired.task.id))
-            ?.collaboration?.state.phase,
-        { timeout: 45000 },
-      )
-      .toBe('COMPLETE');
-    const reviewed = await page.evaluate(
-      (taskId) => window.horae.getUserTask({ taskId }),
-      paired.task.id,
+      .poll(async () => (await current())?.run?.reason, { timeout: 45000 })
+      .toBe('DELIVERED');
+    const result = await current();
+    expect(result!.runtime!.binding.architecture).toBe('SINGLE');
+    expect(result!.view.budget).toMatchObject({ spent: 1, reserved: 0, unknown: 0 });
+    expect(result!.view.task.status).toBe('READY');
+    expect(result!.reviews).toHaveLength(0);
+    expect(requests).toHaveLength(beforeSingle + 1);
+    const saved = await page.evaluate(
+      (taskId) => window.horae.getTaskModelResources({ taskId }),
+      last.task.id,
     );
-    expect(reviewed!.collaboration!.recentStages.map((stage) => stage.phase)).toEqual([
-      'SOLVE',
-      'REVIEW',
-      'REVISE',
-    ]);
-    expect(reviewed!.view.budget).toMatchObject({ spent: 3, reserved: 0, unknown: 0 });
-    expect(reviewed!.view.task.status).not.toBe('ACCEPTED');
-    await expect(page.locator('body')).not.toContainText('审阅模型的连接或凭证已变化');
-    await page.getByRole('button', { name: '模型与协作模式', exact: true }).click();
-    await page.getByRole('menuitem', { name: /deepseek-flash/ }).click();
-    await expect(page.getByRole('region', { name: '额外审阅', exact: true })).toContainText(
-      '同模型复核',
-    );
+    expect(saved!.preferences).toMatchObject({ strategy: 'SINGLE', extraReview: false });
     await expect(page.locator('body')).not.toContainText(forbidden);
-    await capture('extra-review');
+    await capture('single-again');
   } catch (error) {
     if (application) {
       await capture('failure').catch(() => {});

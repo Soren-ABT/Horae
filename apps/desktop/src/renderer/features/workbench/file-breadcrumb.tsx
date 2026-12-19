@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import {
   useEffect,
   useId,
@@ -73,7 +74,12 @@ export function FileBreadcrumb({
           setFolder(null);
       }}
     >
-      <nav className="workbench-path bench-pill" aria-label="文件路径" ref={strip} title={path}>
+      <nav
+        className="workbench-path bench-pill"
+        aria-label={t('文件路径')}
+        ref={strip}
+        title={path}
+      >
         <Icon name="folder" size={15} />
         {[rootLabel, ...parts].map((name, index) => {
           const leaf = index === parts.length;
@@ -189,7 +195,7 @@ function DirectoryMenu({
       className="crumb-menu"
       role="menu"
       tabIndex={-1}
-      aria-label="浏览目录"
+      aria-label={t('浏览目录')}
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
           event.preventDefault();
@@ -204,12 +210,17 @@ function DirectoryMenu({
     >
       <div className="crumb-menu-heading">
         {folder && (
-          <button type="button" role="menuitem" aria-label="上一级目录" onClick={() => go(parent)}>
+          <button
+            type="button"
+            role="menuitem"
+            aria-label={t('上一级目录')}
+            onClick={() => go(parent)}
+          >
             <Icon name="arrow-left" size={14} />
           </button>
         )}
         <span>{folder || rootLabel}</span>
-        {!directory && <small>此版本的更改</small>}
+        {!directory && <small>{t('此版本的更改')}</small>}
       </div>
       {entries.map((entry) => {
         const current = entry.path === path || path.startsWith(entry.path + '/');
@@ -227,7 +238,9 @@ function DirectoryMenu({
             {entry.file?.status && (
               <abbr
                 className={'bench-status is-' + entry.file.status}
-                title={{ added: '新增', modified: '修改', deleted: '删除' }[entry.file.status]}
+                title={
+                  { added: t('新增'), modified: t('修改'), deleted: t('删除') }[entry.file.status]
+                }
               >
                 {{ added: 'A', modified: 'M', deleted: 'D' }[entry.file.status]}
               </abbr>
@@ -240,13 +253,15 @@ function DirectoryMenu({
           </button>
         );
       })}
-      {pending && <p role="status">正在读取目录…</p>}
+      {pending && <p role="status">{t('正在读取目录…')}</p>}
       {error && <p role="alert">{error}</p>}
       {!pending && !error && !entries.length && (
-        <p>{page?.hasMore ? '当前页未列出此目录的文件' : '没有可显示的文件'}</p>
+        <p>{page?.hasMore ? t('当前页未列出此目录的文件') : t('没有可显示的文件')}</p>
       )}
       {!directory && !!revision.change?.hiddenFiles && (
-        <p>另有 {revision.change.hiddenFiles} 个文件未列出</p>
+        <p>
+          {t('另有')} {revision.change.hiddenFiles} {t('个文件未列出')}
+        </p>
       )}
       {(error || page?.hasMore) && (
         <button
@@ -255,7 +270,7 @@ function DirectoryMenu({
           disabled={pending}
           onClick={() => (directory ? void directory.loadMore() : revision.retry())}
         >
-          {error ? '重新读取目录' : '加载更多文件'}
+          {error ? t('重新读取目录') : t('加载更多文件')}
         </button>
       )}
     </div>

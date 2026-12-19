@@ -5,8 +5,12 @@ export function createWorkspaceApprovalAction({
   approvals,
   perform,
   view,
-}: Ports): (request: ApprovalRequest, decision: 'APPROVE' | 'DENY') => void {
-  const decideApproval = (request: ApprovalRequest, decision: 'APPROVE' | 'DENY') => {
+}: Ports): (request: ApprovalRequest, decision: 'APPROVE' | 'DENY', reason?: string) => void {
+  const decideApproval = (
+    request: ApprovalRequest,
+    decision: 'APPROVE' | 'DENY',
+    reason?: string,
+  ) => {
     if (!approvals.view) return;
     void perform('approval-' + request.id, async () => {
       await window.horae.decideUserApproval({
@@ -14,6 +18,7 @@ export function createWorkspaceApprovalAction({
         approvalId: request.id,
         expectedPolicyRevision: approvals.view!.policy.revision,
         decision,
+        ...(decision === 'DENY' && reason ? { reason } : {}),
       });
       await approvals.refresh();
     });

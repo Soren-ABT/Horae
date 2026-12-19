@@ -22,7 +22,11 @@ import { ArtifactStore, type Store } from '../../storage/src/index.js';
 import type { TaskView } from '../../contracts/src/task-view.js';
 import type { ModelResultPort } from './model-lifecycle-types.js';
 import { settleGoalTokens } from './session-goal-accounting.js';
-import type { UserTurnRecord } from '../../contracts/src/user-task.js';
+import type {
+  UserRunRecord,
+  UserTaskState,
+  UserTurnRecord,
+} from '../../contracts/src/user-task.js';
 /** Owns immutable model result accounting and current runtime follow-up in the original transaction. */
 export class ModelResultSettlement {
   constructor(
@@ -45,7 +49,7 @@ export class ModelResultSettlement {
       if (
         accounting.unit !== task.budgetUnit ||
         (facts.billing.status === 'UNPRICED' &&
-          (accounting.unit !== 'modelCalls' || !facts.terminal)) ||
+          (accounting.unit !== 'modelCalls' || (!facts.terminal && !facts.requestRejected))) ||
         (facts.billing.status === 'KNOWN' && accounting.unit !== 'microUSD')
       )
         this.host.fail(
@@ -62,21 +66,43 @@ export class ModelResultSettlement {
         input.candidateArtifactHash !== facts.candidateArtifactHash
       )
         this.host.fail('RESULT_CONFLICT', 'Candidate assertion does not match native response');
-      const previous = this.store.getRecord<{ streamArtifactHash: string }>(
-        'model-result',
-        input.operationId,
-      );
+      const previous = this.store.getRecord<ModelResultFacts>('model-result', input.operationId);
       if (previous) {
         if (previous.streamArtifactHash !== input.streamArtifactHash)
           this.host.fail('RESULT_CONFLICT', 'Model result is immutable');
-        return this.host.view(task.id);
+        // Older builds stored only UNKNOWN for a refused HTTP request. Re-derive the
+        // diagnosis from the same sealed stream, without dispatching or duplicating a message.
+        const priorOp = this.host.operations(task.id).find((op) => op.id === input.operationId);
+        if (
+          priorOp?.status !== 'UNKNOWN' ||
+          priorOp.actualCost !== null ||
+          previous.failure ||
+          !facts.failure ||
+          previous.terminal ||
+          !previous.hasErrors
+        )
+          return this.host.view(task.id);
+        if (!facts.requestRejected || facts.billing.status !== 'UNPRICED') {
+          this.store.putRecord('model-result', input.operationId, {
+            ...previous,
+            taskId: task.id,
+            operationId: input.operationId,
+            failure: facts.failure,
+            ...(facts.requestRejected && { requestRejected: true }),
+          });
+          return this.host.view(task.id);
+        }
       }
       const complete =
         facts.terminal &&
         !facts.hasErrors &&
         (facts.reason === 'complete' ||
           (!!facts.nativeCompletionHash && ['tool_calls', 'continuation'].includes(facts.reason)));
-      const outcome = complete ? 'SUCCEEDED' : facts.terminal ? 'FAILED' : 'UNKNOWN';
+      const outcome = complete
+        ? 'SUCCEEDED'
+        : facts.terminal || facts.requestRejected
+          ? 'FAILED'
+          : 'UNKNOWN';
       this.host.apply(
         CommandSchema.parse({
           id: input.id,
@@ -103,6 +129,10 @@ export class ModelResultSettlement {
         operationId: input.operationId,
         taskId: task.id,
       });
+      if (previous) {
+        this.restoreRefusedTurn(task.id, execution);
+        return this.host.view(task.id);
+      }
       settleGoalTokens(this.store, execution, facts);
       if (this.host.expireScheduled(task.id)) return this.host.view(task.id);
       if (complete && facts.nativeCompletionHash) {
@@ -141,6 +171,40 @@ export class ModelResultSettlement {
       return this.host.view(task.id);
     });
   }
+  private restoreRefusedTurn(taskId: string, execution: ModelExecutionRecord) {
+    const task = this.host.task(taskId);
+    const state = this.store.getRecord<UserTaskState>('user-state', taskId);
+    const run = state?.runId && this.store.getRecord<UserRunRecord>('user-run', state.runId);
+    const turn =
+      execution.turnId && this.store.getRecord<UserTurnRecord>('user-turn', execution.turnId);
+    if (
+      !run ||
+      !turn ||
+      run.id !== turn.runId ||
+      run.state !== 'STOPPED' ||
+      task.status !== 'BLOCKED' ||
+      task.stopReason !== 'UNKNOWN_EFFECT_OR_BILL' ||
+      turn.inputVersion !== task.inputVersion ||
+      turn.contractVersion !== task.contractVersion
+    )
+      return;
+    if (
+      this.host
+        .operations(taskId)
+        .some((op) => ['ADMITTED', 'DISPATCHED', 'UNKNOWN'].includes(op.status)) ||
+      this.host
+        .toolRequests(taskId)
+        .some((req) => ['QUEUED', 'DISPATCHED', 'RECOVERY_REQUIRED'].includes(req.state)) ||
+      this.host.costBoundViolated(taskId)
+    )
+      return;
+    run.reason = 'MODEL_REQUEST_REJECTED';
+    this.store.putRecord('user-run', run.id, run);
+    task.status = 'READY';
+    task.stopReason = run.reason;
+    this.host.save(task, 'ModelRequestRefusalRecovered', { operationId: execution.operationId });
+  }
+
   private settleCluster(task: Task, operationId: string) {
     const settled = this.host.task(task.id),
       state = this.host.userState(task.id),
@@ -153,7 +217,7 @@ export class ModelResultSettlement {
       if (run && run.state !== 'ACTIVE' && run.reason) {
         settled.stopReason = run.reason;
         settled.status = state.candidate
-          ? 'VERIFYING'
+          ? 'READY'
           : [
                 'STEP_LIMIT',
                 'INPUT_QUEUED',

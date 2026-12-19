@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { BaseWindow, dialog, WebContentsView } from 'electron';
 import type { DesktopController } from '../../../../../packages/control/src/index.js';
 import {
@@ -15,6 +16,7 @@ import {
 import { sideBrowserUrl } from '../../../../../packages/contracts/src/side-browser.js';
 import { browserResult as result, truncateUtf8 } from './browser-result.js';
 import { BrowserRuntime, type OwnedPage } from './browser-runtime.js';
+import { waitInBuiltin } from './browser-wait.js';
 import { PageReferences, maskedCapture } from './page-references.js';
 import { documentKey, githubRead, selectHistory, siteTool } from './page-tools.js';
 import type { ExternalBrowsers } from './external-browsers.js';
@@ -34,10 +36,6 @@ interface TabRecord extends OwnedPage {
   window: BaseWindow;
   view: WebContentsView;
   origins: string[];
-}
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function withTimeout<T>(work: Promise<T>, ms: number, code: string): Promise<T> {
@@ -427,7 +425,7 @@ export class BrowserHost {
         !signal?.aborted;
       if (command.command !== 'close' && !(await valid()))
         return result(command, { status: 'DENIED', message: '任务浏览器授权已撤销' });
-      const ext = await this.external?.execute(envelope);
+      const ext = await this.external?.execute(envelope, valid, signal);
       if (ext) return ext;
       if (!this.runtime.library.preferences.control && command.command !== 'close')
         return result(command, { status: 'DENIED', message: '内置浏览器控制已关闭' });
@@ -471,10 +469,18 @@ export class BrowserHost {
         await this.load(tab, command.url);
         return this.stateResult(command, tab, started);
       }
+      if (command.command === 'wait')
+        return await waitInBuiltin(
+          this.runtime,
+          tab,
+          envelope,
+          command,
+          async () => (await valid()) && !(await this.checkForHandoff(tab)),
+          signal,
+        );
       if (command.command === 'snapshot') return await this.snapshot(command, tab, started);
       if (command.command === 'click') {
         const clicked = await tab.refs.act(command.ref, tab.origins, 'click');
-        await delay(250);
         if (!clicked)
           return result(command, {
             status: 'NOT_FOUND',
@@ -487,12 +493,10 @@ export class BrowserHost {
         if (!typed)
           return result(command, { status: 'NOT_FOUND', message: '引用已失效或字段需人工填写' });
         if (command.submit) await this.press(tab, 'Enter');
-        await delay(250);
         return this.stateResult(command, tab, started);
       }
       if (command.command === 'press') {
         await this.press(tab, command.key);
-        await delay(250);
         return this.stateResult(command, tab, started);
       }
       if (command.command === 'scroll') {

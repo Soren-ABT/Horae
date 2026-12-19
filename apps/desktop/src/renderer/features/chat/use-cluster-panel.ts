@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import { useEffect, useRef, useState } from 'react';
 import type { UserTaskView } from '../../../../../../packages/contracts/src/user-task.js';
 import type { UserClusterView } from '../../../../../../packages/contracts/src/cluster.js';
@@ -33,7 +34,7 @@ export function useClusterPanel(task: UserTaskView, retry = 0, enabled = true) {
         setSnapshot({
           taskId,
           cluster: null,
-          error: failure instanceof Error ? failure.message : '无法读取子智能体',
+          error: failure instanceof Error ? failure.message : t('无法读取子智能体'),
         }),
     );
   }, [taskId, revision, provider, retry, enabled]);

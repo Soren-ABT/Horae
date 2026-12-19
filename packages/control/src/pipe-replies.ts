@@ -1,4 +1,14 @@
 /** Transient transport replies only. Business recovery remains in durable receipts. */
+const paperOperations = new Set([
+  'desktop.checkPaper',
+  'desktop.savePaper',
+  'desktop.attachPaperPdf',
+]);
+// These operations already bound their own network/parse work to 55–60 seconds.
+// Their authenticated polls release the native pipe between requests.
+export function pollDispatchTimeout(method: string) {
+  return paperOperations.has(method) ? 70_000 : 12_000;
+}
 interface Reply {
   requestId: string;
   method: string;
@@ -24,7 +34,12 @@ export class PendingPipeReplies {
   ): boolean {
     this.prune();
     if (this.entries.size >= 128 || this.entries.has(clientNonce)) return false;
-    const entry: Reply = { requestId, method, expiresAt: Date.now() + 30000, bytes: null };
+    const entry: Reply = {
+      requestId,
+      method,
+      expiresAt: Date.now() + pollDispatchTimeout(method) + 18_000,
+      bytes: null,
+    };
     this.entries.set(clientNonce, entry);
     void Promise.resolve()
       .then(run)

@@ -11,8 +11,11 @@ import {
   GetUserInboxInputSchema,
   GetUserSubmissionInputSchema,
   ApplyUserInboxInputSchema,
+  EditUserInboxQueueInputSchema,
   ProcessUserInboxInputSchema,
   YieldUserInboxInputSchema,
+  type PendingUserMessage,
+  type UserInboxQueueView,
   type UserInboxYieldResult,
   type UserInboxPage,
   type UserSubmissionResult,
@@ -32,6 +35,8 @@ export interface UserInboxRecord {
   messageBytes?: number;
   attachmentReferenceBytes?: number;
   receipt: UserSubmissionReceipt;
+  queuePosition?: number;
+  queuePredecessorId?: string | null;
   fence: {
     inputVersion: number;
     ownerEpoch: number;
@@ -84,10 +89,39 @@ export interface UserInboxHost {
   stopRun(task: Task, reason: string, cancelAdmitted: boolean): void;
   invalidateTools(taskId: string, reason: string): void;
   appendContent(task: Task, root: UserTaskRoot, state: UserTaskState, text: string): void;
+  enableProjectEdits(taskId: string, expectedRevision: number): TaskView;
   start(input: unknown, fromInbox: boolean): TaskView;
 }
 function fail(code: string, message: string): never {
   throw new HoraeError(code, message);
+}
+
+function predecessorId(record: UserInboxRecord): string | null {
+  return record.queuePredecessorId === undefined
+    ? record.receipt.predecessorId
+    : record.queuePredecessorId;
+}
+
+function projectPending({ receipt }: UserInboxRecord): PendingUserMessage {
+  const { submissionId, sequence, messageExcerpt, messageTruncated, attachments, intent } = receipt;
+  return {
+    submissionId,
+    sequence,
+    messageExcerpt,
+    messageTruncated,
+    ...(attachments?.length ? { attachmentCount: attachments.length } : {}),
+    ...(intent === 'QUEUE' ? {} : { reorderable: false as const }),
+  };
+}
+
+function queueBytes(records: UserInboxRecord[]) {
+  return records.reduce(
+    (total, record) =>
+      total +
+      (record.messageBytes ?? Buffer.byteLength(record.request.message ?? '')) +
+      (record.attachmentReferenceBytes ?? 0),
+    0,
+  );
 }
 
 /** Durable submission identity, queue fencing, receipts and recovery. No effect release authority. */
@@ -104,8 +138,17 @@ export class UserInboxAuthority {
       .sort((a, b) => a.receipt.sequence - b.receipt.sequence);
   }
 
-  pending(taskId: string): UserInboxRecord[] {
-    return this.all(taskId).filter((r) => ['RECEIVED', 'QUEUED'].includes(r.receipt.status));
+  pending(taskId: string, records = this.all(taskId)): UserInboxRecord[] {
+    return records
+      .filter((r) => r.receipt.status === 'RECEIVED' || r.receipt.status === 'QUEUED')
+      .sort(
+        (a, b) => (a.queuePosition ?? a.receipt.sequence) - (b.queuePosition ?? b.receipt.sequence),
+      );
+  }
+
+  private predecessor(record: UserInboxRecord): UserInboxRecord | undefined {
+    const id = predecessorId(record);
+    return id ? this.records.getRecord<UserInboxRecord>('user-inbox', id) : undefined;
   }
 
   private put(record: UserInboxRecord): void {
@@ -155,9 +198,7 @@ export class UserInboxAuthority {
     if (!head) return false;
     const state = this.read.state(task.id),
       run = state.runId ? this.read.run(state.runId, task.id) : null;
-    const predecessor = head.receipt.predecessorId
-      ? this.records.getRecord<UserInboxRecord>('user-inbox', head.receipt.predecessorId)
-      : null;
+    const predecessor = this.predecessor(head);
     return !(
       run?.state === 'ACTIVE' &&
       run.stepsAllocated === 0 &&
@@ -231,14 +272,136 @@ export class UserInboxAuthority {
     return {
       items: page.map((r) => r.receipt),
       total: all.length,
-      pending: all.flatMap(({ receipt }) => {
-        if (receipt.status !== 'QUEUED' && receipt.status !== 'RECEIVED') return [];
-        const { submissionId, sequence, messageExcerpt, messageTruncated } = receipt;
-        return [{ submissionId, sequence, messageExcerpt, messageTruncated }];
-      }),
+      revision: this.read.task(input.taskId).revision,
+      pending: this.pending(input.taskId, all).map(projectPending),
       hasMore,
       nextAfterSequence: hasMore ? page.at(-1)!.receipt.sequence : null,
     };
+  }
+
+  editQueue(raw: unknown): UserInboxQueueView {
+    const { taskId, expectedOrder, action } = EditUserInboxQueueInputSchema.parse(raw);
+    return this.host.write(() => {
+      const task = this.read.task(taskId);
+      this.read.root(taskId);
+      const pending = this.pending(taskId);
+      const recordsById = new Map(pending.map((record) => [record.receipt.submissionId, record]));
+      if (
+        task.status === 'CANCELLED' ||
+        expectedOrder.length !== pending.length ||
+        pending.some((record, index) => record.receipt.submissionId !== expectedOrder[index])
+      )
+        fail('INBOX_QUEUE_CHANGED', 'Pending messages changed');
+
+      let order: string[];
+      if (action.kind === 'REMOVE') {
+        const removed = recordsById.get(action.submissionId);
+        if (removed?.receipt.intent !== 'QUEUE')
+          fail('INBOX_QUEUE_CHANGED', 'Message cannot be removed');
+        this.reject(removed, 'USER_REMOVED_FROM_QUEUE');
+        order = expectedOrder.filter((id) => id !== action.submissionId);
+      } else if (action.kind === 'REPLACE') {
+        const previous = recordsById.get(action.submissionId);
+        if (
+          !previous ||
+          previous.receipt.intent !== 'QUEUE' ||
+          previous.receipt.status !== 'QUEUED'
+        )
+          fail('INBOX_QUEUE_CHANGED', 'Message is no longer editable');
+        const next = this.replaceQueued(previous, action.replacementId, action.message, pending);
+        recordsById.set(action.replacementId, next);
+        order = expectedOrder.map((id) => (id === action.submissionId ? action.replacementId : id));
+      } else {
+        order = action.order;
+        if (
+          order.length !== pending.length ||
+          new Set(order).size !== pending.length ||
+          order.some(
+            (id, index) =>
+              !recordsById.has(id) ||
+              (pending[index]!.receipt.intent !== 'QUEUE' && id !== expectedOrder[index]),
+          )
+        )
+          fail('INVALID_INBOX_ORDER', 'Order must contain each movable pending message once');
+        if (order.every((id, index) => id === expectedOrder[index])) {
+          return { revision: task.revision, pending: pending.map(projectPending) };
+        }
+      }
+
+      const positions = pending.map((record) => record.queuePosition ?? record.receipt.sequence);
+      let previousId = predecessorId(pending[0]!);
+      const reordered = order.map((id, index) => {
+        const record = recordsById.get(id)!;
+        record.queuePosition = positions[index]!;
+        record.queuePredecessorId = previousId;
+        previousId = id;
+        this.records.putRecord('user-inbox', id, record);
+        return record;
+      });
+      this.host.save(task, 'UserInboxQueueChanged', { order });
+      return { revision: task.revision, pending: reordered.map(projectPending) };
+    });
+  }
+
+  /** The old identity remains a durable rejection. The new item inherits its
+   * exact permissions, run policy, attachments, position and causal fences. */
+  private replaceQueued(
+    previous: UserInboxRecord,
+    id: string,
+    message: string,
+    pending: UserInboxRecord[],
+  ) {
+    if (this.records.getRecord('user-inbox', id))
+      fail('SUBMISSION_ID_CONFLICT', 'Submission identity already belongs to an input');
+    const taskId = previous.receipt.taskId;
+    const all = this.all(taskId);
+    const input = SubmitUserMessageInputSchema.parse({
+      ...previous.request,
+      submissionId: id,
+      message,
+    });
+    if (input.attachments) this.host.validateAttachments(taskId, input.attachments);
+    const size = Buffer.byteLength(input.message);
+    const previousSize = previous.messageBytes ?? Buffer.byteLength(previous.request.message ?? '');
+    if (all.length >= 2000 || queueBytes(pending) - previousSize + size > 256 * 1024)
+      fail('INBOX_LIMIT', 'The updated message exceeds queue limits');
+    const artifact = this.artifacts.put(input.message);
+    const { message: _message, ...request } = input;
+    const sequence = (all.at(-1)?.receipt.sequence ?? 0) + 1;
+    const next: UserInboxRecord = {
+      ...previous,
+      request,
+      requestHash: createHash('sha256').update(canonicalJson(input)).digest('hex'),
+      messageBytes: artifact.size,
+      receipt: {
+        ...previous.receipt,
+        submissionId: id,
+        sequence,
+        enqueuedAt: new Date().toISOString(),
+        messageArtifactHash: artifact.hash,
+        messageExcerpt: Array.from(input.message).slice(0, 512).join(''),
+        messageTruncated: Array.from(input.message).length > 512,
+      },
+    };
+    this.reject(previous, 'USER_REPLACED_IN_QUEUE');
+    this.put(next);
+    this.records.appendEvent({
+      taskId,
+      type: 'UserSubmissionQueued',
+      payload: { submissionId: id, sequence, intent: 'QUEUE' },
+    });
+    return next;
+  }
+
+  private originalText(record: UserInboxRecord): string {
+    try {
+      const bytes = this.artifacts.read(record.receipt.messageArtifactHash);
+      if (record.messageBytes !== undefined && bytes.length !== record.messageBytes)
+        throw new Error('Input size differs');
+      return bytes.toString('utf8');
+    } catch {
+      fail('SUBMISSION_ARTIFACT_INVALID', 'Submitted input original is missing or corrupt');
+    }
   }
 
   submission(raw: unknown): UserSubmissionResult | null {
@@ -251,7 +414,15 @@ export class UserInboxAuthority {
       record.receipt.submissionId !== input.submissionId
     )
       return null;
-    return { receipt: record.receipt, view: this.read.view(input.taskId) };
+    return {
+      receipt: record.receipt,
+      view: this.read.view(input.taskId),
+      ...(input.includeQueuedText &&
+      record.receipt.status === 'QUEUED' &&
+      record.receipt.intent === 'QUEUE'
+        ? { queuedText: this.originalText(record) }
+        : {}),
+    };
   }
 
   submit(raw: unknown): UserSubmissionResult {
@@ -272,9 +443,10 @@ export class UserInboxAuthority {
         state = this.read.state(task.id);
       this.read.root(task.id);
       const all = this.all(task.id),
-        pending = this.pending(task.id);
+        pending = this.pending(task.id, all);
       const materialAware =
         !!input.attachments ||
+        !!input.enableProjectEdits ||
         pending.some((item) => item.fence.materialsHash !== undefined) ||
         this.host.attachmentCount(task.id) > 0;
       if (all.length >= 2000) fail('INBOX_LIMIT', 'Submission history hard limit reached');
@@ -305,8 +477,7 @@ export class UserInboxAuthority {
             taskId: task.id,
             sequence: (all.at(-1)?.receipt.sequence ?? 0) + 1,
             predecessorId:
-              all.filter((r) => r.receipt.status !== 'REJECTED').at(-1)?.receipt.submissionId ??
-              null,
+              all.findLast((r) => r.receipt.status !== 'REJECTED')?.receipt.submissionId ?? null,
             enqueuedAt: new Date().toISOString(),
             intent: input.intent,
             status: 'RECEIVED',
@@ -325,8 +496,23 @@ export class UserInboxAuthority {
             applied: null,
           },
         };
+      const queueTail =
+        pending.at(-1) ??
+        all.findLast((item) => state.runId && item.receipt.applied?.runId === state.runId);
+      if (
+        input.intent === 'QUEUE' &&
+        queueTail &&
+        queueTail.receipt.submissionId !== predecessorId(record)
+      ) {
+        record.queuePredecessorId = queueTail.receipt.submissionId;
+      }
       this.put(record);
       const stale =
+        (input.expectedQueue !== undefined &&
+          (input.expectedQueue.length !== pending.length ||
+            pending.some(
+              (item, index) => item.receipt.submissionId !== input.expectedQueue![index],
+            ))) ||
         input.expectedInputVersion !== task.inputVersion ||
         input.expectedContractVersion !== task.contractVersion ||
         input.expectedAuthorizationVersion !== task.authorizationVersion ||
@@ -339,15 +525,7 @@ export class UserInboxAuthority {
           : stale
             ? 'STALE_SUBMISSION_AUTHORITY'
             : pending.length >= 32 ||
-                pending.reduce(
-                  (n, r) =>
-                    n +
-                    (r.messageBytes ?? Buffer.byteLength(r.request.message ?? '')) +
-                    (r.attachmentReferenceBytes ?? 0),
-                  0,
-                ) +
-                  artifact.size +
-                  (record.attachmentReferenceBytes ?? 0) >
+                queueBytes(pending) + artifact.size + (record.attachmentReferenceBytes ?? 0) >
                   256 * 1024
               ? 'INBOX_LIMIT'
               : ['SAVE', 'ADVANCE'].includes(input.intent) &&
@@ -402,15 +580,7 @@ export class UserInboxAuthority {
           state = this.read.state(task.id),
           sequence = state.nextMessageSequence;
         const previousTurn = this.read.turns(task.id).at(-1)?.id ?? null;
-        let messageText: string;
-        try {
-          const bytes = this.artifacts.read(record.receipt.messageArtifactHash);
-          if (record.messageBytes !== undefined && bytes.length !== record.messageBytes)
-            throw new Error('Input size differs');
-          messageText = bytes.toString('utf8');
-        } catch {
-          fail('SUBMISSION_ARTIFACT_INVALID', 'Submitted input original is missing or corrupt');
-        }
+        const messageText = this.originalText(record);
         this.host.appendContent(task, this.read.root(task.id), state, messageText);
         const message = this.read
           .messages(task.id)
@@ -426,10 +596,13 @@ export class UserInboxAuthority {
         }
         let runId: string | null = null;
         if (record.request.runPolicy) {
+          const revision = record.request.enableProjectEdits
+            ? this.host.enableProjectEdits(task.id, task.revision).task.revision
+            : task.revision;
           this.host.start(
             {
               taskId: task.id,
-              expectedRevision: task.revision,
+              expectedRevision: revision,
               maxSteps: record.request.runPolicy.maxSteps,
             },
             true,
@@ -494,14 +667,19 @@ export class UserInboxAuthority {
           state = this.read.state(task.id),
           run = state.runId ? this.read.run(state.runId, task.id) : null;
         if (input.expectedRunId !== undefined && input.expectedRunId !== state.runId) return null;
-        const predecessor = record.receipt.predecessorId
-          ? this.records.getRecord<UserInboxRecord>('user-inbox', record.receipt.predecessorId)
-          : null;
+        const predecessor = this.predecessor(record);
         const chain = predecessor?.receipt.applied;
+        // A rewritten edge must not renew authority from a later input or owner epoch.
+        const chainMayContinue =
+          record.queuePredecessorId === undefined ||
+          record.queuePredecessorId === record.receipt.predecessorId ||
+          (record.fence.inputVersion === predecessor?.fence.inputVersion &&
+            record.fence.ownerEpoch === predecessor.fence.ownerEpoch);
         const versions =
           (task.inputVersion === record.fence.inputVersion &&
             task.ownerEpoch === record.fence.ownerEpoch) ||
-          (!!chain &&
+          (chainMayContinue &&
+            !!chain &&
             chain.inputVersion === task.inputVersion &&
             chain.ownerEpoch === task.ownerEpoch);
         const currentMaterials =

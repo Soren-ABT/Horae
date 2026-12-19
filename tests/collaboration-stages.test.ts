@@ -80,22 +80,50 @@ function setup() {
       maxOutputTokens: 100,
       priceProfile: price('solver'),
     });
-  const view = create(taskId);
-  const configuration = {
-    taskId,
-    expectedRevision: view.task.revision,
-    reviewer: {
-      connectionId: 'reviewer',
-      connectionRevision: 1,
-      priceProfile: price('reviewer'),
-      maxOutputTokens: 100,
-    },
-    rounds: 8,
-    reason: 'Explicit offline stage metadata fixture',
+  create(taskId);
+  const root = engine.userGet({ taskId })!.root;
+  const slot = {
+    modelBinding: root.modelBinding,
+    priceProfile: root.priceProfile,
+    maxOutputTokens: root.maxOutputTokens,
   };
-  engine.userCollaborationConfigure(configuration);
-  const plan = engine.userGet({ taskId })!.collaboration!;
-  return { directory, store, artifacts, engine, taskId, plan, create, configuration };
+  function historicalPlan(): CollaborationPlan {
+    const id = randomUUID();
+    const plan: CollaborationPlan = {
+      id,
+      taskId,
+      revision: 1,
+      policyVersion: 'sequential-review-v1',
+      configArtifactHash: artifacts.put(id).hash,
+      createdAt: new Date().toISOString(),
+      reason: 'Archived plan',
+      rounds: 8,
+      primary: slot,
+      reviewer: slot,
+      state: {
+        generation: 1,
+        phase: 'SOLVE',
+        round: 1,
+        inputVersion: 1,
+        contractVersion: 1,
+        authorizationVersion: 1,
+        candidate: null,
+        review: null,
+      },
+    };
+    store.putRecord('user-collaboration', id, plan);
+    return plan;
+  }
+  return {
+    directory,
+    store,
+    artifacts,
+    engine,
+    taskId,
+    plan: historicalPlan(),
+    create,
+    historicalPlan,
+  };
 }
 type Env = ReturnType<typeof setup>;
 /** Metadata-only fixture, not a claim of model execution or valid acceptance evidence. */
@@ -176,14 +204,8 @@ describe('registered collaboration stage metadata pages', () => {
     expect(last.total).toBe(17);
     expect(last.hasMore).toBe(false);
     expect(last.nextAfterOrdinal).toBeNull();
-    const view = env.engine.userGet({ taskId: env.taskId })!.view;
-    env.engine.userAppend({
-      taskId: env.taskId,
-      expectedRevision: view.task.revision,
-      message: 'A new input generation.',
-    });
-    const nextPlan = env.engine.userGet({ taskId: env.taskId })!.collaboration!;
-    expect(nextPlan.state.generation).toBe(2);
+    const nextPlan = { ...env.plan, state: { ...env.plan.state, generation: 2, inputVersion: 2 } };
+    env.store.putRecord('user-collaboration', nextPlan.id, nextPlan);
     stage(env, nextPlan, 60);
     expect(
       env.engine.userCollaborationStages({ taskId: env.taskId, generation: 1, limit: 32 }).total,
@@ -200,18 +222,8 @@ describe('registered collaboration stage metadata pages', () => {
   it('keeps disabled and replaced registered plans queryable without reading their source artifacts', () => {
     const env = setup();
     stage(env, env.plan, 2);
-    const current = env.engine.userGet({ taskId: env.taskId })!.view;
-    env.engine.userCollaborationConfigure({
-      ...env.configuration,
-      expectedRevision: current.task.revision,
-    });
-    const replacement = env.engine.userGet({ taskId: env.taskId })!.collaboration!;
+    const replacement = env.historicalPlan();
     stage(env, replacement, 8);
-    env.engine.userCollaborationDisable({
-      taskId: env.taskId,
-      expectedRevision: env.engine.userGet({ taskId: env.taskId })!.view.task.revision,
-      reason: 'Return to single execution.',
-    });
     unlinkSync(env.artifacts.pathFor(env.plan.configArtifactHash));
     expect(
       env.engine

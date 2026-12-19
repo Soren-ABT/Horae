@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import { useId, useMemo, useRef, useState } from 'react';
 import type { ChangeFile, ChangeSetView } from '../../../../../../packages/contracts/src/review.js';
 import { Icon } from '../../icons.js';
@@ -15,7 +16,7 @@ export function ChangedFileTree({
   return (
     <WorkbenchFileTree
       files={change.files}
-      title="已更改的文件"
+      title={t('已更改的文件')}
       hiddenFiles={change.hiddenFiles}
       selected={selected}
       onSelect={onSelect}
@@ -72,8 +73,8 @@ export function WorkbenchFileTree<T extends FileTreeEntry>({
         <Icon name="search" size={15} />
         <input
           ref={filter}
-          aria-label="筛选文件"
-          placeholder="筛选文件…"
+          aria-label={t('筛选文件')}
+          placeholder={t('筛选文件…')}
           value={query}
           onChange={(event) => updateQuery(event.target.value)}
           onKeyDown={(event) => {
@@ -87,7 +88,7 @@ export function WorkbenchFileTree<T extends FileTreeEntry>({
         {query && (
           <button
             type="button"
-            aria-label="清除筛选"
+            aria-label={t('清除筛选')}
             onClick={() => {
               updateQuery('');
               filter.current?.focus();
@@ -128,18 +129,22 @@ export function WorkbenchFileTree<T extends FileTreeEntry>({
           <p className="bench-note" role="status">
             {pending
               ? search
-                ? '正在筛选项目文件…'
-                : '正在读取项目目录…'
+                ? t('正在筛选项目文件…')
+                : t('正在读取项目目录…')
               : search
                 ? hasMore
-                  ? '已加载的文件中没有匹配项'
-                  : '没有匹配的文件'
+                  ? t('已加载的文件中没有匹配项')
+                  : t('没有匹配的文件')
                 : hasMore
-                  ? '可继续加载项目文件'
-                  : '没有文件'}
+                  ? t('可继续加载项目文件')
+                  : t('没有文件')}
           </p>
         )}
-        {hiddenFiles > 0 && <p className="bench-note">另有 {hiddenFiles} 个文件未列出</p>}
+        {hiddenFiles > 0 && (
+          <p className="bench-note">
+            {t('另有')} {hiddenFiles} {t('个文件未列出')}
+          </p>
+        )}
       </div>
     </>
   );

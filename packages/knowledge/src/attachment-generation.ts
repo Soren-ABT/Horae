@@ -12,6 +12,7 @@ import { PROJECT_POLICY_VERSION, ProjectManifestSchema } from '../../contracts/s
 import { ParsedPdfDocumentSchema } from '../../contracts/src/pdf.js';
 import { ArtifactStore } from '../../storage/src/index.js';
 import { createPdfKnowledgeGeneration } from './pdf-generation.js';
+import { BLOCK_INDEX_VERSION } from './text-blocks.js';
 
 const sha = (v: string | Uint8Array) => createHash('sha256').update(v).digest('hex');
 export const attachmentPrivateCollectionId = (requestId: string, kind: 'TEXT' | 'PDF') =>
@@ -68,7 +69,7 @@ export function createAttachmentGenerations(
         createdAt,
         previousGenerationHash: null,
         consistency: 'per-file-capture',
-        indexVersion: 'unicode-block-bm25-v2',
+        indexVersion: BLOCK_INDEX_VERSION,
         sourceManifestHash,
         documents: texts.map((s) => ({
           id: sha(s.documentPath),

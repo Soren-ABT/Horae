@@ -1,3 +1,4 @@
+import { locale, t } from './i18n.js';
 import { useEffect, useState } from 'react';
 import type { ReasoningConsumer } from '../../../../packages/contracts/src/reasoning-assist.js';
 import type {
@@ -35,7 +36,7 @@ export function ScopeStopReason({ scope }: { scope: Pick<ClusterScope, 'state' |
     return null;
   return (
     <p className="model-reason" title={scope.reason}>
-      {reasonLabels[scope.reason] ?? '工作包已停止推进，可展开查看状态详情。'}
+      {t(reasonLabels[scope.reason] ?? '工作包已停止推进，可展开查看状态详情。')}
     </p>
   );
 }
@@ -83,7 +84,7 @@ export function TaskAgents({
         }
       })
       .catch((e) => {
-        if (current) setError(e instanceof Error ? e.message : '无法读取集群');
+        if (current) setError(e instanceof Error ? e.message : t('无法读取集群'));
       });
     return () => {
       current = false;
@@ -110,7 +111,7 @@ export function TaskAgents({
     });
   };
   return (
-    <section className="agent-panel" aria-label="Agent 集群">
+    <section className="agent-panel" aria-label={t('Agent 集群')}>
       {error && (
         <p className="model-reason" role="alert">
           {error}
@@ -119,31 +120,32 @@ export function TaskAgents({
       {plan ? (
         <>
           <div className="agent-plan-summary">
-            <strong>{plan.strategy === 'ULTRA' ? 'Ultra' : '旧协作'}</strong>
+            <strong>{plan.strategy === 'ULTRA' ? 'Ultra' : t('旧协作')}</strong>
             <span>
-              {planLabels[plan.state]} · {cluster?.activeCalls ?? 0} 个调用进行中
+              {t(planLabels[plan.state])} ·{' '}
+              {t('{count} 个调用进行中', { count: cluster?.activeCalls ?? 0 })}
             </span>
             <button className="text-button" onClick={() => onArtifact(plan.configArtifactHash)}>
-              配置原件 ↗
+              {t('配置原件 ↗')}
             </button>
           </div>
           <dl className="compact-facts">
             <div>
-              <dt>活跃上限</dt>
+              <dt>{t('活跃上限')}</dt>
               <dd>{plan.maxActive}</dd>
             </div>
             <div>
-              <dt>已建工作包</dt>
+              <dt>{t('已建工作包')}</dt>
               <dd>
                 {cluster?.scopes.length ?? 0} / {plan.maxScopes}
               </dd>
             </div>
             <div>
-              <dt>共享已结</dt>
+              <dt>{t('共享已结')}</dt>
               <dd>{budgetAmount(task.view, cluster?.budget.spent ?? 0)}</dd>
             </div>
             <div>
-              <dt>共享预留</dt>
+              <dt>{t('共享预留')}</dt>
               <dd>{budgetAmount(task.view, cluster?.budget.reserved ?? 0)}</dd>
             </div>
           </dl>
@@ -161,31 +163,9 @@ export function TaskAgents({
                     <strong>
                       {plan.roles.find((role) => role.id === scope.roleId)?.label ?? scope.roleId}
                     </strong>
-                    <span>{scopeStatusLabel(scope)}</span>
+                    <span>{t(scopeStatusLabel(scope))}</span>
                   </header>
-                  <small>
-                    {scope.slot.modelBinding.model} · {scope.turnsAllocated} / {scope.maxTurns} 轮
-                  </small>
-                  <p>{scope.packet.goal}</p>
-                  {scope.frontier && <p className="scope-frontier">{scope.frontier.summary}</p>}
-                  <ScopeStopReason scope={scope} />
-                  <small>
-                    已结 {budgetAmount(task.view, scope.usage?.spent ?? 0)} · 预留{' '}
-                    {budgetAmount(task.view, scope.usage?.reserved ?? 0)}
-                    {scope.usage?.unknown ? ` · 未决 ${scope.usage.unknown}` : ''}
-                  </small>
-                  {scope.dependencies.length > 0 && (
-                    <small>依赖：{scope.dependencies.join('、')}</small>
-                  )}
-                  <details>
-                    <summary>工作包与允许范围</summary>
-                    <p>{scope.packet.acceptance.join('\n')}</p>
-                    <p>工具：{scope.allowedTools.join('、') || '无'}</p>
-                    <p>写路径：{scope.writePaths.join('、') || '无'}</p>
-                    <code>
-                      {scope.id} · epoch {scope.epoch}
-                    </code>
-                  </details>
+                  <ScopeDetails scope={scope} task={task} />
                   <div className="row-actions">
                     {taskResources && onReasoning && (
                       <button
@@ -203,11 +183,11 @@ export function TaskAgents({
                           onReasoning(scope.reasoningConsumer, scope.packet.goal)
                         }
                       >
-                        推理此工作包
+                        {t('推理此工作包')}
                       </button>
                     )}
                     <button className="text-button" onClick={() => setTarget(scope.id)}>
-                      消息
+                      {t('消息')}
                     </button>
                     {!['CLOSED', 'CANCELLED'].includes(scope.state) && (
                       <>
@@ -222,7 +202,7 @@ export function TaskAgents({
                             })
                           }
                         >
-                          中断
+                          {t('中断')}
                         </button>
                         <button
                           className="text-button danger"
@@ -235,7 +215,7 @@ export function TaskAgents({
                             })
                           }
                         >
-                          取消
+                          {t('取消')}
                         </button>
                       </>
                     )}
@@ -244,7 +224,7 @@ export function TaskAgents({
                         className="text-button"
                         onClick={() => onArtifact(scope.candidate!.artifactHash)}
                       >
-                        查看候选 ↗
+                        {t('查看候选 ↗')}
                       </button>
                     )}
                   </div>
@@ -261,7 +241,7 @@ export function TaskAgents({
                   )}
                   {scope.candidate && !scope.resolution && (
                     <div className="scope-merge">
-                      <span>提交候选不代表根任务完成</span>
+                      <span>{t('提交候选不代表根任务完成')}</span>
                       {(['INCLUDE', 'REJECT', 'DEFER'] as const).map((disposition) => (
                         <button
                           key={disposition}
@@ -278,7 +258,7 @@ export function TaskAgents({
                           }
                         >
                           {
-                            { INCLUDE: '纳入汇合', REJECT: '不采纳', DEFER: '保留争议' }[
+                            { INCLUDE: t('纳入汇合'), REJECT: t('不采纳'), DEFER: t('保留争议') }[
                               disposition
                             ]
                           }
@@ -288,7 +268,8 @@ export function TaskAgents({
                   )}
                   {scope.resolution && (
                     <small>
-                      汇合决定：{scope.resolution.disposition} · {scope.resolution.reason}
+                      {t('汇合决定：')}
+                      {scope.resolution.disposition} · {scope.resolution.reason}
                     </small>
                   )}
                 </article>
@@ -313,9 +294,9 @@ export function TaskAgents({
               }}
             >
               <label>
-                向工作包发送消息
+                {t('向工作包发送消息')}
                 <select
-                  aria-label="消息接收工作包"
+                  aria-label={t('消息接收工作包')}
                   value={target}
                   onChange={(e) => setTarget(e.target.value)}
                 >
@@ -327,19 +308,19 @@ export function TaskAgents({
                 </select>
               </label>
               <textarea
-                aria-label="Agent 消息"
+                aria-label={t('Agent 消息')}
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
                 maxLength={8192}
                 rows={2}
               />
               <button className="primary-button" disabled={locked || !message.trim()}>
-                发送消息
+                {t('发送消息')}
               </button>
             </form>
           )}
           <details className="agent-dispatch">
-            <summary>派发工作包</summary>
+            <summary>{t('派发工作包')}</summary>
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -370,9 +351,9 @@ export function TaskAgents({
               }}
             >
               <label>
-                执行角色
+                {t('执行角色')}
                 <select value={roleId} onChange={(e) => setRoleId(e.target.value)}>
-                  <option value="">选择已冻结角色</option>
+                  <option value="">{t('选择已冻结角色')}</option>
                   {plan.roles.map((role) => (
                     <option value={role.id} key={role.id}>
                       {role.label} · {role.slot.modelBinding.model}
@@ -381,7 +362,7 @@ export function TaskAgents({
                 </select>
               </label>
               <label>
-                明确目标
+                {t('明确目标')}
                 <textarea
                   value={goal}
                   onChange={(e) => setGoal(e.target.value)}
@@ -390,7 +371,7 @@ export function TaskAgents({
                 />
               </label>
               <label>
-                验收要求（每行一项）
+                {t('验收要求（每行一项）')}
                 <textarea
                   value={acceptance}
                   onChange={(e) => setAcceptance(e.target.value)}
@@ -404,12 +385,12 @@ export function TaskAgents({
                   !!busy || plan.state !== 'ACTIVE' || !roleId || !goal.trim() || !acceptance.trim()
                 }
               >
-                派发
+                {t('派发')}
               </button>
             </form>
           </details>
           <details>
-            <summary>通信记录</summary>
+            <summary>{t('通信记录')}</summary>
             {cluster?.messages.map((item) => (
               <article className="agent-message-record" key={item.id}>
                 <small>
@@ -417,18 +398,18 @@ export function TaskAgents({
                 </small>
                 <p>{item.message}</p>
                 <button className="text-button" onClick={() => onArtifact(item.artifactHash)}>
-                  原件 ↗
+                  {t('原件 ↗')}
                 </button>
               </article>
             ))}
             {cluster?.hasMore && (
-              <p className="form-note">当前显示本页记录；完整历史仍保存在内核。</p>
+              <p className="form-note">{t('当前显示本页记录；完整历史仍保存在内核。')}</p>
             )}
           </details>
           {!taskResources && (
             <button
               className="text-button"
-              disabled={locked || !task.allowedActions.configureCollaboration}
+              disabled={locked || !task.allowedActions.configureCluster}
               onClick={() =>
                 void perform('disable-cluster', () =>
                   window.horae.disableUserCluster({
@@ -439,16 +420,16 @@ export function TaskAgents({
                 )
               }
             >
-              停用集群配置
+              {t('停用集群配置')}
             </button>
           )}
         </>
       ) : (
-        <p className="form-note">当前任务采用单执行者。新聊天可选择 Ultra。</p>
+        <p className="form-note">{t('当前任务采用单执行者。新聊天可选择 Ultra。')}</p>
       )}
       {taskResources ? (
         <details>
-          <summary>本任务可用模型</summary>
+          <summary>{t('本任务可用模型')}</summary>
           <div className="resource-member-info">
             {taskResources.pools
               .filter((pool) => pool.members.length)
@@ -456,28 +437,31 @@ export function TaskAgents({
                 <p key={pool.role}>
                   {
                     {
-                      LARGE_EXECUTOR: '大执行者',
-                      SMALL_EXECUTOR: '小执行者',
-                      COMMANDER: '指挥者',
-                      REASONING: '推理',
-                      CONTEXT: '上下文',
-                      EMBEDDING: '语义检索',
-                      VISION: '文档视觉',
+                      LARGE_EXECUTOR: t('大执行者'),
+                      SMALL_EXECUTOR: t('小执行者'),
+                      COMMANDER: t('指挥者'),
+                      REASONING: t('推理'),
+                      CONTEXT: t('上下文'),
+                      EMBEDDING: t('语义检索'),
+                      VISION: t('文档视觉'),
                     }[pool.role]
                   }
-                  ：{pool.members.map((member) => member.label).join('、')}
+                  {locale() === 'en-US' ? ': ' : '：'}
+                  {pool.members
+                    .map((member) => member.label)
+                    .join(locale() === 'en-US' ? ', ' : '、')}
                 </p>
               ))}
           </div>
           {resources && resources.revision !== taskResources.catalogRevision && (
             <>
               <p className="form-note">
-                应用当前设置后，新增模型可读取本任务获准资料。已有工作继续使用原模型。
+                {t('应用当前设置后，新增模型可读取本任务获准资料。已有工作继续使用原模型。')}
               </p>
               <button
                 type="button"
                 className="text-button"
-                disabled={locked || !task.allowedActions.configureCollaboration}
+                disabled={locked || !task.allowedActions.configureCluster}
                 onClick={() =>
                   void perform('refresh-task-resources', async () => {
                     const next = await window.horae.refreshTaskModelResources({
@@ -489,25 +473,25 @@ export function TaskAgents({
                   })
                 }
               >
-                更新本任务可用模型
+                {t('更新本任务可用模型')}
               </button>
             </>
           )}
         </details>
       ) : (
         <details>
-          <summary>{plan ? '变更集群配置' : '应用集群运行预设'}</summary>
+          <summary>{plan ? t('变更集群配置') : t('应用集群运行预设')}</summary>
           {!enabled ? (
-            <p className="model-reason">真实集群执行尚未通过当前版本验收。</p>
+            <p className="model-reason">{t('真实集群执行尚未通过当前版本验收。')}</p>
           ) : (
             <>
               <label>
-                运行预设
+                {t('运行预设')}
                 <select value={selectedPreset} onChange={(e) => setSelectedPreset(e.target.value)}>
-                  <option value="">选择多模型预设</option>
+                  <option value="">{t('选择多模型预设')}</option>
                   {clusterPresets.map((item) => (
                     <option key={item.id} value={item.id}>
-                      {item.name} · {collaborationLabels[item.collaboration.kind]}
+                      {item.name} · {t(collaborationLabels[item.collaboration.kind])}
                     </option>
                   ))}
                 </select>
@@ -518,13 +502,11 @@ export function TaskAgents({
                   checked={confirmed}
                   onChange={(e) => setConfirmed(e.target.checked)}
                 />
-                允许冻结的角色模型读取本任务历史和获准资料，共享剩余额度。
+                {t('允许冻结的角色模型读取本任务历史和获准资料，共享剩余额度。')}
               </label>
               <button
                 className="primary-button"
-                disabled={
-                  !!busy || !confirmed || !preset || !task.allowedActions.configureCollaboration
-                }
+                disabled={!!busy || !confirmed || !preset || !task.allowedActions.configureCluster}
                 onClick={() => {
                   if (
                     !preset ||
@@ -547,12 +529,58 @@ export function TaskAgents({
                   );
                 }}
               >
-                保存集群配置
+                {t('保存集群配置')}
               </button>
             </>
           )}
         </details>
       )}
     </section>
+  );
+}
+
+function ScopeDetails({ scope, task }: { scope: ClusterScope; task: UserTaskView }) {
+  const separator = locale() === 'en-US' ? ', ' : '、';
+  return (
+    <>
+      <small>
+        {scope.slot.modelBinding.model} ·{' '}
+        {t('{used} / {limit} 轮', {
+          used: scope.turnsAllocated,
+          limit: scope.maxTurns,
+        })}
+      </small>
+      <p>{scope.packet.goal}</p>
+      {scope.frontier && <p className="scope-frontier">{scope.frontier.summary}</p>}
+      <ScopeStopReason scope={scope} />
+      <small>
+        {t('已结 {spent} · 预留 {reserved}', {
+          spent: budgetAmount(task.view, scope.usage?.spent ?? 0),
+          reserved: budgetAmount(task.view, scope.usage?.reserved ?? 0),
+        })}
+        {scope.usage?.unknown ? t(' · 未决 {count}', { count: scope.usage.unknown }) : ''}
+      </small>
+      {scope.dependencies.length > 0 && (
+        <small>
+          {t('依赖：')}
+          {scope.dependencies.join(separator)}
+        </small>
+      )}
+      <details>
+        <summary>{t('工作包与允许范围')}</summary>
+        <p>{scope.packet.acceptance.join('\n')}</p>
+        <p>
+          {t('工具：')}
+          {scope.allowedTools.join(separator) || t('无')}
+        </p>
+        <p>
+          {t('写路径：')}
+          {scope.writePaths.join(separator) || t('无')}
+        </p>
+        <code>
+          {scope.id} · epoch {scope.epoch}
+        </code>
+      </details>
+    </>
   );
 }

@@ -29,9 +29,9 @@ export type SessionGoal = z.infer<typeof SessionGoalSchema>;
 
 const lookup = { taskId: Id };
 const change = { ...lookup, expectedRevision: Revision };
-export const GoalCommandSchema = z.discriminatedUnion('action', [
+/** Narrow desktop surface: no cross-task listing or invented completion evidence. */
+export const DesktopGoalCommandSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('get'), ...lookup }),
-  z.strictObject({ action: z.literal('list') }),
   z.strictObject({
     action: z.literal('set'),
     ...lookup,
@@ -43,6 +43,12 @@ export const GoalCommandSchema = z.discriminatedUnion('action', [
   }),
   z.strictObject({ action: z.literal('pause'), ...change }),
   z.strictObject({ action: z.literal('resume'), ...change }),
+  z.strictObject({ action: z.literal('cancel'), ...change }),
+]);
+export type DesktopGoalCommand = z.input<typeof DesktopGoalCommandSchema>;
+export const GoalCommandSchema = z.discriminatedUnion('action', [
+  ...DesktopGoalCommandSchema.options,
+  z.strictObject({ action: z.literal('list') }),
   z.strictObject({ action: z.literal('block'), ...change, reason }),
   z.strictObject({ action: z.literal('complete'), ...change, reason }),
 ]);

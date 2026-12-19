@@ -81,31 +81,20 @@ describe('saved reasoning setup and explicit SINGLE model identity', () => {
     expect(value).not.toHaveProperty('mode');
     expect(value).not.toHaveProperty('taskId');
   });
-  it('maps the exact saved primary and critic into bounded review with primary synthesis reuse', () => {
-    const critic = slot('deepseek-v4-pro', 7);
-    const value = reasoningExecutionFromPreset(
-      preset({ collaboration: { kind: 'PAIRED', reviewer: critic, rounds: 4 } }),
-    )!;
-    expect(value).toMatchObject({
-      kind: 'SEQUENTIAL_REVIEW',
-      rounds: 4,
-      synthesis: { reuse: 'SOLVER' },
-      solver: { connectionId: 'deepseek-flash', connectionRevision: 2 },
-      critic: { connectionId: 'deepseek-v4-pro', connectionRevision: 7 },
-    });
-    expect(reasoningMinimumCalls(value)).toBe(9);
-    expect(resolveReasoningExecution(value)).toMatchObject({
-      kind: 'SEQUENTIAL_REVIEW',
-      rounds: 4,
-      synthesis: { reuse: 'SOLVER' },
-    });
-    expect(value).toHaveProperty('note', '推理配置：局部推理 · v3');
-    expect(
-      reasoningExecutionFromPreset(
-        preset({ collaboration: { kind: 'PAIRED', reviewer: critic, rounds: 5 } }),
-      ),
-    ).toBeNull();
-  });
+  it.each([1, 4, 5])(
+    'loads old paired presets as a single primary without critic calls (%i rounds)',
+    (rounds) => {
+      const value = reasoningExecutionFromPreset(
+        preset({ collaboration: { kind: 'PAIRED', reviewer: slot('deepseek-v4-pro', 7), rounds } }),
+      )!;
+      expect(value).toMatchObject({
+        kind: 'SINGLE',
+        model: { connectionId: 'deepseek-flash', connectionRevision: 2 },
+      });
+      expect(reasoningMinimumCalls(value)).toBe(1);
+      expect(resolveReasoningExecution(value)).not.toHaveProperty('critic');
+    },
+  );
   it.each(['DELEGATED', 'ULTRA'] as const)(
     'does not turn an invalid %s setup into recursive reasoning',
     (kind) => {

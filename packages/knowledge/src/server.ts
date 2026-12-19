@@ -7,11 +7,19 @@ import {
   KnowledgeBindingSchema,
 } from '../../contracts/src/knowledge.js';
 import { z } from 'zod';
-import { canonicalJson } from '../../contracts/src/index.js';
+import { canonicalJson } from '../../contracts/src/canonical-json.js';
 import { getExpectedKnowledgeCatalog } from './catalog.js';
 import { KnowledgeCorpus, readKnowledgeArtifact } from './corpus.js';
 
 const args = process.argv.slice(2);
+// Ranking is a process-scoped choice issued by the broker, not a tool parameter.
+const ranking =
+  args.at(-1) === '--research-v2'
+    ? 'research-v2'
+    : args.at(-1) === '--research-v1'
+      ? 'research-v1'
+      : 'standard-v1';
+if (ranking !== 'standard-v1') args.pop();
 if (
   ![4, 6].includes(args.length) ||
   args[0] !== '--artifacts' ||
@@ -31,7 +39,7 @@ const scope =
         })
         .parse(JSON.parse(readKnowledgeArtifact(args[1]!, args[5]!, 400000).toString('utf8')))
     : null;
-const corpus = new KnowledgeCorpus(args[1]!, args[3]!, scope?.documentIds);
+const corpus = new KnowledgeCorpus(args[1]!, args[3]!, scope?.documentIds, ranking);
 // No roots, network, sampling, elicitation, arbitrary URI reads or model-provided commands.
 serveStdio(
   () => {

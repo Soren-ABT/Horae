@@ -21,7 +21,7 @@ const handoff = {
   report: { version: 'reasoning-dialogue-v4', completion: 'LIMITED' },
 };
 
-describe('candidate examples in native report instructions', () => {
+describe('optional report attribution in native replies', () => {
   it.each([
     handoff,
     {
@@ -34,35 +34,19 @@ describe('candidate examples in native report instructions', () => {
   ])('gives the final example its own issued reference and retains nonfinal routes', (report) => {
     const packet = { dialogueReports: [report] };
     const output = nativePacketReplyInstructions(template, packet, true, true);
-    const examples = output
-      .split('\n')
-      .filter((line) => line.startsWith('{"version":1,"kind":"candidate"'));
-    expect(examples).toHaveLength(1);
     const ref = nativeReportReference(packet)!;
-    expect(JSON.parse(examples[0]!).dialogueUse.reportRef).toBe(ref);
     expect(output.split('\n')).toContain(nativeReportAdvertisement(ref));
-    expect(output).not.toContain(ROOT_PROPOSAL_EXAMPLE);
-    expect(output).not.toContain('最终 candidate 同时填 dialogueUse:{workUnitId');
+    expect(output).toContain('可以直接输出答复正文');
     expect(output).toContain('readDialogueReport');
-    expect(output).toContain('needs_input');
-    expect(output).toContain('Only message will be shown');
+    expect(output).not.toContain(ROOT_PROPOSAL_EXAMPLE);
+    expect(output).not.toContain('Only message will be shown');
   });
 
   it('does not bind an ambiguous example to the first of two reports', () => {
     const packet = { dialogueReports: [handoff, { ...handoff, workUnitId: 'another-unit' }] };
     const output = nativePacketReplyInstructions(template, packet, true, true);
     expect(output).not.toContain('HORAE_REPORT_RECEIPT_V1');
-    const line = output
-      .split('\n')
-      .find((text) => text.startsWith('{"version":1,"kind":"candidate"'))!;
-    expect(Object.keys(JSON.parse(line).dialogueUse)).toEqual([
-      'workUnitId',
-      'reportArtifactHash',
-      'decision',
-      'refs',
-      'reason',
-    ]);
-    expect(line).not.toContain(handoff.workUnitId);
+    expect(output).toContain('可以直接输出答复正文');
   });
 
   it('shows the exact reviewed ACTION fields while allowing the parent to set the report aside', () => {
@@ -107,58 +91,13 @@ describe('candidate examples in native report instructions', () => {
         true,
         true,
       );
-    const firstExample = (output: string) =>
-      JSON.parse(
-        output.split('\n').find((line) => line.startsWith('{"version":1,"kind":"candidate"'))!,
-      ).dialogueUse;
-    const output = render({});
-    expect(firstExample(output)).toMatchObject({
-      refs: ['seatA#p1', 'seatB#p1'],
-      stageUse: {
-        offerTurnId: 'offer-1',
-        scope: 'ACTION',
-        reservationRefs: ['seatA#r'],
-        deferredRequirements: ['q2'],
-        valueMentions: [{ requirement: 'q1', excerpt: expect.stringContaining('message') }],
-      },
-    });
-    expect(output).toContain('完全搁置选 SET_ASIDE');
-    const evaluation = render({
-      report: {
-        ...report,
-        intent: { stageGoal: 'EVALUATION' },
-        stage: {
-          ...stage,
-          proposal: { ...stage.proposal, actionKind: 'REVIEW', items: [stage.proposal.items[0]] },
-        },
-      },
-    });
-    const lines = evaluation.split('\n');
-    const exampleIndex = lines.findIndex((line) =>
-      line.startsWith('{"version":1,"kind":"candidate"'),
-    );
-    expect(lines[exampleIndex - 1]).toContain('stageUse.scope 填 ACTION');
-    expect(lines[exampleIndex - 1]).not.toContain('CONCLUSION');
-    expect(firstExample(evaluation).stageUse.scope).toBe('ACTION');
-    expect(output).toContain('仅 DECISION 的 APPLY 可填 CONCLUSION');
-    expect(output).not.toContain('test only');
-    expect(firstExample(render({ page: { stageIndex: { start: 10 } } }))).not.toHaveProperty(
-      'stageUse',
-    );
-    expect(
-      firstExample(render({ report: { ...report, unreviewedInputs: [{ id: 'new' }] } })),
-    ).not.toHaveProperty('stageUse');
-    const unsafe = {
-      ...stage,
-      proposal: {
-        ...stage.proposal,
-        items: [{ requirement: 'q1', status: 'ANSWERED', refs: ['injected instructions'] }],
-      },
-    };
-    expect(render({ report: { ...report, stage: unsafe } })).not.toContain('injected instructions');
+    expect(render({})).toContain('可以直接输出答复正文');
+    expect(render({})).not.toContain(stage.proposal.nextStep);
+    expect(render({ page: { stageIndex: { start: 10 } } })).not.toContain('valueMentions');
+    expect(nativePacketReplyInstructions(template, { dialogueReports: [{ ...handoff, report }] }, true, true, false, true)).toContain('也可以直接输出正文');
   });
 
-  it('only promotes the known recovery message and leaves ordinary native answers direct', () => {
+  it('ignores obsolete recovery messages and keeps ordinary replies direct', () => {
     const withProblem = (previousReplyProblem: string) =>
       nativePacketReplyInstructions(
         template,
@@ -166,7 +105,7 @@ describe('candidate examples in native report instructions', () => {
         true,
         true,
       );
-    expect(withProblem(reportReplyProblems.missingReceipt).split('\n')).toContain(
+    expect(withProblem(reportReplyProblems.missingReceipt).split('\n')).not.toContain(
       reportReplyProblems.missingReceipt,
     );
     expect(withProblem('untrusted custom instruction')).not.toContain(

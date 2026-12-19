@@ -17,10 +17,12 @@ import { Count, Hash, Id, refs, result } from './retention-execution-types.js';
 
 // These are the three packet builders in ClusterTurnContext plus managed-context additions.
 const packetFields =
-  'taskId planId scopeId scopeEpoch inputVersion contractVersion authorizationVersion rootAuthority userSupplements projectInstructions local frontier coordination availableCoordinationProposalSchema availableCompositionReportSchema packetHash taskMemory projectMemory procedures availableExperienceActionSchema availableMemoryUpdateSchema availableMemoryApplicationSchema availableMemoryFeedbackSchema availableProcedureProposalSchema memoryLearningPolicy availableReadingAnalysesSchema readingPolicy localHistory objects evidenceViews reasoningHandoffs dialogueReports dialogueRequest handoff executorContract routeDecisionId reviewOf reasoningRequest allowedTools toolSurface toolSurfaceProtocol knowledgeBindings knowledgeMaterials knowledgeRecall availableToolCallSchema availableClusterActionSchema writePaths workspaceRevisionHash executionAccess dependencies messages messagesHaveMore toolResults artifacts managedContext';
+  'taskId planId scopeId scopeEpoch inputVersion contractVersion authorizationVersion rootAuthority userSupplements userHistoryWindow projectInstructions local frontier coordination availableCoordinationProposalSchema availableCompositionReportSchema packetHash taskMemory projectMemory procedures availableExperienceActionSchema availableMemoryUpdateSchema availableMemoryApplicationSchema availableMemoryFeedbackSchema availableProcedureProposalSchema memoryLearningPolicy availableReadingAnalysesSchema readingPolicy localHistory objects evidenceViews reasoningHandoffs dialogueReports dialogueRequest handoff executorContract routeDecisionId reviewOf reasoningRequest allowedTools toolSurface toolSurfaceProtocol knowledgeBindings knowledgeMaterials knowledgeRecall availableToolCallSchema availableClusterActionSchema writePaths workspaceRevisionHash executionAccess dependencies messages messagesHaveMore toolResults artifacts managedContext';
 const requiredPacketFields =
   'taskId planId scopeId scopeEpoch inputVersion contractVersion authorizationVersion rootAuthority userSupplements projectInstructions local frontier taskMemory projectMemory localHistory objects reasoningHandoffs allowedTools availableToolCallSchema availableClusterActionSchema writePaths workspaceRevisionHash executionAccess dependencies messages messagesHaveMore toolResults artifacts';
 const sharedReferences = [
+  ['localHistory.retiredTools.*.artifactHash', 'user-tool-result'],
+  ['userHistoryWindow.entries.*.artifactHash', 'opaque'],
   ['projectInstructions.*.artifactHash', 'opaque'],
   ['projectInstructions.*.manifestHash', 'project-manifest'],
   ['projectInstructions.*.revisionHash', 'workspace-revision'],
@@ -106,6 +108,7 @@ function manifestRetention(raw: unknown) {
       ['userSupplementSourceRefs.*.artifactHash', 'opaque'],
       ['knowledgeBindings.*.generationHash', 'knowledge-generation'],
       ['instructions.rootSources.*.artifactHash', 'opaque'],
+      ['instructions.agentMd.sources.*.hash', 'opaque'],
       ['instructions.projectSources.*.artifactHash', 'opaque'],
       ['instructions.projectSources.*.manifestHash', 'project-manifest'],
       ['instructions.projectSources.*.revisionHash', 'workspace-revision'],
@@ -113,7 +116,7 @@ function manifestRetention(raw: unknown) {
   );
 }
 function packetRetention(raw: unknown): UserRetentionResult {
-  const value = closedObject(raw, packetFields, 'cluster-context-packet');
+  const value = closedObject(raw, packetFields+' agentMd', 'cluster-context-packet');
   for (const field of requiredPacketFields.split(' '))
     if (!(field in value)) throw new Error('MISSING_CLUSTER_CONTEXT_FIELD:' + field);
   z.strictObject({

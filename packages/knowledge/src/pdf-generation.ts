@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { PdfPageLayoutSchema } from '../../contracts/src/document-block.js';
 import { basename, dirname } from 'node:path';
-import { canonicalJson } from '../../contracts/src/index.js';
+import { canonicalJson } from '../../contracts/src/canonical-json.js';
 import {
   KNOWLEDGE_PROFILE,
   KnowledgeGenerationSchema,
@@ -24,7 +24,8 @@ import {
   type PdfExtractionManifest,
   type PdfTextProvenance,
 } from '../../contracts/src/pdf.js';
-import { ArtifactStore } from '../../storage/src/index.js';
+import { ArtifactStore } from '../../storage/src/artifacts.js';
+import { BLOCK_INDEX_VERSION } from './text-blocks.js';
 
 const sha = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const decode = (bytes: Uint8Array) =>
@@ -99,13 +100,14 @@ export function validatePdfKnowledgeDocument(
         const layout = PdfPageLayoutSchema.parse(
           JSON.parse(artifacts.read(page.layoutHash, 2 * 1024 * 1024).toString('utf8')),
         );
+        const blockIds = new Set(layout.blocks.map((b) => b.id));
         if (
-          new Set(layout.blocks.map((b) => b.id)).size !== layout.blocks.length ||
+          blockIds.size !== layout.blocks.length ||
           new Set(layout.blocks.map((b) => b.order)).size !== layout.blocks.length ||
           layout.blocks.some(
             (b) =>
               b.offsetBytes + b.lengthBytes > page.textBytes ||
-              b.relatedIds.some((id) => !layout.blocks.some((other) => other.id === id)),
+              b.relatedIds.some((id) => !blockIds.has(id)),
           )
         )
           throw new Error('PDF_LAYOUT_RANGE_MISMATCH');
@@ -147,14 +149,14 @@ export function getPdfTextProvenance(
   offsetBytes: number,
   bytesLength: number,
 ): PdfTextProvenance {
-  if (
-    !Number.isSafeInteger(offsetBytes) ||
-    !Number.isSafeInteger(bytesLength) ||
-    offsetBytes < 0 ||
-    bytesLength < 0 ||
-    offsetBytes + bytesLength > manifest.aggregateBytes
-  )
-    throw new Error('INVALID_PDF_TEXT_RANGE');
+  return pdfRangeLookup(manifest, origin)(offsetBytes, bytesLength);
+}
+
+/** Validate one private extraction snapshot once, then project spans for all of its excerpts. */
+export function pdfRangeLookup(
+  manifest: PdfExtractionManifest,
+  origin: Extract<KnowledgeDocument, { mediaType: 'application/pdf' }>['origin'],
+) {
   if (
     sha(canonicalJson(manifest)) !== origin.extractionHash ||
     origin.originalHash !== manifest.originalHash ||
@@ -163,33 +165,51 @@ export function getPdfTextProvenance(
     canonicalJson(origin.coverage) !== canonicalJson(manifest.coverage)
   )
     throw new Error('PDF_ORIGIN_MISMATCH');
-  const end = offsetBytes + bytesLength;
-  const pdfSpans = manifest.pages.flatMap((page) => {
-    const startBytes = Math.max(offsetBytes, page.startBytes),
-      endBytes = Math.min(end, page.endBytes);
-    return page.status === 'EXTRACTED' && endBytes > startBytes
-      ? [
-          {
-            pageIndex: page.pageIndex,
-            pageTextHash: page.textArtifactHash!,
-            startBytes,
-            endBytes,
-            pageStartBytes: startBytes - page.startBytes,
-            pageEndBytes: endBytes - page.startBytes,
-            ...(page.recognition && {
-              recognition: page.recognition,
-              layoutHash: page.layoutHash!,
-            }),
-          },
-        ]
-      : [];
-  });
-  return PdfTextProvenanceSchema.parse({
-    origin,
-    pdfSpans,
-    includesSyntheticSeparator:
-      pdfSpans.reduce((sum, span) => sum + span.endBytes - span.startBytes, 0) !== bytesLength,
-  });
+  return (offsetBytes: number, bytesLength: number): PdfTextProvenance => {
+    if (
+      !Number.isSafeInteger(offsetBytes) ||
+      !Number.isSafeInteger(bytesLength) ||
+      offsetBytes < 0 ||
+      bytesLength < 0 ||
+      offsetBytes + bytesLength > manifest.aggregateBytes
+    )
+      throw new Error('INVALID_PDF_TEXT_RANGE');
+    const end = offsetBytes + bytesLength;
+    let low = 0;
+    let high = manifest.pages.length;
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2);
+      if (manifest.pages[middle]!.endBytes <= offsetBytes) low = middle + 1;
+      else high = middle;
+    }
+    const pdfSpans: PdfTextProvenance['pdfSpans'] = [];
+    for (let index = low; index < manifest.pages.length; index++) {
+      const page = manifest.pages[index]!;
+      if (page.startBytes >= end) break;
+      if (page.status !== 'EXTRACTED') continue;
+      const startBytes = Math.max(offsetBytes, page.startBytes),
+        endBytes = Math.min(end, page.endBytes);
+      if (endBytes > startBytes)
+        pdfSpans.push({
+          pageIndex: page.pageIndex,
+          pageTextHash: page.textArtifactHash!,
+          startBytes,
+          endBytes,
+          pageStartBytes: startBytes - page.startBytes,
+          pageEndBytes: endBytes - page.startBytes,
+          ...(page.recognition && {
+            recognition: page.recognition,
+            layoutHash: page.layoutHash!,
+          }),
+        });
+    }
+    return PdfTextProvenanceSchema.parse({
+      origin,
+      pdfSpans,
+      includesSyntheticSeparator:
+        pdfSpans.reduce((sum, span) => sum + span.endBytes - span.startBytes, 0) !== bytesLength,
+    });
+  };
 }
 export interface PdfKnowledgeInput {
   originalHash: string;
@@ -317,7 +337,7 @@ export function createPdfKnowledgeGeneration(
       previousGenerationHash,
       inputManifestHash: artifacts.put(canonicalJson(inputManifest)).hash,
       consistency: 'per-file-capture',
-      indexVersion: 'unicode-block-bm25-v2',
+      indexVersion: BLOCK_INDEX_VERSION,
       documents,
       totalBytes: documents.reduce((sum, document) => sum + document.size, 0),
       excludedCount: 0,

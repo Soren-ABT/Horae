@@ -1,4 +1,6 @@
+import { MAX_MODEL_CONTEXT_TOKENS } from '../../contracts/src/limits.js';
 import { normalizeStream } from './normalize.js';
+import { closeSseTail } from './sse-response.js';
 import { addVideoInput } from './video-input.js';
 import { streamEmbedding } from './embedding.js';
 import { ProviderImageSchema } from '../../contracts/src/model-execution.js';
@@ -83,7 +85,7 @@ export function buildRequest(
   config: ConnectionConfig,
   request: ProviderRequest,
 ): Record<string, unknown> {
-  if (typeof request.prompt !== 'string' || request.prompt.length > 1_000_000)
+  if (typeof request.prompt !== 'string' || request.prompt.length > MAX_MODEL_CONTEXT_TOKENS)
     throw new Error('Prompt exceeds the adapter input bound');
   if (
     !Number.isSafeInteger(request.maxOutputTokens) ||
@@ -110,6 +112,9 @@ export function buildRequest(
     ...(parameters.topK === undefined ? {} : { top_k: parameters.topK }),
   };
   if (config.provider === 'openai') {
+    // Only plain Responses accepts this opt-in. Other transports can still
+    // publish their own summaries, without adding a field to their requests.
+    const summary = !config.backend && parameters.requestReasoningSummary === true;
     if (native.reasoning && !config.capabilities.reasoning)
       throw new Error('Reasoning profile has not been enabled');
     if (
@@ -122,7 +127,15 @@ export function buildRequest(
     return {
       ...native,
       ...sampling,
-      ...(parameters.reasoningEffort ? { reasoning: { effort: parameters.reasoningEffort } } : {}),
+      ...(parameters.reasoningEffort || summary
+        ? {
+            reasoning: {
+              ...(native.reasoning ? record(native.reasoning) : {}),
+              ...(parameters.reasoningEffort ? { effort: parameters.reasoningEffort } : {}),
+              ...(summary ? { summary: 'auto' } : {}),
+            },
+          }
+        : {}),
       input:
         images.length && !request.native
           ? [
@@ -271,7 +284,8 @@ function scopedFetch(
     if (address.origin !== endpoint.origin)
       throw new Error('Provider request attempted to leave its configured origin');
     // Redirects cannot forward the credential to a new destination behind the user's binding.
-    return fetchImpl(input, { ...init, redirect: 'error' });
+    const response = await fetchImpl(input, { ...init, redirect: 'error' });
+    return config.provider === 'openai' ? response : closeSseTail(response);
   };
 }
 
@@ -315,6 +329,11 @@ async function sdkTransport(
             }
           : fetch,
     });
+    if (backend?.kind === 'openai-chat')
+      return (await import('./openai-chat.js')).chatTransport(
+        sdk,
+        new URL(sdk.baseURL).hostname === 'api.openai.com',
+      );
     return async (body, signal) =>
       sdk.responses.create(
         (backend?.kind === 'ollama'
@@ -328,7 +347,7 @@ async function sdkTransport(
     const sdk = new Anthropic({
       apiKey: options.apiKey,
       authToken: null,
-      baseURL: config.baseUrl ?? OFFICIAL_ENDPOINTS.anthropic,
+      baseURL: (config.baseUrl ?? OFFICIAL_ENDPOINTS.anthropic).replace(/\/v1\/?$/u, ''),
       maxRetries: 0,
       fetch,
     });
@@ -340,6 +359,8 @@ async function sdkTransport(
   }
   const { GoogleGenAI } = await import('@google/genai');
   const vertex = backend?.kind === 'vertex' ? backend : null;
+  const googleEndpoint = config.baseUrl ?? OFFICIAL_ENDPOINTS.google;
+  const googleVersion = googleEndpoint.match(/\/(v1(?:beta)?)\/?$/u)?.[1];
   const googleAuthOptions =
     vertex?.auth === 'access-token' ? { authClient: await googleAccessToken(options.apiKey) } : {};
   const sdk = new GoogleGenAI({
@@ -351,9 +372,13 @@ async function sdkTransport(
           apiVersion: 'v1',
           googleAuthOptions,
         }
-      : { apiKey: options.apiKey, vertexai: false }),
+      : {
+          apiKey: options.apiKey,
+          vertexai: false,
+          ...(googleVersion && { apiVersion: googleVersion }),
+        }),
     httpOptions: {
-      ...(vertex ? {} : { baseUrl: config.baseUrl ?? OFFICIAL_ENDPOINTS.google }),
+      ...(vertex ? {} : { baseUrl: googleEndpoint.replace(/\/v1(?:beta)?\/?$/u, '') }),
       retryOptions: { attempts: 1 },
       fetch,
     },

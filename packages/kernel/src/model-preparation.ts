@@ -1,3 +1,4 @@
+import { MAX_MODEL_CONTEXT_TOKENS } from '../../contracts/src/limits.js';
 import { assertRuntimeAdmission } from './runtime-switch.js';
 import { freezeCandidateAttempt } from './candidate-attempt.js';
 import { modelTurnOperationId } from './model-turn-identity.js';
@@ -83,8 +84,16 @@ export class ModelPreparation {
           'Request output limit exceeds the priced allocation',
         );
       const requestBytes = this.artifacts.read(input.requestArtifactHash);
-      if (requestBytes.length > 2 * 1024 * 1024)
-        this.host.fail('REQUEST_TOO_LARGE', 'Model request manifest exceeds M1 bound');
+      // The manifest may store both the original packet and its native encoding.
+      const requestBound =
+        profile.unit === 'modelCalls'
+          ? Math.max(
+              2 * 1024 * 1024,
+              4 * Math.min(profile.inputTokenCeiling, MAX_MODEL_CONTEXT_TOKENS),
+            )
+          : 2 * 1024 * 1024;
+      if (requestBytes.length > requestBound)
+        this.host.fail('REQUEST_TOO_LARGE', 'Model request manifest exceeds the configured bound');
       const manifest = ModelRequestArtifactSchema.parse(JSON.parse(requestBytes.toString('utf8')));
       if (
         manifest.taskId !== task.id ||

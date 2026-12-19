@@ -19,18 +19,6 @@ export const CollaborationModelInputSchema = z
         message: 'Output cap exceeds priced allocation',
       });
   });
-export const ConfigureUserCollaborationInputSchema = z.strictObject({
-  taskId: Id,
-  expectedRevision: Revision,
-  reviewer: CollaborationModelInputSchema,
-  rounds: z.number().int().min(1).max(8),
-  reason: z.string().trim().min(1).max(2048),
-});
-export const DisableUserCollaborationInputSchema = z.strictObject({
-  taskId: Id,
-  expectedRevision: Revision,
-  reason: z.string().trim().min(1).max(2048),
-});
 export const GetUserCollaborationStagesInputSchema = z.strictObject({
   taskId: Id,
   planId: Id.optional(),

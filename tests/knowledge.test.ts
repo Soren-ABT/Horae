@@ -86,6 +86,139 @@ afterEach(() => {
 });
 
 describe('immutable knowledge generation and retrieval evidence', () => {
+  it('uses mixed-script and phrase ranking only for Metis, with deterministic v2 and v3 replay', () => {
+    const data = setup();
+    const text = '引言😀\n' + '跨领域研究 '.repeat(80) + 'LoopTransformer信号分类';
+    const summary = collection(data, {
+      'a.md': 'inverse different transform',
+      'b.md': 'inverse transform different',
+      'c.md': text,
+    });
+    const directory = join(data, 'artifacts');
+    const corpus = new KnowledgeCorpus(directory, summary.generationHash, undefined, 'research-v1');
+    const standard = new KnowledgeCorpus(directory, summary.generationHash);
+    expect(corpus.generation.indexVersion).toBe('unicode-block-bm25-v3');
+    for (const term of ['LoopTransformer', '信号', '号', 'LoopTransformer信号']) {
+      const query = call('knowledge.search', { query: term });
+      const result = corpus.execute(query);
+      if (result.payload.kind !== 'search') throw Error('EXPECTED_SEARCH');
+      expect(result.payload.hits.map((h) => h.path)).toEqual(['c.md']);
+      expect(result.payload.hits[0]!.excerpt).toContain(term);
+      const ref = result.sourceRefs[0]!;
+      expect(
+        Buffer.from(text)
+          .subarray(ref.offsetBytes!, ref.offsetBytes! + ref.bytesRead!)
+          .toString('utf8'),
+      ).toBe(result.payload.hits[0]!.excerpt);
+      expect(validateKnowledgeResult(data, binding(summary), query, result, 'research-v1')).toEqual(
+        result,
+      );
+      expect(validateKnowledgeResult(data, binding(summary), query, result, 'legacy')).toEqual(
+        result,
+      );
+    }
+    const query = call('knowledge.search', { query: 'inverse transform' });
+    expect(corpus.execute(query).sourceRefs.map((s) => s.path)).toEqual(['b.md', 'a.md']);
+    expect(standard.execute(query).sourceRefs.map((s) => s.path)).toEqual(['a.md', 'b.md']);
+    expect(standard.searchBlocks('LoopTransformer').hits).toHaveLength(0);
+    expect(() =>
+      validateKnowledgeResult(data, binding(summary), query, corpus.execute(query)),
+    ).toThrow('KNOWLEDGE_RESULT_EVIDENCE_MISMATCH');
+    expect(() =>
+      validateKnowledgeResult(
+        data,
+        binding(summary),
+        query,
+        standard.execute(query),
+        'research-v1',
+      ),
+    ).toThrow('KNOWLEDGE_RESULT_EVIDENCE_MISMATCH');
+    const artifacts = new ArtifactStore(data);
+    try {
+      const generationHash = artifacts.put(
+        canonicalJson({ ...corpus.generation, indexVersion: 'unicode-block-bm25-v2' }),
+      ).hash;
+      const old = new KnowledgeCorpus(directory, generationHash);
+      const result = old.execute(query);
+      expect(result.sourceRefs.map((s) => s.path)).toEqual(['a.md', 'b.md']);
+      expect(
+        validateKnowledgeResult(data, { ...binding(summary), generationHash }, query, result),
+      ).toEqual(result);
+      expect(old.searchBlocks('LoopTransformer').hits).toHaveLength(0);
+      expect(
+        new KnowledgeCorpus(directory, generationHash, undefined, 'research-v1').searchBlocks(
+          'LoopTransformer',
+        ).hits,
+      ).toHaveLength(1);
+      expect(
+        validateKnowledgeResult(
+          data,
+          { ...binding(summary), generationHash },
+          query,
+          result,
+          'legacy',
+        ),
+      ).toEqual(result);
+    } finally {
+      artifacts.close();
+    }
+  });
+  it.each(['standard-v1', 'research-v1', 'research-v2'] as const)(
+    'recomputes %s statistics within the current grant even after a larger search',
+    (ranking) => {
+      const data = setup();
+      const visible = { 'a.md': 'shared evidence', 'b.md': 'other evidence' };
+      const summary = collection(data, { ...visible, 'c.md': 'shared confidential shared' });
+      const directory = join(data, 'artifacts');
+      const full = new KnowledgeCorpus(directory, summary.generationHash, undefined, ranking);
+      expect(full.searchBlocks('shared').hits).toHaveLength(2);
+      const ids = full.generation.documents
+        .slice(0, 2)
+        .map((d) => d.id)
+        .sort();
+      const scoped = new KnowledgeCorpus(directory, summary.generationHash, ids, ranking);
+      const isolated = new KnowledgeCorpus(
+        directory,
+        collection(data, visible).generationHash,
+        undefined,
+        ranking,
+      );
+      expect(scoped.searchBlocks('shared')).toEqual(isolated.searchBlocks('shared'));
+      expect(scoped.searchBlocks('confidential').hits).toHaveLength(0);
+    },
+  );
+  it('keeps research question ranking separate from literal searches and old receipts', () => {
+    const data = setup();
+    const summary = collection(data, {
+      'target.md':
+        'Agent overview. ' +
+        'lorem ipsum '.repeat(72) +
+        'Signal classification under noise with a neural network.',
+      'other.md': 'How can we do this and what are the main ideas?',
+    });
+    const dir = join(data, 'artifacts');
+    const search = call('knowledge.search', {
+      query: 'How can we use a neural network for signal classification under noise?',
+    });
+    const research = new KnowledgeCorpus(dir, summary.generationHash, undefined, 'research-v2');
+    const result = research.execute(search);
+    expect(result.sourceRefs[0]?.path).toBe('target.md');
+    expect(result.sourceRefs.some((r) => r.path === 'other.md')).toBe(false);
+    expect(validateKnowledgeResult(data, binding(summary), search, result, 'research-v2')).toEqual(
+      result,
+    );
+    expect(() =>
+      validateKnowledgeResult(data, binding(summary), search, result, 'research-v1'),
+    ).toThrow('KNOWLEDGE_RESULT_EVIDENCE_MISMATCH');
+    const mixed = call('knowledge.search', { query: '如何通过网络进行信号分类和噪声分析' });
+    expect(research.execute(mixed).sourceRefs[0]?.path).toBe('target.md');
+    expect(new KnowledgeCorpus(dir, summary.generationHash).execute(mixed).sourceRefs).toHaveLength(
+      0,
+    );
+    const focus = research.searchBlocks('agent neural signal classification');
+    expect(focus.hits[0]?.excerpt).toContain('Signal classification');
+    expect(focus.hits[0]?.excerptOffsetBytes).toBeGreaterThan(0);
+  });
   it('retrieves a term crossing a 4096-byte block boundary', () => {
     const data = setup(),
       summary = collection(data, {
@@ -289,6 +422,7 @@ describe('immutable knowledge generation and retrieval evidence', () => {
     expect(() => verifyKnowledgeCatalog(catalog)).toThrow('KNOWLEDGE_CATALOG_MISMATCH');
     expect(() => call('knowledge.read', { documentId: '../../state.sqlite' })).toThrow();
     expect(() => call('knowledge.search', { query: 'proof', root: data })).toThrow();
+    expect(() => call('knowledge.search', { query: 'proof', ranking: 'research-v1' })).toThrow();
     expect(() => call('knowledge.search', { query: 'proof', _meta: {} })).toThrow();
     const secret = new ArtifactStore(data).put('unreferenced secret');
     expect(corpus.execute(call('knowledge.read', { documentId: secret.hash }))).toMatchObject({
@@ -302,6 +436,9 @@ describe('immutable knowledge generation and retrieval evidence', () => {
       summary = collection(data, { 'a.md': 'original proof' }),
       generation = loadKnowledgeGeneration(data, summary.generationHash),
       corpus = new KnowledgeCorpus(join(data, 'artifacts'), summary.generationHash);
+    expect(corpus.execute(call('knowledge.search', { query: 'proof' })).payload).toMatchObject({
+      totalMatches: 1,
+    });
     fs.writeFileSync(
       join(data, 'artifacts', generation.documents[0]!.artifactHash),
       'tampered proof',

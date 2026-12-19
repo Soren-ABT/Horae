@@ -1,11 +1,9 @@
+import { locale, t } from '../../i18n.js';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { useEffect, useRef, useState } from 'react';
-import { connectTerminal } from './terminal-connection.js';
-
-Terminal.strings.promptLabel = '终端输入';
-Terminal.strings.tooMuchOutput = '输出内容过多，请浏览终端历史。';
+import { connectTerminal, type TerminalNotice } from './terminal-connection.js';
 
 export default function InteractiveTerminal({
   taskId,
@@ -16,8 +14,14 @@ export default function InteractiveTerminal({
 }) {
   const container = useRef<HTMLDivElement>(null);
   const terminal = useRef<Terminal | null>(null);
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState<TerminalNotice | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const language = locale();
+  useEffect(() => {
+    Terminal.strings.promptLabel = t('终端输入');
+    Terminal.strings.tooMuchOutput = t('输出内容过多，请浏览终端历史。');
+    terminal.current?.textarea?.setAttribute('aria-label', Terminal.strings.promptLabel);
+  }, [language]);
 
   useEffect(() => {
     const element = container.current;
@@ -98,17 +102,19 @@ export default function InteractiveTerminal({
       <div className="terminal-viewport" ref={container} />
       {notice && (
         <div className="terminal-notice">
-          <span role="status">{notice}</span>
-          <button
-            type="button"
-            className="text-button"
-            onClick={() => {
-              setNotice('');
-              setAttempt((n) => n + 1);
-            }}
-          >
-            重新打开终端
-          </button>
+          <span role="status">{notice.message}</span>
+          {notice.stopped && (
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => {
+                setNotice(null);
+                setAttempt((n) => n + 1);
+              }}
+            >
+              {t('重新打开终端')}
+            </button>
+          )}
         </div>
       )}
     </>

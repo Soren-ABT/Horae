@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { useState } from 'react';
 import type { ConnectionSummary } from '../shared/types.js';
 import type { ReasoningExecutionDraft } from './reasoning-draft.js';
@@ -37,7 +38,9 @@ export function DialogueExecutionFields({
       <div className="reasoning-role-list">
         {(['a', 'b'] as const).map((seat) => (
           <div className="reasoning-role-row" key={seat}>
-            <span>助手 {seat.toUpperCase()}</span>
+            <span>
+              {t('助手')} {seat.toUpperCase()}
+            </span>
             <strong>{modelLabel(current[seat] ?? primary)}</strong>
             <button
               type="button"
@@ -45,7 +48,7 @@ export function DialogueExecutionFields({
               disabled={disabled}
               onClick={() => setEditingSeat(editingSeat === seat ? null : seat)}
             >
-              配置助手 {seat.toUpperCase()} 的模型
+              {t('配置助手 {name} 的模型', { name: seat.toUpperCase() })}
             </button>
           </div>
         ))}
@@ -54,12 +57,12 @@ export function DialogueExecutionFields({
         <ModelConfigurationForm
           key={editingSeat}
           connections={connections}
-          busy={disabled ? '推理提交待核对' : ''}
+          busy={disabled ? t('推理提交待核对') : ''}
           fixedBudgetMicroUsd={budgetMicroUsd}
           fixedBudgetUnit={primary.priceProfile.unit}
           initialConfiguration={{ ...(current[editingSeat] ?? primary), budgetMicroUsd }}
           hideTaskTitle
-          submitLabel="使用此模型"
+          submitLabel={t('使用此模型')}
           onConnections={onConnections}
           onCreate={async ({ connectionId, connectionRevision, priceProfile, maxOutputTokens }) => {
             onChange({
@@ -76,8 +79,9 @@ export function DialogueExecutionFields({
         />
       )}
       <p className="form-note">
-        两个助手共享主会话历史，分别起草，再交换意见。至少 {reasoningMinimumCalls(current)}{' '}
-        次推理调用。
+        {t('两个助手共享主会话历史，分别起草，再交换意见。至少 {count} 次推理调用。', {
+          count: reasoningMinimumCalls(current),
+        })}
       </p>
     </>
   );
@@ -94,15 +98,15 @@ export function DialoguePurposeEditor({
 }) {
   return (
     <label>
-      讨论目标
+      {t('讨论目标')}
       <select
-        aria-label="讨论目标"
+        aria-label={t('讨论目标')}
         disabled={disabled}
         value={purpose}
         onChange={(event) => onChange(event.target.value === 'DIAGNOSE' ? 'DIAGNOSE' : 'EXPLORE')}
       >
-        <option value="EXPLORE">探索不同路线</option>
-        <option value="DIAGNOSE">诊断现有方案</option>
+        <option value="EXPLORE">{t('探索不同路线')}</option>
+        <option value="DIAGNOSE">{t('诊断现有方案')}</option>
       </select>
     </label>
   );

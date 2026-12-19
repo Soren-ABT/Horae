@@ -16,7 +16,6 @@ import {
   unresolvedStageRefs,
 } from './directed-dialogue-report.js';
 import {
-  REPORT_OUTPUT_RETRY_GUIDANCE,
   reportReplyProblems,
   type ReportReplyProblem,
 } from './reasoning-dialogue-prompts.js';
@@ -28,8 +27,6 @@ import {
   type DialogueReport,
 } from '../../contracts/src/reasoning-dialogue.js';
 import { representativeRoutes } from './directed-dialogue-evidence.js';
-import { nativeReviewReceiptProblem } from './native-report-receipt.js';
-import type { ModelResultFacts } from './user-result-types.js';
 
 interface ReportSources {
   fresh(unit: ReasoningWorkUnit, task: Task): boolean;
@@ -74,37 +71,6 @@ export class ReasoningDialogueReports {
     }
   }
 
-  private previousNativeProblem(
-    turn: UserTurnRecord | ClusterTurn,
-    report: DialogueReport,
-    identity: { workUnitId: string; reportArtifactHash: string },
-  ) {
-    if (report.stage?.state !== 'READY' || report.stage.proposal.actionKind !== 'REVIEW') return;
-    const facts = this.store.getRecord<ModelResultFacts>('model-result', turn.operationId);
-    if (
-      !facts?.terminal ||
-      facts.hasErrors ||
-      facts.reason !== 'complete' ||
-      !facts.responseArtifactHash
-    )
-      return;
-    try {
-      const frozen = JSON.parse(this.artifacts.read(turn.requestArtifactHash).toString('utf8'));
-      if (
-        frozen.kind !== 'model-text-request' ||
-        frozen.turnId !== turn.id ||
-        frozen.taskId !== turn.taskId ||
-        !frozen.request?.native
-      )
-        return;
-      const original = this.artifacts.read(facts.responseArtifactHash).toString('utf8');
-      const key = nativeReviewReceiptProblem(frozen.request, original, report, identity);
-      if (key) return reportReplyProblems[key];
-    } catch {
-      // Incomplete retained observations keep the normal recovery instructions.
-    }
-  }
-
   private readReport(unit: ReasoningWorkUnit) {
     const { outcome, reportArtifactHash } = unit.dialogue ?? {};
     const original = reportArtifactHash
@@ -122,7 +88,6 @@ export class ReasoningDialogueReports {
       );
     const last = unit.dialogue?.directed?.issuedTurnId;
     let offset: number | undefined;
-    let previousReplyProblem: ReportReplyProblem | undefined;
     if (last) {
       const turn =
         this.store.getRecord<UserTurnRecord>('user-turn', last) ??
@@ -137,18 +102,6 @@ export class ReasoningDialogueReports {
             value = null;
           }
           const proposal = WorkProposalSchema.safeParse(value);
-          if (!proposal.success) previousReplyProblem = reportReplyProblems.invalidProposal;
-          else if (proposal.data.kind === 'candidate')
-            previousReplyProblem = dialogueUseProblem(unit, proposal.data);
-          if (
-            previousReplyProblem === reportReplyProblems.invalidProposal ||
-            previousReplyProblem === reportReplyProblems.mismatchedReceipt
-          )
-            previousReplyProblem =
-              this.previousNativeProblem(turn, outcome.report, {
-                workUnitId: unit.workUnitId,
-                reportArtifactHash,
-              }) ?? previousReplyProblem;
           const read =
             proposal.success && proposal.data.kind === 'progress'
               ? proposal.data.readDialogueReport
@@ -170,10 +123,6 @@ export class ReasoningDialogueReports {
       workUnitId: unit.workUnitId,
       reportArtifactHash,
       ...shown,
-      ...(previousReplyProblem ? { previousReplyProblem } : {}),
-      ...(unit.dialogue?.directed?.outputRetryTurnId
-        ? ({ replyGuidance: REPORT_OUTPUT_RETRY_GUIDANCE } as const)
-        : {}),
       ...(page && tracking?.reportArtifactHash === reportArtifactHash
         ? {
             page: {
@@ -493,10 +442,11 @@ export function recordDialogueUse(
   store: Pick<Store, 'getRecord' | 'putRecord'>,
   unit: ReasoningWorkUnit,
   turnId: string,
-  use: NonNullable<WorkProposal['dialogueUse']>,
+  use?: NonNullable<WorkProposal['dialogueUse']>,
 ) {
   unit.dialogue!.deliveredTurnId = turnId;
-  unit.dialogue!.directed!.use = use;
+  if (use) unit.dialogue!.directed!.use = use;
+  else delete unit.dialogue!.directed!.use;
   unit.revision++;
   store.putRecord('reasoning-work-unit', unit.workUnitId, unit);
   if (unit.autoTriggerId) {

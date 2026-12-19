@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { Activity, useEffect } from 'react';
 import { reportReturnState } from './message-navigation.js';
 import { ChatContent } from './features/chat/chat-ui.js';
@@ -18,10 +19,12 @@ export function ResourceConsumerStatus(props: ResourceConsumerStatusProps) {
       {props.reasoning.selection.consumer ? (
         <div className="resource-consumer">
           <strong>
-            工作包：
+            {t('工作包：')}
             {props.reasoning.selection.consumerLabel ?? props.reasoning.selection.consumer.scopeId}
           </strong>
-          <small>{props.reasoning.selection.consumer.scopeId} · 结果仅返回此工作包</small>
+          <small>
+            {props.reasoning.selection.consumer.scopeId} · {t('结果仅返回此工作包')}
+          </small>
           <button
             type="button"
             className="text-button"
@@ -35,14 +38,14 @@ export function ResourceConsumerStatus(props: ResourceConsumerStatusProps) {
               })
             }
           >
-            切回主任务
+            {t('切回主任务')}
           </button>
         </div>
       ) : (
         <label>
-          推理关联范围
+          {t('推理关联范围')}
           <select
-            aria-label="推理关联范围"
+            aria-label={t('推理关联范围')}
             value={props.reasoning.selection.target.kind}
             disabled={!!props.reasoning.pending}
             onChange={(e) =>
@@ -59,11 +62,11 @@ export function ResourceConsumerStatus(props: ResourceConsumerStatusProps) {
               })
             }
           >
-            <option value="ROOT">当前任务目标</option>
-            {props.currentCandidate && <option value="CANDIDATE">当前待审阅候选</option>}
+            <option value="ROOT">{t('当前任务目标')}</option>
+            {props.currentCandidate && <option value="CANDIDATE">{t('当前答复')}</option>}
             {props.reasoningTargetStale && (
               <option value="CANDIDATE" disabled>
-                先前候选 · 已变化，请重新选择
+                {t('先前候选 · 已变化，请重新选择')}
               </option>
             )}
           </select>
@@ -79,11 +82,11 @@ function ReasoningLaunchContent(
 ) {
   if (!props.reasoningDraft) return null;
   return (
-    <section className="reasoning-launch" aria-label="推理问题与边界">
+    <section className="reasoning-launch" aria-label={t('推理问题与边界')}>
       <ResourceConsumerStatus {...props} />
       {props.reasoning.pending && (
         <details>
-          <summary>待提交的问题</summary>
+          <summary>{t('待提交的问题')}</summary>
           <ChatContent text={props.reasoning.pending.question} />
         </details>
       )}
@@ -121,19 +124,21 @@ export function ContextTools(props: ContextToolsProps) {
     <>
       {browsingHistory && (
         <div className="rd-history-notice">
-          <span>正在查看历史推理</span>
+          <span>{t('正在查看历史推理')}</span>
           <button
             type="button"
             className="rd-action"
             onClick={() => select(current.unit.workUnitId)}
           >
-            查看最新推理
+            {t('查看最新推理')}
           </button>
         </div>
       )}
       {<ReasoningLaunchContent {...props} />}
-      {restoring === 'opening' && !props.reasoning.error && <p role="status">正在打开对应报告…</p>}
-      {restoring === 'unavailable' && <p role="status">对应的报告版本已不可用。</p>}
+      {restoring === 'opening' && !props.reasoning.error && (
+        <p role="status">{t('正在打开对应报告…')}</p>
+      )}
+      {restoring === 'unavailable' && <p role="status">{t('对应的报告版本已不可用。')}</p>}
       {detail && (
         <ReasoningDetails
           key={detail.unit.workUnitId}
@@ -163,7 +168,7 @@ export function ContextTools(props: ContextToolsProps) {
       {list && (list.total > 1 || (list.total === 1 && !detail)) && (
         <details className={bilateral ? 'rd-disclosure rd-history' : 'panel-section'}>
           <summary>
-            推理记录 <small>{list.total} 次</small>
+            {t('推理记录')} <small>{t('{count} 次', { count: list.total })}</small>
           </summary>
           <div className={bilateral ? 'rd-history-list' : 'reasoning-history'}>
             {list.units.map((unit) => {
@@ -188,7 +193,7 @@ export function ContextTools(props: ContextToolsProps) {
               disabled={offset === 0}
               onClick={() => setOffset(Math.max(0, offset - 16))}
             >
-              上一页
+              {t('上一页')}
             </button>
             <button
               className="text-button"
@@ -197,7 +202,7 @@ export function ContextTools(props: ContextToolsProps) {
                 if (list.nextOffset !== null) setOffset(list.nextOffset);
               }}
             >
-              下一页
+              {t('下一页')}
             </button>
           </div>
         </details>

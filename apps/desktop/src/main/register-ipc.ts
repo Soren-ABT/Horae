@@ -1,4 +1,4 @@
-import { ipcMain, type BrowserWindow } from 'electron';
+import { app, ipcMain, type BrowserWindow } from 'electron';
 import {
   DESKTOP_ERROR_CODES,
   toDesktopError,
@@ -14,6 +14,7 @@ import type { BrowserWorkspace } from './browser/browser-workspace.js';
 import type { DeviceSettingsOwner } from './device-settings.js';
 import { executionHandlers } from './ipc-execution.js';
 import { knowledgeHandlers } from './ipc-knowledge.js';
+import { integrationHandlers } from './ipc-integrations.js';
 import { nativeHandlers } from './ipc-native.js';
 import { navigationHandlers } from './ipc-navigation.js';
 import { READ_ONLY_METHODS } from './ipc-readonly.js';
@@ -27,6 +28,7 @@ import { terminalHandlers } from './ipc-terminal.js';
 import { TerminalHost } from './terminal-host.js';
 import { invokeMainHandler, type DesktopController, type MainHandlers } from './ipc-types.js';
 import { workspaceHandlers } from './ipc-workspace.js';
+import { documentHandlers } from './ipc-document-workbench.js';
 import type { DesktopRelease } from '../../../../packages/control/src/desktop-release.js';
 export function registerDesktopIpc(
   window: BrowserWindow,
@@ -49,14 +51,16 @@ export function registerDesktopIpc(
   const closeSideBrowser = () => sideBrowser.close();
   window.once('closed', closeSideBrowser);
   window.webContents.on('did-start-loading', closeSideBrowser);
-  const terminal = new TerminalHost(controller);
+  const terminal = new TerminalHost(controller, app.isPackaged ? undefined : process.cwd());
   const closeTerminal = () => void terminal.close();
   window.once('closed', closeTerminal);
   const handlers = {
+    ...documentHandlers(window, controller),
     ...navigationHandlers(controller),
     ...researchHandlers(controller),
     ...reasoningHandlers(controller),
     ...knowledgeHandlers(controller),
+    ...integrationHandlers(window,controller),
     ...executionHandlers(controller),
     ...scheduledHandlers(controller),
     ...workspaceHandlers(controller),
@@ -92,7 +96,9 @@ export function registerDesktopIpc(
         } satisfies DesktopEnvelope;
       const call = DesktopCallSchema.parse(raw);
       const result = await invokeMainHandler(handlers, call);
-      if (!READ_ONLY_METHODS.includes(call.method) && !window.isDestroyed())
+      const viewingAgentMd = call.method === 'agentMd' && ['get', 'read', 'preview', 'simulate'].includes(call.args.action);
+      const viewingMemory = call.method === 'globalMemory' && ['get', 'suggest'].includes(call.args.action);
+      if (!READ_ONLY_METHODS.includes(call.method) && !viewingAgentMd && !viewingMemory && !window.isDestroyed())
         window.webContents.send('horae:changed');
       return { ok: true, data: result } satisfies DesktopEnvelope;
     } catch (error) {

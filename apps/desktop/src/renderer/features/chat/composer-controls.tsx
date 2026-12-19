@@ -1,13 +1,13 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { t } from '../../i18n.js';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { ConnectionSummary } from '../../../shared/types.js';
 import { LearnMoreButton } from '../../design/learn-more-button.js';
-import { Icon } from '../../icons.js';
+import { Icon, type IconName } from '../../icons.js';
 import { navigateMenu } from '../../ui/menu-navigation.js';
 import type { RunPresetVersion } from '../../../../../../packages/contracts/src/navigation.js';
 import type {
   ModelResourceCatalog,
-  ResourcePreferences,
   TaskResourceSnapshot,
 } from '../../../../../../packages/contracts/src/model-resources.js';
 import {
@@ -15,14 +15,17 @@ import {
   type PermissionPresetId,
   type SelectablePermissionPreset,
 } from '../../../../../../packages/contracts/src/sandbox.js';
-import { ResourceComposerOptions } from '../../resource-composer.js';
-import { settingsLabels, type SettingsSection } from '../settings/registry.js';
+import { ResourceComposerOptions, type ComposerPreferencePatch } from '../../resource-composer.js';
+import { TaskModelPicker, type ActiveTaskPicker } from './task-model-picker.js';
+import { settingsIcons, settingsLabels, type SettingsSection } from '../../settings-registry.js';
 
 export interface ComposerEntry {
   label: string;
   description: string;
-  icon: 'folder' | 'paperclip' | 'compose' | 'shield' | 'reasoning';
+  icon: IconName;
   action: () => void;
+  disabled?: boolean;
+  dividerAfter?: boolean;
 }
 
 /** Menus only propose explicit UI actions; task authority remains in the kernel. */
@@ -34,8 +37,6 @@ export function ComposerControls({
   onSelectConnection,
   onConfigureModel,
   openSettings,
-  collaborationActive = false,
-  onConfigureCollaboration,
   presets,
   presetId,
   onSelectPreset,
@@ -48,6 +49,9 @@ export function ComposerControls({
   onResourcePreferences,
   resourceDisabled,
   taskResources,
+  taskPicker,
+  modelTriggerRef,
+  modeTriggerRef,
 }: {
   additions: ComposerEntry[];
   approvals: ComposerEntry[];
@@ -57,8 +61,6 @@ export function ComposerControls({
   onSelectConnection?: (key: string) => void;
   onConfigureModel?: () => void;
   openSettings: (section: SettingsSection) => void;
-  collaborationActive?: boolean;
-  onConfigureCollaboration?: () => void;
   presets?: RunPresetVersion[];
   presetId?: string;
   onSelectPreset?: (preset: RunPresetVersion) => void;
@@ -72,28 +74,42 @@ export function ComposerControls({
   onPermissionPreset?: (preset: SelectablePermissionPreset) => void;
   permissionEnforcement?: 'full' | 'partial';
   resources?: ModelResourceCatalog | null;
-  onResourcePreferences?: (patch: Partial<Omit<ResourcePreferences, 'revision'>>) => void;
+  onResourcePreferences?: (patch: ComposerPreferencePatch) => Promise<boolean> | void;
   resourceDisabled?: boolean;
   taskResources?: TaskResourceSnapshot | null;
+  modelTriggerRef?: React.Ref<HTMLButtonElement>;
+  modeTriggerRef?: React.Ref<HTMLButtonElement>;
+  taskPicker?: ActiveTaskPicker;
 }) {
-  const [open, setOpen] = useState<'add' | 'approval' | 'model' | null>(null);
+  const [open, setOpen] = useState<'add' | 'approval' | 'model' | 'mode' | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const id = useId();
   const selected = connections.find((c) => JSON.stringify([c.id, c.revision]) === connectionKey);
+  const modelLabel = model ?? selected?.model ?? t('选择模型');
+  const strategy =
+    clusterActive === 'ULTRA' ? 'Ultra' : clusterActive === 'DELEGATED' ? t('旧协作') : '';
   const permissionEntry =
     permissionPreset && permissionPreset !== 'custom'
       ? PERMISSION_PRESETS.find((preset) => preset.id === permissionPreset)
       : undefined;
-  const permissionLabel =
-    permissionEntry?.label ?? (permissionPreset === 'custom' ? '自定义权限' : '权限');
-  useEffect(() => {
+  const permissionLabel = permissionEntry
+    ? t(permissionEntry.label)
+    : permissionPreset === 'custom'
+      ? t('自定义权限')
+      : t('权限');
+  useLayoutEffect(() => {
     if (!open) return;
     const outside = (event: PointerEvent) => {
       if (!root.current?.contains(event.target as Node)) setOpen(null);
     };
     document.addEventListener('pointerdown', outside);
-    root.current?.querySelector<HTMLButtonElement>('[role="menu"] button:not(:disabled)')?.focus();
+    const menu = root.current?.querySelector('[role="menu"]');
+    (
+      menu?.querySelector<HTMLInputElement>('input[type="search"]') ??
+      menu?.querySelector<HTMLButtonElement>('button[aria-checked="true"]:not(:disabled)') ??
+      menu?.querySelector<HTMLButtonElement>('button:not(:disabled)')
+    )?.focus({ preventScroll: true });
     return () => document.removeEventListener('pointerdown', outside);
   }, [open]);
   const close = () => {
@@ -113,7 +129,10 @@ export function ComposerControls({
     <button
       type="button"
       className={`composer-option-trigger has-tip composer-option-${menu}${open === menu ? ' is-open' : ''}`}
+      ref={menu === 'model' ? modelTriggerRef : menu === 'mode' ? modeTriggerRef : undefined}
+      data-permission={menu === 'approval' ? permissionPreset : undefined}
       aria-label={label}
+      aria-description={hint !== label ? hint : undefined}
       aria-haspopup="menu"
       aria-expanded={open === menu}
       aria-controls={open === menu ? id : undefined}
@@ -140,68 +159,101 @@ export function ComposerControls({
       className="composer-options"
       ref={root}
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(null);
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget))
+          setOpen(null);
       }}
     >
       <div className="composer-options-left">
-        {button('add', '添加上下文', <Icon name="plus" size={20} />, '添加文件等内容')}
+        {button('add', t('添加上下文'), <Icon name="plus" size={20} />, t('添加文件等内容'))}
         {button(
           'approval',
           permissionLabel,
           <>
-            <Icon name="badge-terminal" size={17} />
+            <Icon
+              name={
+                permissionPreset === 'ask'
+                  ? 'ask'
+                  : permissionPreset === 'full'
+                    ? 'full-access'
+                    : 'badge-terminal'
+              }
+              size={17}
+            />
             <span>{permissionLabel}</span>
           </>,
-          '更改权限',
+          t('更改权限 · {label}', { label: permissionLabel }),
         )}
       </div>
-      {button(
-        'model',
-        '模型与协作模式',
-        <>
-          <span className="composer-selected-model">{model ?? selected?.model ?? '选择模型'}</span>
-          {(clusterActive || collaborationActive) && (
-            <span className="composer-collaboration">
-              {clusterActive === 'ULTRA'
+      <div className="composer-model-controls">
+        {button(
+          'model',
+          t('模型与协作模式'),
+          <>
+            <Icon name="small-model" size={17} />
+            <span className="composer-selected-model">{modelLabel}</span>
+          </>,
+          resources?.preferences.strategy === 'ULTRA'
+            ? t('指挥者') + ' · ' + modelLabel
+            : modelLabel,
+        )}
+        {resources || (taskResources && taskPicker) ? (
+          button(
+            'mode',
+            t('协作方式'),
+            <>
+              {(resources ?? taskResources)?.preferences.strategy === 'ULTRA'
                 ? 'Ultra'
-                : clusterActive === 'DELEGATED'
-                  ? '旧协作'
-                  : collaborationActive
-                    ? '额外审阅'
-                    : '单执行者'}
-            </span>
-          )}
-          <Icon name="chevron-down" size={12} />
-        </>,
-        '模型与协作模式',
-      )}
+                : t('单执行者')}
+              <Icon name="chevron-down" size={12} />
+            </>,
+            t('协作方式'),
+          )
+        ) : strategy ? (
+          <span className="composer-collaboration">{strategy}</span>
+        ) : null}
+      </div>
       {open && (
         <div
           id={id}
-          className={`composer-popover composer-popover-${open}`}
+          className={`composer-popover composer-popover-${open === 'mode' ? 'model' : open}${(open === 'mode' || open === 'model') && (resources || taskPicker) ? ' composer-picker' : ''}`}
           role="menu"
           aria-label={
-            open === 'add' ? '添加' : open === 'approval' ? '权限与审批' : '模型与协作模式'
+            open === 'add' ? t('添加') : open === 'approval' ? t('权限与审批') : t('模型与协作模式')
           }
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
             if (event.key === 'Escape') {
               event.preventDefault();
               event.stopPropagation();
               close();
-            } else navigateMenu(event);
+            } else if (!(event.target instanceof HTMLInputElement) || event.key === 'ArrowDown')
+              navigateMenu(event);
           }}
         >
-          {open === 'model' ? (
+          {open === 'model' || open === 'mode' ? (
             <>
               {resources ? (
                 <ResourceComposerOptions
+                  key={open}
                   catalog={resources}
+                  initialView={open === 'mode' ? 'overview' : 'model'}
                   disabled={resourceDisabled ?? false}
-                  onChange={(patch) => act(() => onResourcePreferences?.(patch))}
+                  onChange={(patch) => onResourcePreferences?.(patch)}
+                  onClose={close}
+                />
+              ) : taskPicker ? (
+                <TaskModelPicker
+                  key={open + taskResources?.preferences.strategy}
+                  picker={taskPicker}
+                  snapshot={taskResources}
+                  mode={open === 'mode'}
+                  close={close}
                 />
               ) : (
                 <>
-                  <div className="composer-menu-caption">{model ? '当前任务模型' : '选择模型'}</div>
+                  <div className="composer-menu-caption">
+                    {model ? t('当前任务模型') : t('选择模型')}
+                  </div>
                   {presets ? (
                     presets
                       .filter((preset) => preset.collaboration.kind !== 'DELEGATED')
@@ -218,9 +270,9 @@ export function ComposerControls({
                             {preset.name} ·{' '}
                             {
                               {
-                                SINGLE: '单执行者',
-                                PAIRED: '额外审阅',
-                                DELEGATED: '旧协作',
+                                SINGLE: t('单执行者'),
+                                PAIRED: t('单执行者'),
+                                DELEGATED: t('旧协作'),
                                 ULTRA: 'Ultra',
                               }[preset.collaboration.kind]
                             }
@@ -237,7 +289,7 @@ export function ComposerControls({
                       onClick={() => act(onConfigureModel ?? (() => {}))}
                     >
                       <strong>{model}</strong>
-                      <span>查看配置与交接</span>
+                      <span>{t('查看配置与交接')}</span>
                       <span className="composer-menu-check">✓</span>
                     </button>
                   ) : (
@@ -263,98 +315,37 @@ export function ComposerControls({
                     })
                   )}
                   {!model && !connections.length && (
-                    <p className="composer-menu-note">先添加你的模型 API 连接。</p>
+                    <p className="composer-menu-note">{t('先添加你的模型 API 连接。')}</p>
                   )}
                 </>
               )}
-              {taskResources && (
-                <>
-                  <div className="composer-menu-divider" />
-                  <button
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked
-                    onClick={() =>
-                      act(
-                        taskResources.preferences.strategy === 'ULTRA'
-                          ? (onConfigureCluster ?? (() => {}))
-                          : (onConfigureModel ?? (() => {})),
-                      )
-                    }
-                  >
-                    <Icon
-                      name={taskResources.preferences.strategy === 'ULTRA' ? 'cluster' : 'compose'}
-                    />
-                    <strong>
-                      {taskResources.preferences.strategy === 'ULTRA' ? 'Ultra' : '单执行者'}
-                    </strong>
-                    <span>查看当前任务</span>
-                    <span className="composer-menu-check">✓</span>
-                  </button>
-                  <div className="composer-menu-note">
-                    额外审阅{taskResources.preferences.extraReview ? '已开启' : '未开启'} ·
-                    本任务配置已保存
-                  </div>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => act(onConfigureModel ?? (() => {}))}
-                  >
-                    <strong>切换执行方式</strong>
-                    <span>在当前会话接续单执行者或 Ultra</span>
-                  </button>
-                </>
+              {taskResources && open !== 'mode' && (
+                <TaskModelActions
+                  taskResources={taskResources}
+                  act={act}
+                  configureModel={onConfigureModel}
+                  configureCluster={onConfigureCluster}
+                  compact={!!taskPicker}
+                />
               )}
-              {(['models', 'presets'] as const).map((section) => (
-                <button
-                  key={section}
-                  type="button"
-                  role="menuitem"
-                  onClick={() => act(() => openSettings(section))}
-                >
-                  <Icon name="settings" />
-                  <strong>{settingsLabels[section]}</strong>
-                </button>
-              ))}
+              <ModelSettingsLinks onOpen={(section) => act(() => openSettings(section))} />
               {!resources && !taskResources && (
                 <>
                   <div className="composer-menu-divider" />
-                  <div className="composer-menu-caption">执行方式</div>
+                  <div className="composer-menu-caption">{t('执行方式')}</div>
                   <button
                     type="button"
                     role="menuitemradio"
                     aria-checked={!clusterActive}
                     disabled={Boolean(clusterActive && !onConfigureCluster)}
                     onClick={() =>
-                      clusterActive && onConfigureCluster
-                        ? act(onConfigureCluster)
-                        : collaborationActive && onConfigureCollaboration
-                          ? act(onConfigureCollaboration)
-                          : close()
+                      clusterActive && onConfigureCluster ? act(onConfigureCluster) : close()
                     }
                   >
-                    <Icon name="compose" />
-                    <strong>单执行者</strong>
-                    <span>
-                      {clusterActive
-                        ? '打开集群配置以停用'
-                        : collaborationActive
-                          ? '打开协作配置以停用'
-                          : '连续推进当前任务'}
-                    </span>
+                    <Icon name="agent" />
+                    <strong>{t('单执行者')}</strong>
+                    <span>{clusterActive ? t('打开集群配置以停用') : t('连续推进当前任务')}</span>
                     <span className="composer-menu-check">{!clusterActive ? '✓' : ''}</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitemcheckbox"
-                    aria-checked={collaborationActive}
-                    disabled={!onConfigureCollaboration}
-                    onClick={() => onConfigureCollaboration && act(onConfigureCollaboration)}
-                  >
-                    <Icon name="cluster" />
-                    <strong>额外审阅</strong>
-                    <span>{onConfigureCollaboration ? '定向审阅与修订' : '建立任务后配置'}</span>
-                    <span className="composer-menu-check">{collaborationActive ? '✓' : ''}</span>
                   </button>
                   <button
                     type="button"
@@ -365,7 +356,7 @@ export function ComposerControls({
                   >
                     <Icon name="cluster" />
                     <strong className="composer-ultra">Ultra</strong>
-                    <span>{ultraReady ? '持续主线与有限并行派发' : '真实执行验收中'}</span>
+                    <span>{ultraReady ? t('持续主线与有限并行派发') : t('真实执行验收中')}</span>
                     <span className="composer-menu-check">
                       {clusterActive === 'ULTRA' ? '✓' : ''}
                     </span>
@@ -378,12 +369,12 @@ export function ComposerControls({
               {open === 'approval' && (
                 <>
                   <div className="permission-menu-header">
-                    <span>应如何批准 Horae 操作?</span>
+                    <span>{t('应如何批准 Horae 操作?')}</span>
                     <LearnMoreButton
                       role="menuitem"
                       onClick={() => act(() => openSettings('general'))}
                     >
-                      了解更多
+                      {t('了解更多')}
                     </LearnMoreButton>
                   </div>
                   {PERMISSION_PRESETS.map((preset) => (
@@ -400,16 +391,16 @@ export function ComposerControls({
                         <Icon
                           name={
                             preset.id === 'ask'
-                              ? 'hand'
+                              ? 'ask'
                               : preset.id === 'auto'
                                 ? 'badge-terminal'
-                                : 'alert'
+                                : 'full-access'
                           }
                         />
                       </span>
                       <span className="permission-menu-copy">
-                        <strong>{preset.label}</strong>
-                        <span>{preset.summary}</span>
+                        <strong>{t(preset.label)}</strong>
+                        <span>{t(preset.summary)}</span>
                       </span>
                       <span className="permission-menu-check">
                         {permissionPreset === preset.id ? (
@@ -422,24 +413,98 @@ export function ComposerControls({
                   ))}
                 </>
               )}
-              {open === 'add' &&
-                additions.map((entry) => (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    key={entry.label}
-                    title={entry.description}
-                    aria-description={entry.description}
-                    onClick={() => act(entry.action)}
-                  >
-                    <Icon name={entry.icon} />
-                    <strong>{entry.label}</strong>
-                  </button>
-                ))}
+              {open === 'add' && <ComposerAdditions additions={additions} act={act} />}
             </>
           )}
         </div>
       )}
     </div>
+  );
+}
+
+function TaskModelActions({
+  taskResources,
+  act,
+  configureModel,
+  configureCluster,
+  compact,
+}: {
+  compact: boolean;
+  taskResources: TaskResourceSnapshot;
+  act: (action: () => void) => void;
+  configureModel: (() => void) | undefined;
+  configureCluster: (() => void) | undefined;
+}) {
+  const ultra = taskResources.preferences.strategy === 'ULTRA';
+  return (
+    <>
+      <div className="composer-menu-divider" data-compact={compact} />
+      {ultra && (
+        <button
+          type="button"
+          role="menuitemradio"
+          aria-checked
+          onClick={() => configureCluster && act(configureCluster)}
+        >
+          <Icon name="cluster" />
+          <strong>Ultra</strong>
+          <span className="composer-menu-check">✓</span>
+        </button>
+      )}
+      <button
+        type="button"
+        role="menuitem"
+        disabled={!configureModel}
+        onClick={() => configureModel && act(configureModel)}
+      >
+        <Icon name="roles" />
+        <strong>{t('协作设置')}</strong>
+        {!compact && <span>{ultra ? 'Ultra' : t('单执行者')}</span>}
+      </button>
+    </>
+  );
+}
+
+function ModelSettingsLinks({ onOpen }: { onOpen: (section: SettingsSection) => void }) {
+  return (
+    <div className="picker-links">
+      {(['models', 'presets'] as const).map((section) => (
+        <button key={section} type="button" role="menuitem" onClick={() => onOpen(section)}>
+          <Icon name={settingsIcons[section]} />
+          <strong>{t(settingsLabels[section])}</strong>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function ComposerAdditions({
+  additions,
+  act,
+}: {
+  additions: ComposerEntry[];
+  act: (action: () => void) => void;
+}) {
+  return (
+    <>
+      <div className="composer-menu-caption">{t('添加')}</div>
+      {additions.map((entry) => (
+        <button
+          type="button"
+          role="menuitem"
+          key={entry.label}
+          data-divider-after={entry.dividerAfter || undefined}
+          disabled={entry.disabled}
+          title={entry.description}
+          aria-label={entry.label}
+          aria-description={entry.description}
+          onClick={() => act(entry.action)}
+        >
+          <Icon name={entry.icon} />
+          <strong>{entry.label}</strong>
+          <small>{entry.description}</small>
+        </button>
+      ))}
+    </>
   );
 }

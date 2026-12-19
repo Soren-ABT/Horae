@@ -5,7 +5,7 @@ import { RESOURCE_ACTIVE } from '../../storage/src/resource-read-indexes.js';
 import type { ConnectionRecord } from '../../contracts/src/connections.js';
 import {
   ResourceRoleSchema,
-  SaveResourcePreferencesInputSchema,
+  ResourcePreferenceFieldsSchema,
   type ModelEntry,
   type ApiConnectionSummary,
   type ModelEntrySummary,
@@ -36,7 +36,7 @@ export function resourcePool(source: Source, role: ResourceRole): RolePool {
   );
 }
 export function resourcePreferences(source: Source): ResourcePreferences {
-  const { expectedRevision: _, ...defaults } = SaveResourcePreferencesInputSchema.parse({
+  const { expectedRevision: _, ...defaults } = ResourcePreferenceFieldsSchema.parse({
     expectedRevision: 0,
   });
   const saved = source.getRecord<ResourcePreferences>('resource-preferences', 'current');
@@ -44,6 +44,7 @@ export function resourcePreferences(source: Source): ResourcePreferences {
     ...defaults,
     revision: 0,
     ...saved,
+    extraReview: false,
     ...(saved?.reasoning ? { reasoning: ReasoningDefaultsSchema.parse(saved.reasoning) } : {}),
   };
 }

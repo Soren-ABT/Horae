@@ -2,6 +2,7 @@ import { crc32 } from 'node:zlib';
 import { resolve } from 'node:path';
 import { expect, test } from 'vitest';
 import { createAdapter } from '../packages/providers/src/adapter.js';
+import { completedNativeItems } from '../packages/providers/src/native-conversation.js';
 import { backendModels } from '../packages/control/src/backend-catalog.js';
 import type { ModelBackend } from '../packages/contracts/src/model-backend.js';
 import type { ApiConnectionRecord } from '../packages/contracts/src/model-resources.js';
@@ -26,6 +27,157 @@ const nativeSse = (frames: unknown[]) =>
   new Response(frames.map((frame) => 'data: ' + JSON.stringify(frame) + '\n\n').join(''), {
     headers: { 'content-type': 'text/event-stream' },
   });
+
+test('Chat Completions rejoins tool fragments, reports trailing usage and sends the result back to the same API', async () => {
+  const config = input({ kind: 'openai-chat' }, 'gateway-model', 'https://gateway.example/v1');
+  const requests: Record<string, unknown>[] = [];
+  const chunk = (delta: unknown, finish: string | null = null) => ({
+    model: config.model,
+    choices: [{ index: 0, delta, finish_reason: finish }],
+  });
+  const adapter = createAdapter(
+    {
+      ...config,
+      capabilities: { streaming: true, nativeContinuation: true, tools: true, reasoning: false },
+    },
+    {
+      apiKey: 'fixture-key',
+      fetch: async (url, init) => {
+        expect(String(url)).toBe('https://gateway.example/v1/chat/completions');
+        expect(new Headers(init?.headers).get('authorization')).toBe('Bearer fixture-key');
+        requests.push(JSON.parse(String(init?.body)));
+        if (requests.length > 1) return nativeSse([chunk({ content: 'Done' }, 'stop')]);
+        return nativeSse([
+          chunk({ content: 'Reading' }),
+          chunk({
+            tool_calls: [
+              {
+                index: 0,
+                id: 'call-1',
+                type: 'function',
+                function: { name: 'read_note', arguments: '{"id":' },
+              },
+            ],
+          }),
+          chunk({ tool_calls: [{ index: 0, function: { arguments: '4}' } }] }, 'tool_calls'),
+          {
+            model: config.model,
+            choices: [],
+            usage: { prompt_tokens: 7, completion_tokens: 3, total_tokens: 10 },
+          },
+        ]);
+      },
+    },
+  );
+  const user = { role: 'user', content: 'Read my note' };
+  const tool = { type: 'function', name: 'read_note', parameters: { type: 'object' } };
+  const send = (items: unknown[]) =>
+    Array.fromAsync(
+      adapter.stream({
+        prompt: '',
+        maxOutputTokens: 32,
+        native: {
+          provider: 'openai',
+          body: {
+            input: items,
+            tools: [tool],
+            instructions: 'Answer briefly',
+          },
+        },
+      }),
+    );
+  const events = await send([user]);
+  const preparing = events.findIndex((e) => e.type === 'tool' && !e.complete && e.id === 'call-1');
+  expect(preparing).toBeGreaterThan(-1);
+  expect(events.findIndex((e) => e.type === 'tool' && e.complete)).toBeGreaterThan(preparing);
+  expect(requests[0]).toMatchObject({
+    model: config.model,
+    max_tokens: 32,
+    messages: [{ role: 'system', content: 'Answer briefly' }, user],
+    tools: [{ type: 'function', function: { name: 'read_note', parameters: tool.parameters } }],
+  });
+  expect(events.at(-1)).toMatchObject({
+    type: 'finish',
+    reason: 'tool_calls',
+    usage: { totalTokens: 10 },
+  });
+  const completion = completedNativeItems('openai', events);
+  expect(completion.calls).toEqual([
+    { id: 'call-1', providerId: 'call-1', name: 'read_note', arguments: { id: 4 } },
+  ]);
+  const next = await send([
+    user,
+    ...completion.items,
+    { type: 'function_call_output', call_id: 'call-1', output: 'Saved content' },
+  ]);
+  expect(requests[1]).toMatchObject({
+    messages: [
+      { role: 'system', content: 'Answer briefly' },
+      user,
+      {
+        role: 'assistant',
+        content: 'Reading',
+        tool_calls: [{ id: 'call-1', function: { name: 'read_note', arguments: '{"id":4}' } }],
+      },
+      { role: 'tool', tool_call_id: 'call-1', content: 'Saved content' },
+    ],
+  });
+  expect(next.at(-1)).toMatchObject({ type: 'finish', reason: 'complete' });
+});
+
+test.each([
+  [null, 'missing_terminal'],
+  ['length', 'truncated'],
+  ['content_filter', 'refusal'],
+])('Chat Completions preserves unfinished or declined replies (%s)', async (finish, reason) => {
+  const config = input({ kind: 'openai-chat' }, 'gateway-model', 'https://gateway.example/v1');
+  const adapter = createAdapter(config, {
+    apiKey: 'fixture-key',
+    fetch: async () =>
+      nativeSse([
+        {
+          model: config.model,
+          choices: [{ index: 0, delta: { content: 'Partial reply' }, finish_reason: finish }],
+        },
+      ]),
+  });
+  const events = await Array.fromAsync(adapter.stream({ prompt: 'Hello', maxOutputTokens: 8 }));
+  expect(events.at(-1)).toMatchObject({ type: 'finish', reason });
+});
+
+test.each(['stop-with-call', 'changed-id', 'after-finish', 'empty-call-finish'] as const)(
+  'rejects ambiguous Chat tool completion while retaining trailing usage (%s)',
+  async (scenario) => {
+    const config = input({ kind: 'openai-chat' }, 'gateway-model', 'https://gateway.example/v1');
+    const first = { index: 0, id: 'c', function: { name: 'workspace_edit', arguments: '{}' } };
+    const chunk = (delta: unknown, finish_reason: string | null) => ({
+      model: config.model,
+      choices: [{ index: 0, delta, finish_reason }],
+    });
+    const frames: unknown[] =
+      scenario === 'empty-call-finish'
+        ? [chunk({}, 'tool_calls')]
+        : [
+            chunk({ tool_calls: [first] }, null),
+            ...(scenario === 'changed-id'
+              ? [chunk({ tool_calls: [{ index: 0, id: 'other' }] }, null)]
+              : []),
+            chunk({}, scenario === 'stop-with-call' ? 'stop' : 'tool_calls'),
+            ...(scenario === 'after-finish'
+              ? [chunk({ tool_calls: [{ index: 0, function: { arguments: 'extra' } }] }, null)]
+              : []),
+          ];
+    frames.push({
+      model: config.model,
+      choices: [],
+      usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
+    });
+    const adapter = createAdapter(config, { apiKey: 'test', fetch: async () => nativeSse(frames) });
+    const events = await Array.fromAsync(adapter.stream({ prompt: 'test', maxOutputTokens: 8 }));
+    expect(events.at(-1)).toMatchObject({ type: 'finish', usage: { totalTokens: 6 } });
+    expect(() => completedNativeItems('openai', events)).toThrow('NATIVE_TOOL_INCOMPLETE');
+  },
+);
 
 function eventStreamFrame(frame: unknown): Buffer {
   const header = (name: string, text: string) => {

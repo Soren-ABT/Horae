@@ -1,4 +1,5 @@
 import { credentialTarget } from './endpoint-support.js';
+import { PreviewReaders } from './preview-readers.js';
 import { BrowserEndpoints } from './endpoints/browser.js';
 import { RuntimeEndpoints } from './endpoints/runtime.js';
 import { UserOpenEndpoints } from './endpoints/user-open.js';
@@ -81,7 +82,7 @@ import { canonicalJson, HoraeError, IdentifierSchema } from '../../contracts/src
 import { type ConnectionRecord } from '../../contracts/src/connections.js';
 import { hasModelCredentials } from '../../contracts/src/model-backend.js';
 import { KernelClient, command, type TaskView } from '../../kernel/src/index.js';
-import { reconcileFixture, runFixture } from '../../kernel/src/fixture-runner.js';
+import { runFixture } from '../../kernel/src/fixture-runner.js';
 import {
   modelTurnOperationId,
   reasoningCertificatePrompt,
@@ -113,14 +114,24 @@ import {
   SCHEDULED_LIMITS,
   type ScheduledRun,
   type ScheduledTaskView,
+  scheduledSearchProvider,
 } from '../../contracts/src/scheduled-task.js';
 import { canDispatchScheduledRun } from '../../kernel/src/scheduled-run-outcome.js';
 import { type UserNetworkView } from '../../contracts/src/net.js';
+import { isOfficialDeepSeekEndpoint, webSearchHosts } from '../../contracts/src/web-search.js';
 import { CredentialVault, type SecretProtector } from './vault.js';
 import { ClusterSupervisor } from './cluster-supervisor.js';
 import { OrchestrationCoordinator } from './orchestration-coordinator.js';
 import { SessionIntegrations } from './session-integrations.js';
-import { confirmShutdown, observeSubsystem, waitForShutdown } from './shutdown-confirmation.js';
+import {
+  confirmShutdown,
+  observeSubsystem,
+  reconcileShutdownOperations,
+  stopInventory,
+  waitForShutdown,
+  type StopReport,
+  type StopState,
+} from './shutdown-confirmation.js';
 import { PdfCoordinator } from './pdf-coordinator.js';
 import { AttachmentCoordinator } from './attachment-coordinator.js';
 import { ConnectionProbeCoordinator } from './connection-probe.js';
@@ -155,7 +166,6 @@ const mutations = new Set([
   'desktop.configureUserReasoningPolicy',
   'desktop.startUserReasoning',
   'desktop.controlUserReasoning',
-  'desktop.checkUserReasoning',
   'desktop.handoffUserReasoning',
   'desktop.adoptUserReasoning',
   'desktop.configureUserApproval',
@@ -178,19 +188,17 @@ const mutations = new Set([
   'desktop.createUserTask',
   'desktop.createAndStartUserTask',
   'desktop.migrateUserTask',
-  'desktop.configureUserCollaboration',
-  'desktop.disableUserCollaboration',
   'desktop.startUserTask',
   'desktop.appendUserMessage',
   'desktop.submitUserMessage',
   'desktop.stopUserTask',
   'desktop.applyUserInbox',
+  'desktop.editUserInboxQueue',
   'desktop.configureUserCluster',
   'desktop.disableUserCluster',
   'desktop.userClusterAction',
   'desktop.pauseUserTask',
   'desktop.resumeUserTask',
-  'desktop.reviewUserTask',
   'desktop.controlMemory',
   'desktop.reviewExperience',
   'desktop.publishHarnessPolicy',
@@ -233,14 +241,7 @@ const coordinatedPdfMutations = new Set([
   'desktop.cancelKnowledgePdfImport',
   'desktop.resumeKnowledgePdfImport',
 ]);
-export interface StopReport {
-  stopped: true;
-  taskIds: string[];
-}
-interface StopState {
-  tasks: Array<{ id: string; status: TaskView['task']['status'] }>;
-  unresolvedOperationIds: string[];
-}
+export type { StopReport } from './shutdown-confirmation.js';
 export interface DesktopServiceOptions {
   /** Trusted constructor injection only. Never accepted by a desktop method or environment. */
   modelFetch?: typeof globalThis.fetch;
@@ -257,6 +258,7 @@ interface ReasoningWakeup {
 }
 
 export class DesktopService {
+  private readonly previewReaders = new PreviewReaders();
   private readonly vault: CredentialVault;
   private readonly connectionProbes: ConnectionProbeCoordinator;
   private readonly jobs = new Map<string, Promise<unknown>>();
@@ -413,9 +415,10 @@ export class DesktopService {
       desktop: (method, input, id) => this.handle(method, input, id),
       preflight: (current) => this.userPreflight(current),
       launch: (view, runId) => this.scheduleUserTask(view, true, runId),
+      reconcileGoalExecutions: (id) => this.scheduleExecutionReconciliation(id),
       changed,
     });
-    if (this.background) this.orchestration.start();
+    this.orchestration.start(this.background);
     if (this.background)
       this.scheduled.start(Math.max(5_000, Number(process.env.HORAE_SCHEDULER_TICK_MS ?? 20_000)));
     if (this.background)
@@ -613,7 +616,6 @@ export class DesktopService {
           [
             'desktop.startUserReasoning',
             'desktop.controlUserReasoning',
-            'desktop.checkUserReasoning',
             'desktop.handoffUserReasoning',
             'desktop.adoptUserReasoning',
           ].includes(method)
@@ -924,13 +926,7 @@ export class DesktopService {
   }
   private async afterUserApproval(result: ApprovalDecisionResult): Promise<void> {
     if (!result.resume) return;
-    const current = await this.client.request<UserTaskView | null>('control.userTask', {
-      taskId: result.request.taskId,
-      limit: 1,
-    });
-    if (!current?.run || current.run.id !== result.resume.runId) return;
-    if (current.run.state === 'ACTIVE') this.scheduleUserTask(current.view, true, current.run.id);
-    this.clusterSupervisor.start(result.request.taskId);
+    await this.wakeApprovedWork(result.request.taskId, result.resume.runId);
   }
   private async wakeApprovedWork(taskId: string, expectedRunId?: string): Promise<void> {
     const current = await this.client.request<UserTaskView | null>('control.userTask', {
@@ -938,7 +934,13 @@ export class DesktopService {
       limit: 1,
     });
     if (expectedRunId && current?.run?.id !== expectedRunId) return;
-    if (current?.run?.state === 'ACTIVE') this.scheduleUserTask(current.view, true, current.run.id);
+    if (current?.run?.state === 'ACTIVE') {
+      // The actor may publish a wait before the previous runner exits. Recheck
+      // its exact run and authority after cleanup even when the run ID is unchanged.
+      const runId = current.run.id;
+      const wake = () => this.scheduleUserTask(current.view, true, runId);
+      if (!deferUserRun(this.jobs.get(taskId), wake)) wake();
+    }
     this.clusterSupervisor.start(taskId);
   }
   private abortUserRun(input: z.infer<typeof StopUserTaskInputSchema>): void {
@@ -1120,7 +1122,7 @@ export class DesktopService {
           : 'DISPATCH_FAILED';
       await this.settleScheduledRun(
         run.id,
-        'FAILED',
+        code === 'WEB_SEARCH_NOT_CONFIGURED' ? 'BLOCKED' : 'FAILED',
         code,
         error instanceof Error ? error.message : String(error),
       );
@@ -1141,32 +1143,49 @@ export class DesktopService {
   private async openScheduledConversation(schedule: ScheduledTaskView, run: ScheduledRun) {
     const taskId = ('task-' + run.id).slice(0, 128);
     const requestId = ('open-' + run.id).slice(0, 128);
-    await this.client.request('control.scheduledRunDispatched', {
-      scheduledRunId: run.id,
-      taskId,
-      runId: requestId,
-    });
-    const { permissionProfile, timeoutMs, maxStepsPerRun, ...template } = schedule.template;
+    const { permissionProfile, timeoutMs, maxStepsPerRun, webSearch, ...template } =
+      schedule.template;
+    const provider = scheduledSearchProvider(webSearch);
+    const markDispatched = () =>
+      this.client.request('control.scheduledRunDispatched', {
+        scheduledRunId: run.id,
+        taskId,
+        runId: requestId,
+      });
+    const paidSearch = provider === 'deepseek' || provider === 'brave';
+    if (!paidSearch) await markDispatched();
     const base = CreateAndStartResourceTaskInputSchema.parse({
       ...template,
       requestId,
       taskId,
       goal: schedule.instruction,
+      ...(provider ? { initialWebSearch: provider } : {}),
     });
     const input = { ...base, runMaxSteps: maxStepsPerRun };
     const identity = this.identity('desktop.createAndStartResourceTask', input, requestId);
-    const legacy =
-      run.status === 'DISPATCHED'
-        ? await this.receipt(
-            this.identity('desktop.createAndStartResourceTask', base, requestId),
-          ).catch(() => null)
-        : null;
-    const result = legacy?.found
-      ? legacy
-      : await this.client.request<Applied<unknown>>('control.resourceTaskOpen', {
-          ...identity,
-          input,
-        });
+    let result: { result: unknown } | undefined;
+    if (run.status === 'DISPATCHED') {
+      const { initialWebSearch: _search, ...legacyBase } = base;
+      for (const prior of [
+        input,
+        base,
+        { ...legacyBase, runMaxSteps: maxStepsPerRun },
+        legacyBase,
+      ]) {
+        const receipt = await this.receipt(
+          this.identity('desktop.createAndStartResourceTask', prior, requestId),
+        ).catch(() => null);
+        if (receipt?.found) {
+          result = receipt;
+          break;
+        }
+      }
+    }
+    result ??= await this.client.request<Applied<unknown>>('control.resourceTaskOpen', {
+      ...identity,
+      input,
+    });
+    if (paidSearch) await markDispatched();
     const opened = this.openedUserTask(result.result);
     if (!schedule.newConversationPerRun)
       await this.client.request('control.scheduledBindThread', { id: schedule.id, taskId });
@@ -1187,6 +1206,7 @@ export class DesktopService {
       });
     let submission = await submitted();
     if (!submission) {
+      const searchProvider = scheduledSearchProvider(schedule.template.webSearch);
       const current = await this.client
         .request<UserTaskView | null>('control.userTask', {
           taskId: threadTaskId,
@@ -1196,10 +1216,27 @@ export class DesktopService {
       if (
         !current ||
         this.jobs.has(threadTaskId) ||
+        current.view.task.allowedCapabilities.includes('net.search') !== !!searchProvider ||
         (current.run && current.run.state !== 'STOPPED')
       )
         return false;
       await this.userPreflight(current);
+      if (searchProvider) {
+        const { grant } = await this.client.request<UserNetworkView>('control.userNetwork', {
+          taskId: threadTaskId,
+          limit: 1,
+        });
+        const host = webSearchHosts[searchProvider];
+        if (grant?.state !== 'ACTIVE' || (grant.searchHost ?? grant.domains[0]) !== host)
+          return false;
+        if (
+          searchProvider === 'deepseek' &&
+          !isOfficialDeepSeekEndpoint(current.root.modelBinding.endpoint)
+        )
+          return false;
+        if (searchProvider === 'brave' && !(await this.network.webSearchSettings.read()).configured)
+          return false;
+      }
       await this.client.request('control.scheduledRunDispatched', {
         scheduledRunId: run.id,
         taskId: threadTaskId,
@@ -1321,7 +1358,9 @@ export class DesktopService {
           });
       });
       return runUserTask(this.client, this.dataDir, taskId, run.id, {
-        onModelTurn: observeExecutionTurn(handle),
+        onModelTurn: observeExecutionTurn(handle, () =>
+          this.previewReaders.changed(taskId, run.id),
+        ),
         allowBilateralParallel: true,
         signal: handle.controller.signal,
         cancelTaskOnAbort: false,
@@ -1352,6 +1391,7 @@ export class DesktopService {
         await this.finalizeScheduledRun(taskId).catch(() => {});
         this.jobs.delete(taskId);
         this.aborts.delete(taskId);
+        this.previewReaders.changed(taskId, handle.runId);
         this.changed();
         void this.pumpUserInbox(taskId);
         void this.pumpReasoning(taskId);
@@ -1471,6 +1511,7 @@ export class DesktopService {
     return this.background ? acknowledgement : job;
   }
   async drain(): Promise<void> {
+    this.previewReaders.close();
     await this.network.drain();
     await this.scheduled.drain();
     await this.connectionProbes.drain();
@@ -1524,6 +1565,7 @@ export class DesktopService {
 
   stopActive(): Promise<StopReport> {
     this.stopping = true;
+    this.previewReaders.close();
     this.reasoningViewPages.close();
     this.network.stopAdmitting();
     this.scheduled.stopAdmitting();
@@ -1556,32 +1598,37 @@ export class DesktopService {
       this.network.drain(),
       this.sessions.drain(),
     ]);
-    const taskIds: string[] = [];
-    const preserved = this.background ? await this.orchestration.suspend() : new Set<string>();
+    const preserved = await this.orchestration.suspend();
     // Shutdown inventory must remain available even if a completed task's artifact is corrupt.
     const inventory = await this.client.request<StopState>('control.stopState');
-    for (const task of inventory.tasks) {
-      if (task.status === 'ACCEPTED') continue;
-      taskIds.push(task.id);
-      if (preserved.has(task.id) && task.status !== 'CANCELLED') {
-        this.aborts.get(task.id)?.controller.abort();
-        this.clusterSupervisor.abortThrough(task.id, Infinity, true);
-        continue;
-      }
-      if (task.status !== 'CANCELLED') {
-        const id = randomUUID();
-        await this.taskMutation(
+    const taskIds = await stopInventory(inventory, preserved, {
+      suspend: (id) => {
+        this.aborts.get(id)?.controller.abort();
+        this.clusterSupervisor.abortThrough(id, Infinity, true);
+      },
+      stopChat: async (taskId, { runId, ownerEpoch }) => {
+        const input = {
+          taskId,
+          expectedRunId: runId,
+          expectedOwnerEpoch: ownerEpoch,
+          action: 'INTERRUPT' as const,
+        };
+        await this.client.request('control.userShutdown', {
+          ...this.identity('control.userShutdown', input, randomUUID()),
+          input,
+        });
+        this.abortUserRun(input);
+      },
+      cancel: (id) =>
+        this.taskMutation(
           'desktop.cancelTask',
-          task.id,
-          this.identity('desktop.cancelTask', task.id, id),
+          id,
+          this.identity('desktop.cancelTask', id, randomUUID()),
           true,
-        );
-      } else {
-        // Cancellation may have committed before a prior transport acknowledgement was lost.
-        const current = await this.client.view(task.id);
-        this.abortCommitted('desktop.cancelTask', current);
-      }
-    }
+        ),
+      abortCancelled: async (id) =>
+        this.abortCommitted('desktop.cancelTask', await this.client.view(id)),
+    });
     await this.drain();
     // A launch may have committed after admission closed and therefore never
     // entered jobs. Its task was included in the inventory; settle its schedule too.
@@ -1589,29 +1636,7 @@ export class DesktopService {
       await this.finalizeScheduledRun(taskId).catch(() => {});
     if (this.scheduledByTask.size)
       throw new Error('STOP_UNCONFIRMED: scheduled run settlement is unconfirmed');
-    for (const taskId of taskIds) {
-      try {
-        const view = await this.client.view(taskId);
-        if (view.task.modelBinding.provider === 'mock')
-          await reconcileFixture(this.client, this.dataDir, taskId);
-        else if (
-          await this.client.request<UserTaskView | null>('control.userTask', {
-            taskId,
-          })
-        )
-          await reconcileUserTask(this.client, this.dataDir, taskId, {
-            executionBackend: this.executionBackend,
-          });
-        else
-          for (const operation of view.operations.filter(
-            (op) =>
-              op.capability === 'model.generate' && ['DISPATCHED', 'UNKNOWN'].includes(op.status),
-          ))
-            await reconcileModelTask(this.client, this.dataDir, taskId, operation.id);
-      } catch {
-        /* The durable query below identifies every still unresolved operation. */
-      }
-    }
+    await reconcileShutdownOperations(this.client, this.dataDir, taskIds, this.executionBackend);
     const { unresolvedOperationIds: unresolved } = await this.client.request<StopState>(
       'control.stopState',
       { preservedTaskIds: [...preserved] },
@@ -1822,8 +1847,12 @@ export class DesktopService {
         return owner.stopping;
       },
       readDesktop: this.readDesktop.bind(this),
-      readAssistantPreview: (input) =>
-        this.stopping ? null : readExecutionPreview(this.aborts.get(input.taskId), input),
+      readAssistantPreview: (input) => {
+        if (input.waitMs) this.running();
+        return this.previewReaders.read(input, () =>
+          this.stopping ? null : readExecutionPreview(this.aborts.get(input.taskId), input),
+        );
+      },
       running: this.running.bind(this),
       changed: this.changed,
     });

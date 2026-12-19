@@ -22,8 +22,3 @@ export interface SessionInteractionTiming extends Omit<ModelStreamTiming, 'reque
   firstTurnAdmittedAt: number | null;
   requestStartedAt: number | null;
 }
-
-/** A leading JSON object, array or fenced block stays on the settled-message path. */
-export function startsStructuredOutput(text: string): boolean {
-  return /^[{[\x60~]/u.test(text.trimStart());
-}

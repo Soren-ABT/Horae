@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { appendFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ArtifactStore, Store } from '../packages/storage/src/index.js';
 import { hostExecEnvironment } from '../packages/contracts/src/host-exec.js';
 import { Engine } from '../packages/kernel/src/engine.js';
@@ -17,6 +17,8 @@ const opened = new Set<{ directory: string; store: Store }>();
 const roots = new Set<string>();
 
 afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   for (const handle of opened) {
     try {
       handle.store.close();
@@ -149,6 +151,178 @@ function engineFixture(goal: string) {
 }
 
 describe('background jobs', () => {
+  it('preserves multibyte output across a restart, a page break and a partial live code point', () => {
+    const first = open();
+    const authority = new JobAuthority(first.store);
+    const job = authority.register({
+      taskId: 'task-unicode',
+      ownerEpoch: 1,
+      operationId: 'op-unicode',
+      argv: call.argv,
+      cwd: '',
+      timeoutMs: 60_000,
+      maxOutputBytes: 1024,
+    });
+    const path = authority.prepareLog(job.id);
+    const output = Buffer.from('A中😀尾');
+    appendFileSync(path, output.subarray(0, 6));
+    const page = authority.tail(job.id, { maxBytes: 3 });
+    expect(page).toMatchObject({ content: 'A', nextOffsetBytes: 1 });
+    const remaining = authority.tail(job.id, { offsetBytes: 1 });
+    expect(remaining).toMatchObject({ content: '中', nextOffsetBytes: 4 });
+    const before = restart(first);
+    const reopened = new JobAuthority(before.store);
+    appendFileSync(path, output.subarray(6));
+    expect(() => reopened.tail(job.id, { offsetBytes: 4, maxBytes: 2 })).toThrow(/four bytes/);
+    const next = reopened.tail(job.id, { offsetBytes: 4, maxBytes: 5 });
+    expect(next).toMatchObject({ content: '😀', nextOffsetBytes: 8 });
+    const final = reopened.tail(job.id, { offsetBytes: 8 });
+    expect(page.content + remaining.content + next.content + final.content).toBe(output.toString());
+    expect(final.nextOffsetBytes).toBeNull();
+  });
+
+  it('shares a live completion on retry, rejects drift, and never adopts its own child', async () => {
+    const { directory, store } = open();
+    const authority = new JobAuthority(store);
+    const launcher = fakeLauncher();
+    const runner = new BackgroundJobRunner(authority, { launcher, alive: () => false });
+    const input = {
+      taskId: 'task-live',
+      ownerEpoch: 1,
+      operationId: 'operation-live',
+      call,
+      plan: { projectRoot: directory },
+    };
+    const started = runner.start(input);
+    const retry = runner.start(input);
+    expect(retry.done).toBe(started.done);
+    expect(runner.reconcile()).toEqual({ adopted: [], orphaned: [] });
+    expect(authority.get(started.record.id).adopted).toBe(false);
+    expect(() =>
+      runner.start({ ...input, call: { ...call, argv: ['node', '--version'] } }),
+    ).toThrow(/different job/);
+    expect(() => runner.start({ ...input, call: { ...call, timeoutMs: 5000 } })).toThrow(
+      /different job/,
+    );
+    expect(launcher.ends).toHaveLength(1);
+    launcher.ends[0]!({ exitCode: 0, signal: null, error: null, durationMs: 10 });
+    await expect(retry.done).resolves.toMatchObject({ status: 'COMPLETED' });
+    expect(runner.start(input).record.status).toBe('COMPLETED');
+    expect(launcher.ends).toHaveLength(1);
+  });
+
+  it('does not call a fast zero exit successful if the final log exceeded the limit', async () => {
+    const { directory, store } = open();
+    const authority = new JobAuthority(store);
+    const launcher = fakeLauncher({ text: 'x'.repeat(1025) });
+    const runner = new BackgroundJobRunner(authority, { launcher });
+    const started = runner.start({
+      taskId: 'task-limit',
+      ownerEpoch: 1,
+      operationId: 'operation-limit',
+      call: { ...call, maxOutputBytes: 1024 },
+      plan: { projectRoot: directory },
+    });
+    launcher.ends[0]!({ exitCode: 0, signal: null, error: null, durationMs: 1 });
+    await expect(started.done).resolves.toMatchObject({
+      status: 'FAILED',
+      reason: 'OUTPUT_LIMIT',
+      truncated: true,
+      exitCode: 0,
+      logBytes: 1025,
+    });
+    expect(authority.budget('task-limit')).toMatchObject({ jobsReserved: 0, jobsUsed: 1 });
+  });
+
+  it('does not invent an exit or leave a stale kill timer after losing an observer', async () => {
+    vi.useFakeTimers();
+    const { directory, store } = open();
+    const authority = new JobAuthority(store);
+    const kill = vi.fn();
+    const launch = vi.fn(() => ({
+      pid: 4321,
+      kill,
+      done: Promise.reject(new Error('observer lost')),
+    }));
+    const runner = new BackgroundJobRunner(authority, { launcher: { launch } });
+    const input = {
+      taskId: 'task-unobserved',
+      ownerEpoch: 1,
+      operationId: 'operation-lost',
+      call,
+      plan: { projectRoot: directory },
+    };
+    const started = runner.start(input);
+    await expect(started.done).resolves.toMatchObject({
+      status: 'UNKNOWN',
+      settledAt: null,
+      reason: 'RUNNER_FAILED: observer lost',
+    });
+    expect(runner.start(input).record.status).toBe('UNKNOWN');
+    expect(launch).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(120_500);
+    expect(kill).not.toHaveBeenCalled();
+    expect(authority.budget(input.taskId)).toMatchObject({ jobsReserved: 1, jobsUsed: 0 });
+  });
+
+  it('never signals or replays a recovered numeric pid and observes the original deadline', async () => {
+    vi.useFakeTimers();
+    const first = open();
+    const before = new JobAuthority(first.store);
+    const taskId = 'task-adopt-stop';
+    const input = {
+      taskId,
+      ownerEpoch: 1,
+      argv: call.argv,
+      cwd: first.directory,
+      timeoutMs: 1000,
+      maxOutputBytes: 65536,
+    };
+    const jobs = Array.from({ length: 8 }, (_, i) => {
+      const record = before.register({ ...input, operationId: 'op-' + i });
+      return before.launch(record.id, 2_000_000_000 + i);
+    });
+    const second = restart(first);
+    const authority = new JobAuthority(second.store);
+    let alive = true;
+    const launcher = fakeLauncher();
+    const runner = new BackgroundJobRunner(authority, {
+      launcher,
+      alive: () => alive,
+      pollMs: 100,
+    });
+    expect(runner.reconcile().adopted).toHaveLength(8);
+    const stopped = await runner.stop(taskId, jobs[0]!.id);
+    expect(stopped).toMatchObject({
+      status: 'UNKNOWN',
+      settledAt: null,
+      stopCause: 'USER_CANCELLED',
+      reason: 'PROCESS_IDENTITY_UNVERIFIED',
+    });
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(authority.get(jobs[1]!.id)).toMatchObject({
+      status: 'UNKNOWN',
+      settledAt: null,
+      stopCause: 'JOB_TIMEOUT',
+    });
+    const start = (operationId: string) =>
+      runner.start({
+        taskId,
+        ownerEpoch: 2,
+        operationId,
+        call: { ...call, timeoutMs: 1000 },
+        plan: { projectRoot: second.directory },
+      });
+    expect(start('op-0').record.status).toBe('UNKNOWN');
+    expect(() => start('new')).toThrow(/maximum number/);
+    expect(launcher.ends).toHaveLength(0);
+    alive = false;
+    const fresh = start('new');
+    expect(launcher.ends).toHaveLength(1);
+    await runner.stop(taskId, fresh.record.id);
+    expect(authority.get(jobs[0]!.id).settledAt).toBeNull();
+    expect(second.store.events().filter((event) => event.type === 'job/settled')).toHaveLength(1);
+  });
   it('never invents a settlement when the kernel dies before the exit is observed', () => {
     const first = open();
     const authority = new JobAuthority(first.store, { now: () => '2026-11-09T01:00:00.000Z' });
@@ -214,7 +388,7 @@ describe('background jobs', () => {
     expect(
       authority.tail(job.id, { offsetBytes: page.nextOffsetBytes!, maxBytes: 64 }).content,
     ).toBe(' two\n');
-    expect(authority.records('task-adopt')[0].id).toBe(job.id);
+    expect(authority.records('task-adopt')[0]?.id).toBe(job.id);
   });
 
   it('charges one settlement when a stop and a late exit both arrive', async () => {

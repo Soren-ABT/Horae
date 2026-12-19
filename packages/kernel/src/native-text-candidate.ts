@@ -1,28 +1,32 @@
 import { canonicalJson } from '../../contracts/src/index.js';
+import { hasDuplicateJsonKeys } from '../../contracts/src/json-member-keys.js';
 import type { ProviderRequest } from '../../providers/src/types.js';
 import { hasNativeDialogueFunction } from './native-dialogue-control.js';
-import { offeredDialogueTextGuard } from './native-dialogue-text.js';
 import { normalizeNativeReportReceipt } from './native-report-receipt.js';
+import { textToolCandidate } from './text-tool-proposal.js';
 
 /** The recorder and the settling actor must derive the same candidate from the frozen response. */
-export function nativeTextCandidate(request: ProviderRequest, json: string | null): string | null {
+export function nativeTextCandidate(
+  request: ProviderRequest,
+  json: string | null,
+  responseText = '',
+): string | null {
+  // A native tool action must come from the provider's call item. Text is transcript content.
+  // A canonicalized JSON artifact cannot disclose duplicate members in the provider's original text.
+  const tool = textToolCandidate(responseText || (json ?? ''), !!request.native);
+  if (tool !== undefined) return tool;
   if (json === null) return null;
-  if (json.includes('"request_reasoning"') && hasNativeDialogueFunction(request.native)) {
-    const text = JSON.parse(json);
-    if (text.kind === 'request_reasoning') {
-      const premise = offeredDialogueTextGuard(request);
-      if (!premise || text.requestReasoning?.premiseVersion !== premise) return null;
-      return canonicalJson({
-        version: 1,
-        kind: 'progress',
-        message: '双助手讨论尚未发起。',
-        frontier: {
-          summary: 'Call the declared dialogue function to request independent judgments.',
-          nextSteps: [],
-          unresolved: [],
-        },
-      });
-    }
+  // Other root actions (cluster, recall, dialogue) also require an unambiguous
+  // original object. Never authorize a separately extracted or repaired candidate.
+  try {
+    const wire = responseText || json;
+    const text = JSON.parse(wire);
+    if (hasDuplicateJsonKeys(wire) || (wire !== json && canonicalJson(text) !== json)) return null;
+    // Only the declared native function can start a discussion. Quoted JSON is ordinary text.
+    if (text?.kind === 'request_reasoning' && hasNativeDialogueFunction(request.native))
+      return null;
+  } catch {
+    return null;
   }
   return normalizeNativeReportReceipt(request, json);
 }

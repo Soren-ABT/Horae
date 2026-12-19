@@ -74,6 +74,18 @@ import './design/dark.css';
 import './design/typography.css';
 import './design/prism.css';
 import './design/keyboard.css';
+import './design/conversation.css';
+import './design/library-pages.css';
+import './design/secondary.css';
+import './design/surfaces.css';
+import './design/reading-room.css';
+import './design/narrative.css';
+import './design/writing.css';
+import './features/chat/composer-picker.css';
+import './design/inspector.css';
+import './design/icon-motion.css';
+import './design/status-motion.css';
+import { useInterfaceLanguage } from './i18n.js';
 
 // Device-local appearance must land before the first paint: zoom and motion are CSS driven.
 applyAppearance();
@@ -135,7 +147,7 @@ function useAppController() {
     defaultSize: 312,
     defaultFraction: 0.23,
     minRemaining: 360,
-    reservedSize: 56,
+    reservedSize: 0,
     disabled: screen === 'settings' || !sidebar,
     collapseAt: 204,
     onCollapse: () => setSidebar(false),
@@ -315,6 +327,8 @@ function useAppController() {
         ...draft,
         mode: firstSend.mode ?? pendingPreset?.mode ?? draft.mode,
         rootGoal: firstSend.goal,
+        initialReasoning: 'initialReasoning' in firstSend ? firstSend.initialReasoning : undefined,
+        pauseGlobalMemory: !('desktopMemory' in firstSend) || firstSend.desktopMemory !== 'ALLOW',
         hardConstraints: firstSend.hardConstraints?.map((item) => item.text) ?? [],
       }
     : draft;
@@ -327,6 +341,8 @@ function useAppController() {
   const legacyPreset = !firstSend && selectedPreset?.mode === 'reasoning';
   const preset = firstSend ? pendingPreset : legacyPreset ? null : selectedPreset;
   useSelectedTaskReads({
+    resources,
+    connections,
     setUserTask,
     setSelectedConversation,
     setTaskResources,
@@ -602,6 +618,7 @@ function useAppController() {
 }
 export type AppController = ReturnType<typeof useAppController>;
 export function App() {
+  useInterfaceLanguage();
   useEffect(
     () =>
       window.horae.onEvent((e) => {

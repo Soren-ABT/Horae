@@ -6,7 +6,7 @@ import { applyColorMode } from './color-mode.js';
  */
 export type MotionPreference = 'system' | 'reduced' | 'full';
 export type AppearanceStyle = 'daylight' | 'paper' | 'prism';
-export type InterfaceFont = 'theme' | 'source-han';
+export type InterfaceFont = 'theme' | 'source-han' | 'claude';
 export type ContentFont = 'interface' | InterfaceFont;
 export type ColorMode = 'system' | 'light' | 'dark';
 
@@ -40,7 +40,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
   interfaceSize: 14,
   contentSize: null,
   uiScale: 1,
-  codeSize: 13,
+  codeSize: 15,
   motion: 'system',
 };
 
@@ -63,6 +63,10 @@ export function clampUiScale(value: number): number {
   );
 }
 
+function knownFont(value: unknown): InterfaceFont | undefined {
+  if (value === 'theme' || value === 'source-han' || value === 'claude') return value;
+}
+
 export function normalizeAppearance(raw: unknown): Appearance {
   if (!raw || typeof raw !== 'object') return DEFAULT_APPEARANCE;
   const record = raw as Record<string, unknown>;
@@ -73,17 +77,14 @@ export function normalizeAppearance(raw: unknown): Appearance {
     style: record.style === 'paper' || record.style === 'prism' ? record.style : 'daylight',
     prismLight: record.prismLight === 'alabaster' ? 'alabaster' : 'crystal',
     prismDark: record.prismDark === 'charcoal' ? 'charcoal' : 'obsidian',
-    font: record.font === 'source-han' ? 'source-han' : 'theme',
-    contentFont:
-      record.contentFont === 'source-han' || record.contentFont === 'theme'
-        ? record.contentFont
-        : 'interface',
+    font: knownFont(record.font) ?? DEFAULT_APPEARANCE.font,
+    contentFont: knownFont(record.contentFont) ?? DEFAULT_APPEARANCE.contentFont,
     colorMode:
       record.colorMode === 'system' || record.colorMode === 'dark' ? record.colorMode : 'light',
     interfaceSize: normalizeSize(record.interfaceSize, 12, 18) ?? DEFAULT_APPEARANCE.interfaceSize,
     contentSize: normalizeSize(record.contentSize, 13, 22),
     uiScale: typeof record.uiScale === 'number' ? clampUiScale(record.uiScale) : 1,
-    codeSize: typeof record.codeSize === 'number' ? clampCodeSize(record.codeSize) : 13,
+    codeSize: typeof record.codeSize === 'number' ? clampCodeSize(record.codeSize) : DEFAULT_APPEARANCE.codeSize,
     motion,
   };
 }

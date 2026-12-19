@@ -1,5 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { HoraeClient } from '../packages/sdk/src/index.js';
+import { AssistantPreview } from '../packages/control/src/assistant-preview.js';
+import { MAX_SESSION_EVENT_BYTES } from '../packages/contracts/src/session-stream.js';
 
 const ref = { sessionId: 'session', runId: 'run' };
 const encoder = new TextEncoder();
@@ -29,6 +31,8 @@ it('decodes UTF-8 across chunks and counts each frame in wire bytes', async () =
     type: 'output.preview',
     operationId: 'op',
     nextSequence: 1,
+    fromSequence: 0,
+    preparingTools: 2,
     text: '汉🙂',
     truncated: false,
     reset: false,
@@ -57,6 +61,29 @@ it('decodes UTF-8 across chunks and counts each frame in wire bytes', async () =
   await expect(
     Array.fromAsync(client([prefix + '\n' + final + '\n']).events(ref)),
   ).rejects.toMatchObject({ code: 'INVALID_CONTROL_RESPONSE' });
+});
+
+it('streams a JSON-escaped preview within the wire limit and continues to the durable message', async () => {
+  const preview = new AssistantPreview('op');
+  const raw = '开头🙂' + '\u0001'.repeat(65_536);
+  preview.observe({ type: 'text', delta: raw.slice(0, 20_000) }, 1);
+  preview.observe({ type: 'text', delta: raw.slice(20_000) }, 2);
+  const page = preview.read({})!;
+  const line = JSON.stringify({ type: 'output.preview', ...page });
+  expect(page.truncated).toBe(true);
+  expect(page.text.length).toBeGreaterThan(40_000);
+  expect(raw.startsWith(page.text)).toBe(true);
+  expect(encoder.encode(line).length).toBeLessThanOrEqual(MAX_SESSION_EVENT_BYTES);
+  const message = {
+    type: 'message',
+    sequence: 1,
+    at: 1,
+    message: { id: 'm', sequence: 1, role: 'assistant', text: '保存的消息', truncated: false },
+  };
+  const events = await Array.fromAsync(
+    client([line + '\n', JSON.stringify(message) + '\n' + final + '\n']).events(ref),
+  );
+  expect(events).toEqual([JSON.parse(line), message, JSON.parse(final)]);
 });
 
 it.each([

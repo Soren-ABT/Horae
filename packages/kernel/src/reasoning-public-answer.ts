@@ -8,15 +8,15 @@ import type {
 } from '../../contracts/src/user-task.js';
 import { publicAnswerForTurn } from './task-read-queries.js';
 import { reasoningRequestActivity } from './reasoning-request-activity.js';
+import { missingNumericAttribution } from '../../contracts/src/reasoning-history-index.js';
 
 function deliveredRootRecord(unit: ReasoningWorkUnit, store: Store) {
   const dialogue = unit.dialogue;
   const receipt = dialogue?.directed?.use;
   if (
-    !receipt ||
+    !dialogue?.directed ||
     (unit.consumer?.scopeId ?? 'root') !== 'root' ||
-    receipt.workUnitId !== unit.workUnitId ||
-    receipt.reportArtifactHash !== dialogue?.reportArtifactHash ||
+    (receipt && (receipt.workUnitId !== unit.workUnitId || receipt.reportArtifactHash !== dialogue.reportArtifactHash)) ||
     !dialogue.deliveredTurnId ||
     dialogue.directed?.issuedTurnId !== dialogue.deliveredTurnId
   )
@@ -27,7 +27,7 @@ function deliveredRootRecord(unit: ReasoningWorkUnit, store: Store) {
     turn.taskId !== unit.taskId ||
     turn.status !== 'SETTLED' ||
     turn.dialogueReportWorkUnitId !== unit.workUnitId ||
-    turn.proposalKind !== 'candidate'
+    (turn.proposalKind != null && turn.proposalKind !== 'candidate')
   )
     return;
   return publicAnswerForTurn(store, turn);
@@ -167,6 +167,7 @@ export function withDialogueMessageSources(
         workUnitId,
         question: unit.question,
         reportArtifactHash: unit.dialogue.reportArtifactHash,
+        ...(missingNumericAttribution(unit) ? { numericUnconfirmed: true } : {}),
       });
   }
   return requests.size || directReplyId

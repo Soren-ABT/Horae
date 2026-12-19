@@ -1,18 +1,22 @@
-import type {
-  ModelResourceCatalog,
-  ResourcePreferences,
-} from '../../../../packages/contracts/src/model-resources.js';
-import { resourceReady, resourceModelLabel } from './resource-composer.js';
+import { t } from './i18n.js';
+import { WelcomeReasoning, welcomeReasoningIssue } from './welcome-reasoning.js';
+import type { ModelResourceCatalog } from '../../../../packages/contracts/src/model-resources.js';
+import {
+  resourceReady,
+  resourceModelLabel,
+  type ComposerPreferencePatch,
+} from './resource-composer.js';
 import type { SettingsSection } from './features/settings/registry.js';
-import { useState, useSyncExternalStore } from 'react';
+import { useRef, useState, useSyncExternalStore } from 'react';
+import { chatModels } from '../../../../packages/contracts/src/chat-models.js';
 import type { ConnectionSummary } from '../shared/types.js';
 import type {
   NavigationProject,
   RunPresetVersion,
 } from '../../../../packages/contracts/src/navigation.js';
 import type { GoalDraft } from './draft-storage.js';
-import { ChatInput, DockPanel, WelcomeMark } from './features/chat/chat-ui.js';
-import { ComposerControls } from './features/chat/composer-controls.js';
+import { ChatDictationButton, ChatInput, DockPanel, WelcomeMark } from './features/chat/chat-ui.js';
+import { ComposerControls, type ComposerEntry } from './features/chat/composer-controls.js';
 import { Icon } from './icons.js';
 import { newWorkMode } from './presentation.js';
 import { shouldSubmitOnEnter } from './features/settings/preferences.js';
@@ -23,7 +27,12 @@ import {
 } from './features/settings/preferences.js';
 import type { SelectablePermissionPreset } from '../../../../packages/contracts/src/sandbox.js';
 import { ProjectPicker } from './project-picker.js';
-import { AttachmentComposer, type AttachmentDraftController } from './attachments-ui.js';
+import {
+  attachmentActions,
+  AttachmentComposer,
+  type AttachmentDraftController,
+} from './attachments-ui.js';
+import { AttachmentDropHint, useAttachmentDrop } from './attachment-drop.js';
 import type { AttachmentSelection } from '../../../../packages/contracts/src/attachments.js';
 
 interface ChatWelcomeProps {
@@ -56,7 +65,52 @@ interface ChatWelcomeProps {
   resourceRejected?: boolean;
   onReturnToDraft: () => void;
   resources?: ModelResourceCatalog | null;
-  onResourcePreferences?: (patch: Partial<Omit<ResourcePreferences, 'revision'>>) => void;
+  onResourcePreferences?: (patch: ComposerPreferencePatch) => Promise<boolean> | void;
+  savingModel?: boolean;
+}
+
+function WelcomeShortcuts({
+  attachments,
+  disabled,
+  constraints,
+  count,
+  toggleConstraints,
+}: {
+  attachments: AttachmentDraftController;
+  disabled: boolean;
+  constraints: boolean;
+  count: number;
+  toggleConstraints: () => void;
+}) {
+  return (
+    <div className="welcome-shortcuts" role="group" aria-label={t('准备任务')}>
+      <button
+        type="button"
+        disabled={disabled || attachments.pending}
+        onClick={attachments.addFiles}
+      >
+        <Icon name="paperclip" size={16} />
+        {t('本地文件')}
+      </button>
+      <button
+        type="button"
+        disabled={disabled || attachments.pending}
+        onClick={() => attachments.setPickerOpen(true)}
+      >
+        <Icon name="library" size={16} />
+        {t('引用资料')}
+      </button>
+      <button
+        type="button"
+        disabled={disabled}
+        aria-expanded={constraints}
+        onClick={toggleConstraints}
+      >
+        <Icon name="target" size={16} />
+        {count ? t('{count} 条硬约束', { count }) : t('设置约束')}
+      </button>
+    </div>
+  );
 }
 
 export function ChatWelcome({
@@ -90,61 +144,103 @@ export function ChatWelcome({
   onReturnToDraft,
   resources,
   onResourcePreferences,
+  savingModel = false,
 }: ChatWelcomeProps) {
   const [constraints, setConstraints] = useState(false);
-  const [micHint, setMicHint] = useState(false);
+  const drop = useAttachmentDrop(attachments, pending || busy || restoringDraft);
   const openModelPools = () => openSettings('presets');
-  /*
-   * Before a task exists there is no frozen preset yet, so the menu edits the
-   * device default that seeds the next task. `applyDefaultPermission` applies it
-   * right after creation; the task then keeps its own copy.
-   */
+  const picker = useRef<HTMLButtonElement>(null);
+  const modePicker = useRef<HTMLButtonElement>(null);
+  const needsRoles = resources?.preferences.strategy === 'ULTRA';
+  const canChoose = resources && chatModels(resources).length > 0;
+  // At creation the task takes its own copy of the current device permission preset.
   const preferences = useSyncExternalStore(subscribePreferences, getPreferences, getPreferences);
+  const reasoningIssue = welcomeReasoningIssue(
+    resources,
+    draft.initialReasoning,
+    draft.rootGoal,
+    attachments.hasItems,
+  );
   const sendLabel = restoringDraft
-    ? '正在恢复草稿'
+    ? t('正在恢复草稿')
     : busy
-      ? '正在发送消息'
+      ? t('正在发送消息')
       : pending
-        ? '核对并重试首次发送'
-        : '发送并开始';
+        ? t('核对并重试首次发送')
+        : draft.initialReasoning
+          ? t('开始推理')
+          : t('发送并开始');
   const textTooLarge = new TextEncoder().encode(draft.rootGoal.trim()).byteLength > 65536;
-  const constraintsValid =
-    draft.hardConstraints.filter((item) => item.trim()).length <= 32 &&
-    draft.hardConstraints.every((item) => item.trim().length <= 8192);
+  const constraintCount = draft.hardConstraints.filter((item) => item.trim()).length;
+  const constraintIssue =
+    constraintCount > 32
+      ? t('硬约束最多 32 条')
+      : draft.hardConstraints.some((item) => item.trim().length > 8192)
+        ? t('每条硬约束最多 8192 字符')
+        : '';
+  const modelReady = resources ? resourceReady(resources) : !!preset;
   const ready =
     pending ||
     (!busy &&
-      !!draft.rootGoal.trim() &&
-      (resources ? resourceReady(resources) : !!preset) &&
+      !savingModel &&
+      !reasoningIssue &&
+      (!!draft.rootGoal.trim() || attachments.selections.length > 0) &&
+      modelReady &&
       !textTooLarge &&
-      constraintsValid &&
+      !constraintIssue &&
       attachments.ready);
   return (
     <div className={'chat-workspace welcome-workspace' + (constraints ? ' has-dock' : '')}>
-      <section className="chat-main">
+      <section className="chat-main" {...drop.handlers}>
+        {drop.over && <AttachmentDropHint />}
         <div className="welcome-center">
           <WelcomeMark />
-          <h1>
+          <h1 title={project?.name}>
             {pending &&
             projectId &&
             (!project ||
               (projectRevision !== undefined && project.revision !== projectRevision)) ? (
-              '继续核对原提交的任务'
+              t('继续核对原提交的任务')
             ) : project ? (
               <>
-                我们应该在<span>{project.name}</span>中做些什么？
+                {t('我们应该在')}
+                <span>{project.name}</span>
+                {t('中做些什么？')}
               </>
             ) : (
               {
-                coding: '我们要构建什么？',
-                research: '今天，想探索什么问题？',
-                general: '有什么我可以帮你？',
+                coding: t('我们要构建什么？'),
+                research: t('今天，想探索什么问题？'),
+                general: t('有什么我可以帮你？'),
               }[newWorkMode(draft.mode)]
             )}
           </h1>
-          {!(resources ? resourceReady(resources) : preset) && !pending && (
-            <button className="text-button" onClick={openModelPools}>
-              先配置模型角色池 <span>↗</span>
+          {modelReady && !pending && (
+            <WelcomeShortcuts
+              attachments={attachments}
+              disabled={busy || restoringDraft}
+              constraints={constraints}
+              count={constraintCount}
+              toggleConstraints={() => setConstraints(!constraints)}
+            />
+          )}
+          {!modelReady && !pending && (
+            <button
+              className="text-button"
+              onClick={() =>
+                canChoose
+                  ? (needsRoles ? modePicker : picker).current?.click()
+                  : openSettings('models')
+              }
+            >
+              {needsRoles
+                ? t('配置 Ultra 协作模型')
+                : canChoose
+                  ? t('选择聊天模型')
+                  : resources?.connections.length
+                    ? t('为 API 添加模型')
+                    : t('接入模型 API')}{' '}
+              <Icon name="arrow-right" size={15} />
             </button>
           )}
         </div>
@@ -161,26 +257,23 @@ export function ChatWelcome({
                 onCreate={onCreateProject}
                 onManage={onManageProject}
               />
-              <span className="welcome-environment-chip has-tip">
-                <Icon name="monitor" size={17.5} />
-                此计算机
-                <span className="composer-tip" role="tooltip" aria-hidden="true">
-                  此计算机
-                </span>
-              </span>
               {project && (
                 <button
                   type="button"
                   className="welcome-environment-gear has-tip"
-                  aria-label="项目设置"
+                  aria-label={t('项目设置')}
                   onClick={() => onManageProject(project)}
                 >
                   <Icon name="gear" size={17.2} />
                   <span className="composer-tip" role="tooltip" aria-hidden="true">
-                    项目设置
+                    {t('项目设置')}
                   </span>
                 </button>
               )}
+              <span className="welcome-environment-chip">
+                <Icon name="monitor" size={16} />
+                {t('此计算机')}
+              </span>
             </div>
             <form
               className="chat-composer"
@@ -190,8 +283,18 @@ export function ChatWelcome({
                 if (ready) onSend();
               }}
             >
+              {resources && draft.initialReasoning && (
+                <WelcomeReasoning
+                  catalog={resources}
+                  selection={draft.initialReasoning}
+                  onChange={(initialReasoning) => onDraft({ ...draft, initialReasoning })}
+                  disabled={busy || pending}
+                  issue={reasoningIssue}
+                  openSettings={openSettings}
+                />
+              )}
               <label className="sr-only" htmlFor="root-goal">
-                任务目标
+                {t('任务目标')}
               </label>
               <AttachmentComposer
                 controller={attachments}
@@ -204,7 +307,13 @@ export function ChatWelcome({
                 readOnly={pending}
                 maxLength={32768}
                 onChange={(e) => onDraft({ ...draft, rootGoal: e.target.value })}
-                placeholder="随心输入"
+                placeholder={
+                  draft.initialReasoning
+                    ? t('要单独推理的具体问题')
+                    : project
+                      ? t('描述你想在项目中完成的任务')
+                      : t('输入任务，或拖入文件')
+                }
                 onKeyDown={(e) => {
                   if (shouldSubmitOnEnter(e)) {
                     e.preventDefault();
@@ -214,26 +323,28 @@ export function ChatWelcome({
               />
               <div className="composer-bottom">
                 <ComposerControls
+                  modelTriggerRef={picker}
+                  modeTriggerRef={modePicker}
                   connections={[] as ConnectionSummary[]}
                   model={
                     pending && resources && resources.revision !== pendingResourcesRevision
-                      ? '原提交模型'
+                      ? t('原提交模型')
                       : resources
                         ? resourceModelLabel(resources)
                         : (preset?.primary.modelBinding.model ??
-                          (pending ? '核对原提交模型…' : '选择模型'))
+                          (pending ? t('核对原提交模型…') : t('选择模型')))
                   }
                   {...(resources
                     ? {
                         resources,
-                        resourceDisabled: pending || busy,
+                        resourceDisabled: pending || busy || savingModel,
                         ...(onResourcePreferences ? { onResourcePreferences } : {}),
                       }
                     : {})}
                   presets={presets}
                   {...(preset ? { presetId: preset.id } : {})}
                   onSelectPreset={onPreset}
-                  onConfigureModel={openModelPools}
+                  onConfigureModel={() => openSettings('models')}
                   openSettings={openSettings}
                   {...(resources
                     ? { approvalMode: resources.preferences.approvalMode }
@@ -245,9 +356,6 @@ export function ChatWelcome({
                   onPermissionPreset={(next: SelectablePermissionPreset) =>
                     setPreferences({ defaultPermissionPreset: next })
                   }
-                  collaborationActive={
-                    resources?.preferences.extraReview ?? preset?.collaboration.kind === 'PAIRED'
-                  }
                   {...(resources?.preferences.strategy === 'ULTRA'
                     ? { clusterActive: 'ULTRA' as const }
                     : preset &&
@@ -255,100 +363,46 @@ export function ChatWelcome({
                           preset.collaboration.kind === 'ULTRA')
                       ? { clusterActive: preset.collaboration.kind }
                       : {})}
-                  onConfigureCollaboration={openModelPools}
                   onConfigureCluster={openModelPools}
                   ultraReady={ultra}
-                  additions={[
-                    ...(!pending
+                  additions={welcomeAdditions({
+                    pending,
+                    busy,
+                    attachments,
+                    draft,
+                    onDraft,
+                    project,
+                    onProject,
+                    onLibrary,
+                    ...(resources && { resources }),
+                    showConstraints: () => setConstraints(true),
+                  })}
+                  approvals={[
+                    ...(project
                       ? [
                           {
-                            label: '添加文件',
-                            description: 'PDF、UTF-8 文本、代码和数据',
-                            icon: 'paperclip' as const,
-                            action: attachments.addFiles,
-                          },
-                          {
-                            label: '从资料空间选择',
-                            description: '仅附加所选文档',
-                            icon: 'folder' as const,
-                            action: () => attachments.setPickerOpen(true),
-                          },
-                        ]
-                      : []),
-                    ...(!pending
-                      ? [
-                          {
-                            label: '项目与源文件夹',
-                            description: project ? '查看主要源与项目设置' : '导入主要文件夹',
+                            label: t('项目文件'),
+                            description: t('对话可直接修改选中的项目目录，并保留修改记录'),
                             icon: 'folder' as const,
                             action: onProject,
                           },
                         ]
                       : []),
                     {
-                      label: '资料空间',
-                      description: '导入、检索与绑定资料',
-                      icon: 'paperclip',
-                      action: onLibrary,
-                    },
-                    {
-                      label: '目标与硬约束',
-                      description: '随每轮重新构建的任务要求',
-                      icon: 'compose',
-                      action: () => setConstraints(true),
-                    },
-                  ]}
-                  approvals={[
-                    {
-                      label:
-                        pending && !preset
-                          ? '核对原提交权限'
-                          : (resources?.preferences.workspaceEdits ??
-                              preset?.permissions.workspaceEdits)
-                            ? '工作副本编辑已允许'
-                            : '项目只读',
-                      description:
-                        pending && !preset
-                          ? resources
-                            ? '正在核对原提交冻结的资源与权限'
-                            : '原提交的运行预设读取后显示权限范围'
-                          : (resources?.preferences.workspaceEdits ??
-                              preset?.permissions.workspaceEdits)
-                            ? '首发将直接在项目目录中修改，并保留可审查版本'
-                            : resources
-                              ? '新增修改权限需在角色池运行设置中明确确认'
-                              : '新增修改权限需在预设中明确确认',
-                      icon: 'shield',
-                      action: openModelPools,
-                    },
-                    {
-                      label: '运行设置',
+                      label: t('运行设置'),
                       description: preset
-                        ? `每次推进最多 ${preset.maxSteps} 轮`
+                        ? t('每次推进最多 {count} 轮', { count: preset.maxSteps })
                         : pending
                           ? resources
-                            ? '正在核对原提交冻结的资源配置'
-                            : '正在核对原提交的运行预设'
-                          : '选择运行方式并配置模型',
-                      icon: 'compose',
+                            ? t('正在核对原提交冻结的资源配置')
+                            : t('正在核对原提交的运行预设')
+                          : t('选择运行方式并配置模型'),
+                      icon: 'roles',
                       action: openModelPools,
                     },
                   ]}
                 />
-                <button
-                  type="button"
-                  className="composer-mic has-tip"
-                  aria-label="语音输入"
-                  onClick={() => {
-                    document.getElementById('root-goal')?.focus();
-                    setMicHint(true);
-                  }}
-                >
-                  <Icon name="mic" size={18} />
-                  <span className="composer-tip" role="tooltip" aria-hidden="true">
-                    语音输入
-                  </span>
-                </button>
+                <ChatDictationButton inputId="root-goal" disabled={pending} />
                 <button
                   type="submit"
                   className="composer-send"
@@ -356,29 +410,36 @@ export function ChatWelcome({
                   aria-label={sendLabel}
                   title={sendLabel}
                 >
-                  {busy ? <Icon name="clock" size={18} /> : <Icon name="arrow-up" size={20} />}
+                  {busy ? (
+                    <Icon name="hourglass" running size={18} />
+                  ) : (
+                    <Icon name="arrow-up" size={20} />
+                  )}
                 </button>
               </div>
             </form>
-            {micHint && (
+            {!pending && constraintIssue && (
               <p className="composer-feedback" role="status">
-                按 Win+H 使用系统听写，转写结果会进入输入框。
+                {constraintIssue}
+                <button type="button" className="text-button" onClick={() => setConstraints(true)}>
+                  {t('修改约束')}
+                </button>
               </p>
             )}
             {!pending && draft.mode === 'reasoning' && (
               <p className="composer-feedback" role="status">
-                这份旧草稿将作为 Horae 新任务发送，原文和硬约束保留。
+                {t('这份旧草稿将作为 Horae 新任务发送，原文和硬约束保留。')}
               </p>
             )}
             {(error || textTooLarge || pending) && (
               <p className="composer-feedback" role="status">
                 {error ||
                   (textTooLarge
-                    ? '消息超过 64 KiB，请缩短后发送。'
+                    ? t('消息超过 64 KiB，请缩短后发送。')
                     : pending
                       ? busy
                         ? sendLabel + '…'
-                        : '尚未确认首次发送，可以重试同一条消息。'
+                        : t('尚未确认首次发送，可以重试同一条消息。')
                       : '')}
               </p>
             )}
@@ -390,36 +451,139 @@ export function ChatWelcome({
                 onClick={onReturnToDraft}
               >
                 {projectRejected
-                  ? '返回草稿重新选择项目'
+                  ? t('返回草稿重新选择项目')
                   : resourceRejected
-                    ? '返回草稿重新选择模型'
-                    : '返回草稿核对附件'}
+                    ? t('返回草稿重新选择模型')
+                    : t('返回草稿核对附件')}
               </button>
             )}
           </div>
         </div>
       </section>
       {constraints && (
-        <DockPanel alignWithTitlebar title="目标与硬约束" onClose={() => setConstraints(false)}>
-          <p className="form-note">这些要求保存在任务契约中，每轮从外部权威状态重新构建。</p>
-          <label>
-            硬约束（每行一条）
-            <textarea
-              aria-label="硬约束（每行一条）"
-              value={draft.hardConstraints.join('\n')}
-              readOnly={pending}
-              rows={7}
-              maxLength={32768}
-              onChange={(e) => onDraft({ ...draft, hardConstraints: e.target.value.split('\n') })}
-            />
-          </label>
-          <p className="form-note">
-            {pending
-              ? '正在显示原提交的硬约束。核对完成前保持原提交内容。'
-              : '最多 32 条，每条最多 8192 字符。未发送的草稿不会进入模型上下文。'}
-          </p>
-        </DockPanel>
+        <GoalConstraints
+          {...{ draft, pending, constraintIssue, onDraft }}
+          onClose={() => setConstraints(false)}
+        />
       )}
     </div>
+  );
+}
+function welcomeAdditions({
+  pending,
+  busy,
+  attachments,
+  draft,
+  onDraft,
+  project,
+  onProject,
+  onLibrary,
+  resources,
+  showConstraints,
+}: Pick<
+  ChatWelcomeProps,
+  | 'pending'
+  | 'busy'
+  | 'attachments'
+  | 'draft'
+  | 'onDraft'
+  | 'project'
+  | 'onProject'
+  | 'onLibrary'
+  | 'resources'
+> & { showConstraints: () => void }): ComposerEntry[] {
+  const request = t('请先制定分步计划，等我确认后再执行。');
+  const planned = draft.rootGoal.includes(request)
+    ? draft.rootGoal
+    : [draft.rootGoal, request].filter(Boolean).join('\n');
+  return [
+    ...(!pending ? attachmentActions(attachments) : []),
+    {
+      label: t('目标与硬约束'),
+      description: t('随每轮重新构建的任务要求'),
+      icon: 'target',
+      action: showConstraints,
+    },
+    {
+      label: t('计划'),
+      description: t('在草稿中加入先制定计划的要求'),
+      icon: 'plan',
+      disabled: busy || pending || planned.length > 32768,
+      action: () => {
+        if (draft.rootGoal !== planned) onDraft({ ...draft, rootGoal: planned });
+        document.getElementById('root-goal')?.focus();
+      },
+    },
+    {
+      label: t('深入推理'),
+      description: t('选择独立求解或双助手讨论'),
+      icon: 'reasoning',
+      disabled: !resources || busy || pending,
+      dividerAfter: true,
+      action: () => {
+        onDraft({ ...draft, initialReasoning: draft.initialReasoning ?? { kind: 'SINGLE' } });
+        document.getElementById('root-goal')?.focus();
+      },
+    },
+    ...(!pending
+      ? [
+          {
+            label: t('项目与源文件夹'),
+            description: project ? t('查看主要源与项目设置') : t('导入主要文件夹'),
+            icon: 'folder' as const,
+            action: onProject,
+          },
+        ]
+      : []),
+    {
+      label: t('资料空间'),
+      description: t('导入、检索与绑定资料'),
+      icon: 'library',
+      action: onLibrary,
+    },
+  ];
+}
+
+function GoalConstraints({
+  draft,
+  pending,
+  constraintIssue,
+  onDraft,
+  onClose,
+}: Pick<ChatWelcomeProps, 'draft' | 'pending' | 'onDraft'> & {
+  constraintIssue: string;
+  onClose: () => void;
+}) {
+  return (
+    <DockPanel alignWithTitlebar title={t('目标与硬约束')} onClose={onClose}>
+      <p className="form-note">{t('每轮执行时，Horae 都会把这些要求与任务目标一起交给模型。')}</p>
+      <label>
+        {t('硬约束（每行一条）')}
+        <textarea
+          aria-label={t('硬约束（每行一条）')}
+          value={draft.hardConstraints.join('\n')}
+          readOnly={pending}
+          aria-invalid={!!constraintIssue}
+          rows={7}
+          maxLength={32768}
+          onChange={(e) => onDraft({ ...draft, hardConstraints: e.target.value.split('\n') })}
+        />
+      </label>
+      <p className="form-note">
+        {pending
+          ? t('正在显示原提交的硬约束。核对完成前保持原提交内容。')
+          : t('最多 32 条，每条最多 8192 字符。未发送的草稿不会进入模型上下文。')}
+      </p>
+      <label className="gm-draft">
+        <input
+          type="checkbox"
+          checked={!!draft.pauseGlobalMemory}
+          disabled={pending}
+          onChange={(e) => onDraft({ ...draft, pauseGlobalMemory: e.target.checked })}
+        />
+        {t('本次新对话不使用全局记忆')}
+      </label>
+      <p className="form-note">{t('从首条消息起停用。之后可在「资料与上下文」里恢复。')}</p>
+    </DockPanel>
   );
 }

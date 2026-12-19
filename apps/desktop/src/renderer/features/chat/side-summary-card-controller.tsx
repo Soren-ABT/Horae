@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import { useSideAgents } from './use-side-agents.js';
 import { useState } from 'react';
 import type { UserTaskView } from '../../../../../../packages/contracts/src/user-task.js';
@@ -27,23 +28,23 @@ export function useSideSummaryCardController({
   const completed = entries.filter((entry) => entry.group === 'completed');
   const stopped = entries.filter((entry) => entry.group === 'stopped');
   const counts = [
-    opened.length && `${opened.length} 已开启`,
-    completed.length && `${completed.length} 完成`,
-    stopped.length && `${stopped.length} 已终止`,
+    opened.length && t('{count} 已开启', { count: opened.length }),
+    completed.length && t('{count} 完成', { count: completed.length }),
+    stopped.length && t('{count} 已终止', { count: stopped.length }),
   ]
     .filter(Boolean)
     .join(' · ');
   const agentSummary = errors.length
-    ? '部分状态读取失败'
+    ? t('部分状态读取失败')
     : !complete
-      ? '正在读取…'
-      : counts || '没有已开启的子代理';
+      ? t('正在读取…')
+      : counts || t('没有已开启的子代理');
   const sources = sourceItems(task);
   const planLabel = cluster?.plan
     ? cluster.plan.strategy === 'ULTRA'
-      ? 'Ultra 计划'
-      : '协作计划'
-    : '单执行者计划';
+      ? t('Ultra 计划')
+      : t('协作计划')
+    : t('单执行者计划');
   return {
     task,
     onOpen,

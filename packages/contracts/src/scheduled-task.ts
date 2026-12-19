@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { IdentifierSchema, RevisionSchema, TimestampSchema } from './index.js';
 import { DomainModeSchema } from './modes.js';
+import { WebSearchProviderSchema, type WebSearchProvider } from './web-search.js';
 
 const Id = IdentifierSchema;
 const Text = z.string().max(32768);
@@ -109,10 +110,16 @@ export const ScheduledTemplateSchema = z.strictObject({
   projectRevision: RevisionSchema.optional(),
   hardConstraints: z.array(NamedTextSchema).max(32).optional(),
   permissionProfile: z.literal('RESTRICTED'),
+  webSearch: z.union([z.boolean(), WebSearchProviderSchema]).optional(),
   maxStepsPerRun: z.number().int().min(1).max(SCHEDULED_LIMITS.maxStepsPerRun),
   timeoutMs: z.number().int().min(SCHEDULED_LIMITS.minTimeoutMs).max(SCHEDULED_LIMITS.maxTimeoutMs),
 });
 export type ScheduledTemplate = z.infer<typeof ScheduledTemplateSchema>;
+
+export function scheduledSearchProvider(value: ScheduledTemplate['webSearch']): WebSearchProvider | null {
+  if (value === false) return null;
+  return value === true || value === undefined ? 'public' : value;
+}
 
 export const ScheduledRunStatusSchema = z.enum([
   'PENDING',
@@ -127,6 +134,10 @@ export const ScheduledRunStatusSchema = z.enum([
   'NOTIFIED',
 ]);
 export type ScheduledRunStatus = z.infer<typeof ScheduledRunStatusSchema>;
+
+export function needsScheduledInput(code: string | null | undefined): boolean {
+  return code === 'NEEDS_INPUT' || code === 'WEB_SEARCH_NOT_CONFIGURED';
+}
 
 export const ScheduledNoticeSchema = z.strictObject({
   scheduleId: Id,
@@ -239,6 +250,7 @@ export type CreateScheduledTaskInput = z.infer<typeof CreateScheduledTaskInputSc
 export const UpdateScheduledTaskInputSchema = z.strictObject({
   id: Id,
   ...Expected,
+  resumeAfterUpdate: z.literal(true).optional(),
   title: z.string().trim().min(1).max(512).optional(),
   instruction: z.string().trim().min(1).max(32_768).optional(),
   recurrence: ScheduledRecurrenceSchema.optional(),
@@ -262,7 +274,8 @@ export const RunScheduledTaskInputSchema = z.strictObject({
   id: Id,
   requestId: Id,
   missedRunId: Id.optional(),
-});
+  retryRunId: Id.optional(),
+}).refine((input) => !(input.missedRunId && input.retryRunId));
 export type RunScheduledTaskInput = z.infer<typeof RunScheduledTaskInputSchema>;
 
 export const DeleteScheduledTaskInputSchema = z.strictObject({

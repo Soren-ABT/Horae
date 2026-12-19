@@ -10,10 +10,10 @@ export interface UserRunMutationsPorts {
     | 'userSubmitMessage'
     | 'userStop'
     | 'userInboxResume'
+    | 'userInboxEditQueue'
     | 'userAppend'
     | 'userPause'
     | 'userResume'
-    | 'userReview'
     | 'userGet'
     | 'view'
   >;
@@ -38,15 +38,17 @@ export const UserRunMutations = {
     ports.engine.userSubmitMessage(input.input),
   'control.userStop': (ports: UserRunMutationsPorts, input: ControlMutationInput) =>
     ports.engine.userStop(input.input),
+  'control.userShutdown': (ports: UserRunMutationsPorts, input: ControlMutationInput) =>
+    ports.engine.userStop(input.input, true),
   'control.userInboxApply': (ports: UserRunMutationsPorts, input: ControlMutationInput) =>
     ports.engine.userInboxResume(input.input),
+  'control.userInboxEditQueue': (ports: UserRunMutationsPorts, input: ControlMutationInput) =>
+    ports.engine.userInboxEditQueue(input.input),
   'control.userAppend': (ports: UserRunMutationsPorts, input: ControlMutationInput) =>
     ports.engine.userAppend(input.input),
   'control.userPause': (ports: UserRunMutationsPorts, input: ControlMutationInput) =>
     ports.engine.userPause(input.input),
   'control.userResume': (ports: UserRunMutationsPorts, input: ControlMutationInput) =>
     ports.engine.userResume(input.input),
-  'control.userReview': (ports: UserRunMutationsPorts, input: ControlMutationInput) =>
-    ports.engine.userReview(input.input),
   'control.userReconcile': applyUserReconcile,
 };

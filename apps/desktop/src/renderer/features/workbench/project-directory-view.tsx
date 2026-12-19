@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import {
   createContext,
   useContext,
@@ -58,7 +59,7 @@ export function ProjectDirectoryTree({
     <>
       <WorkbenchFileTree
         files={page.files}
-        title="项目文件"
+        title={t('项目文件')}
         hasMore={page.hasMore}
         pending={page.pending || !page.started}
         onFilter={setFiltering}
@@ -77,7 +78,7 @@ export function ProjectDirectoryTree({
           disabled={page.pending}
           onClick={() => void directory.loadMore()}
         >
-          {page.pending ? '正在加载…' : page.error ? '重新读取目录' : '加载更多文件'}
+          {page.pending ? t('正在加载…') : page.error ? t('重新读取目录') : t('加载更多文件')}
         </button>
       )}
     </>

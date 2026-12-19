@@ -1,3 +1,5 @@
+import { fileIcon } from './file-icon.js';
+import { t } from './i18n.js';
 import type { Dispatch, SetStateAction } from 'react';
 import type { DesktopApi } from '../shared/types.js';
 import {
@@ -89,25 +91,25 @@ export class SearchQueryDriver {
           cursorVersion: 2,
           ...(domain === 'conversations' ? { includeArchived: true } : {}),
         });
-        if (result.realm !== domain) throw new Error('搜索结果分类不匹配，请重试。');
+        if (result.realm !== domain) throw new Error(t('搜索结果分类不匹配，请重试。'));
         ({ total, nextCursor, catalogHash } = result);
         items =
           result.realm === 'conversations'
             ? result.items.map((item) => ({
                 key: `conversation:${item.taskId}`,
                 label: item.title,
-                detail: [item.projectLabel ?? '', item.archived ? '已归档' : '']
+                detail: [item.projectLabel ?? '', item.archived ? t('已归档') : '']
                   .filter(Boolean)
                   .join(' · '),
-                icon: 'compose',
+                icon: 'message',
                 invoke: () => callbacks.current.onConversation(item),
               }))
             : result.items.map((item) => ({
                 key: `project:${item.id}`,
                 label: item.name,
                 detail: item.primaryRootLabel
-                  ? `${item.primaryRootLabel} · ${item.hasSnapshot ? '已导入主要源' : '仅组织引用'}`
-                  : '尚无主要源',
+                  ? `${item.primaryRootLabel} · ${item.hasSnapshot ? t('已导入主要源') : t('仅组织引用')}`
+                  : t('尚无主要源'),
                 icon: 'folder',
                 invoke: () => callbacks.current.onProject(item),
               }));
@@ -121,7 +123,7 @@ export class SearchQueryDriver {
           key: `knowledge:${item.generationHash}:${item.id}`,
           label: item.path,
           detail: `${item.collectionLabel} · ${bytes(item.size)}`,
-          icon: 'paperclip',
+          icon: fileIcon(item.path, item.mediaType),
           invoke: () => callbacks.current.onKnowledge(item),
         }));
       } else {
@@ -133,13 +135,14 @@ export class SearchQueryDriver {
         items = result.items.map((item) => ({
           key: `file:${item.path}:${item.artifactHash}`,
           label: item.path,
-          detail: `已登记项目快照 · ${bytes(item.size)}`,
-          icon: 'folder',
+          detail: t('已登记项目快照 · {size}', { size: bytes(item.size) }),
+          icon: fileIcon(item.path),
           invoke: () => callbacks.current.onFile(item, scope!),
         }));
       }
       if (!valid()) return;
-      if (cursor && cursor.catalogHash !== catalogHash) throw new Error('目录已变化，请重新搜索。');
+      if (cursor && cursor.catalogHash !== catalogHash)
+        throw new Error(t('目录已变化，请重新搜索。'));
       setState((old) => {
         const next = old.key === requestKey ? old.groups : emptyGroups();
         return {
@@ -224,7 +227,7 @@ export class SearchQueryDriver {
         result.items.some((item) => item.source.taskId !== messageTaskId) ||
         (cursor && result.catalogHash !== previous.page?.catalogHash)
       )
-        throw new Error('对话搜索来源已变化，请从头重新搜索。');
+        throw new Error(t('对话搜索来源已变化，请从头重新搜索。'));
       const items: ResultRow[] = result.items.map((item) => ({
         key:
           item.source.kind === 'ROOT_GOAL'
@@ -232,15 +235,21 @@ export class SearchQueryDriver {
             : `message:${item.source.messageId}:${item.source.artifactHash}`,
         label:
           item.source.kind === 'ROOT_GOAL'
-            ? '初始目标'
-            : `${item.role === 'user' ? '用户' : '助手'}消息 · #${item.source.sequence}`,
-        detail: `${item.historicalAtStart ? '历史正文' : '当前版本正文'}（按搜索开始时） · ${bytes(item.size)}`,
+            ? t('初始目标')
+            : t('{role}消息 · #{sequence}', {
+                role: item.role === 'user' ? t('用户') : t('助手'),
+                sequence: item.source.sequence,
+              }),
+        detail: t('{version}（按搜索开始时） · {size}', {
+          version: item.historicalAtStart ? t('历史正文') : t('当前版本正文'),
+          size: bytes(item.size),
+        }),
         excerpt: {
           text: item.excerpt,
           start: item.matchStart - item.excerptStart,
           end: item.matchEnd - item.excerptStart,
         },
-        icon: 'compose',
+        icon: 'message',
         invoke: () => callbacks.current.onMessage(item),
       }));
       setMessageState({

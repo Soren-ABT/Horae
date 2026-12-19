@@ -1,3 +1,4 @@
+import { locale, t } from './i18n.js';
 import { useEffect, useRef, useState } from 'react';
 import type { KnowledgeSummary } from '../../../../packages/contracts/src/knowledge.js';
 import type {
@@ -47,7 +48,7 @@ export function UserKnowledge({
       setPending(null);
     });
   return (
-    <section className="execution-card knowledge-card" aria-label="本地资料库">
+    <section className="execution-card knowledge-card" aria-label={t('本地资料库')}>
       <details
         className="execution-disclosure"
         open={expanded}
@@ -55,25 +56,26 @@ export function UserKnowledge({
       >
         <summary className="execution-summary">
           <div className="execution-summary-copy">
-            <span className="eyebrow">知识库 · 本地只读</span>
-            <h2>{shown?.label ?? '本地资料库'}</h2>
+            <span className="eyebrow">{t('知识库 · 本地只读')}</span>
+            <h2>{shown?.label ?? t('本地资料库')}</h2>
           </div>
           <div className="execution-summary-state">
             <span className="status neutral">
               {pending
-                ? '待绑定'
+                ? t('待绑定')
                 : active
-                  ? '读取已授权'
+                  ? t('读取已授权')
                   : grant?.state === 'REVOKED'
-                    ? '权限已撤销'
+                    ? t('权限已撤销')
                     : closed && grant
-                      ? '任务已结束'
-                      : '未绑定'}
+                      ? t('任务已结束')
+                      : t('未绑定')}
             </span>
             <span className="execution-summary-meta">
               {shown
-                ? `${shown.documentCount} 篇资料${shown.partial ? ' · 部分导入' : ''}`
-                : '文本、Markdown 与 PDF'}
+                ? t('{count} 篇资料', { count: shown.documentCount }) +
+                  (shown.partial ? t(' · 部分导入') : '')
+                : t('文本、Markdown 与 PDF')}
             </span>
           </div>
           <span className="execution-chevron" aria-hidden="true">
@@ -82,60 +84,39 @@ export function UserKnowledge({
         </summary>
         <div className="execution-details">
           <p className="project-note">
-            独立于代码项目，供当前任务搜索与读取本地资料。支持 UTF-8 文本、Markdown 与 PDF
-            提取文本；不包含 OCR，也不会自动联网补充资料。
+            {t(
+              '独立于代码项目，供当前任务搜索与读取本地资料。支持 UTF-8 文本、Markdown 与 PDF 提取文本；不包含 OCR，也不会自动联网补充资料。',
+            )}
           </p>
           {shown && (
             <>
               <dl className="project-facts">
                 <div>
-                  <dt>已保存</dt>
+                  <dt>{t('已保存')}</dt>
                   <dd>
-                    {shown.documentCount} 篇 · {projectBytes(shown.totalBytes)}
+                    {t('{count} 篇', { count: shown.documentCount })} ·{' '}
+                    {projectBytes(shown.totalBytes)}
                   </dd>
                 </div>
                 <div>
-                  <dt>导入范围</dt>
+                  <dt>{t('导入范围')}</dt>
                   <dd>
-                    {shown.partial ? '部分导入' : '已完成规则范围内导入'} · 排除{' '}
-                    {shown.excludedCount} 项
+                    {shown.partial ? t('部分导入') : t('已完成规则范围内导入')} ·{' '}
+                    {t('排除 {count} 项', { count: shown.excludedCount })}
                   </dd>
                 </div>
                 <div>
-                  <dt>读取权限</dt>
+                  <dt>{t('读取权限')}</dt>
                   <dd>
                     {pending
-                      ? '此资料库尚未绑定，不授予模型访问'
+                      ? t('此资料库尚未绑定，不授予模型访问')
                       : active
-                        ? '仅搜索与分页读取已保存资料'
-                        : '当前无资料读取权限'}
+                        ? t('仅搜索与分页读取已保存资料')
+                        : t('当前无资料读取权限')}
                   </dd>
                 </div>
               </dl>
-              <details className="project-identity">
-                <summary>资料版本与来源</summary>
-                <dl className="project-facts">
-                  <div>
-                    <dt>集合</dt>
-                    <dd>{shown.id}</dd>
-                  </div>
-                  <div>
-                    <dt>资料版本</dt>
-                    <dd>{shown.generationHash}</dd>
-                  </div>
-                  <div>
-                    <dt>创建</dt>
-                    <dd>{new Date(shown.createdAt).toLocaleString('zh-CN')}</dd>
-                  </div>
-                  <div>
-                    <dt>来源</dt>
-                    <dd>用户本机导入 · 原件与资料版本分别保存</dd>
-                  </div>
-                </dl>
-                <p className="project-note">
-                  原目录的后续修改不会自动同步；检索命中是来源线索，不能代替证据检查。
-                </p>
-              </details>
+              <KnowledgeIdentity shown={shown} />
               <KnowledgeDocuments
                 key={shown.generationHash}
                 summary={shown}
@@ -159,10 +140,10 @@ export function UserKnowledge({
                   disabled={!!busy || !task.allowedActions.bindKnowledge}
                   onClick={() => bind(pending)}
                 >
-                  绑定此只读资料库
+                  {t('绑定此只读资料库')}
                 </button>
                 <button className="text-button" disabled={!!busy} onClick={() => setPending(null)}>
-                  取消本次选择
+                  {t('取消本次选择')}
                 </button>
               </>
             ) : (
@@ -174,14 +155,14 @@ export function UserKnowledge({
                   aria-expanded={choosing}
                   onClick={() => setChoosing((value) => !value)}
                 >
-                  {shown ? '选择其他资料库' : '选择已导入资料库'}
+                  {shown ? t('选择其他资料库') : t('选择已导入资料库')}
                 </button>
                 <button
                   className="text-button"
                   disabled={!!busy || !task.allowedActions.bindKnowledge}
                   onClick={importFolder}
                 >
-                  导入资料文件夹
+                  {t('导入资料文件夹')}
                 </button>
                 {shown && grant?.state === 'REVOKED' && (
                   <button
@@ -189,7 +170,7 @@ export function UserKnowledge({
                     disabled={!!busy || !task.allowedActions.bindKnowledge}
                     onClick={() => bind(shown)}
                   >
-                    重新绑定此资料库
+                    {t('重新绑定此资料库')}
                   </button>
                 )}
                 {grant?.state === 'ACTIVE' && (
@@ -206,7 +187,7 @@ export function UserKnowledge({
                       )
                     }
                   >
-                    撤销资料访问
+                    {t('撤销资料访问')}
                   </button>
                 )}
               </>
@@ -234,11 +215,12 @@ export function UserKnowledge({
             }}
           />
           <p className="project-note project-disclosure">
-            导入只保存到本机，不调用模型。绑定后，在你授权模型推进时，获准检索、读取的内容和来源信息会发送至所选模型
-            API。
+            {t(
+              '导入只保存到本机，不调用模型。绑定后，在你授权模型推进时，获准检索、读取的内容和来源信息会发送至所选模型 API。',
+            )}
           </p>
           <p className="project-note">
-            绑定或撤销会更新任务输入并停止旧推进。撤销阻止后续读取；已发送的内容无法撤回。
+            {t('绑定或撤销会更新任务输入并停止旧推进。撤销阻止后续读取；已发送的内容无法撤回。')}
           </p>
         </div>
       </details>
@@ -271,7 +253,8 @@ function KnowledgeCollectionPicker({
         if (active) setPage(result);
       })
       .catch((failure: unknown) => {
-        if (active) setError(failure instanceof Error ? failure.message : '暂时无法读取资料库。');
+        if (active)
+          setError(failure instanceof Error ? failure.message : t('暂时无法读取资料库。'));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -283,7 +266,7 @@ function KnowledgeCollectionPicker({
   return (
     <section
       className="knowledge-collection-picker"
-      aria-label="选择已导入资料库"
+      aria-label={t('选择已导入资料库')}
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
         event.preventDefault();
@@ -292,22 +275,22 @@ function KnowledgeCollectionPicker({
       }}
     >
       <div className="project-pagination">
-        <span>选择后仍需明确绑定，不会自动开始任务。</span>
+        <span>{t('选择后仍需明确绑定，不会自动开始任务。')}</span>
         <button className="text-button" onClick={onClose}>
-          关闭资料库选择
+          {t('关闭资料库选择')}
         </button>
       </div>
-      {loading && <p role="status">正在读取已导入资料库…</p>}
+      {loading && <p role="status">{t('正在读取已导入资料库…')}</p>}
       {error && (
         <p role="alert">
           {error}{' '}
           <button className="text-button" onClick={() => setRetry((value) => value + 1)}>
-            重新读取
+            {t('重新读取')}
           </button>
         </p>
       )}
       {!loading && !error && page?.total === 0 && (
-        <p>还没有已导入资料库。可以先导入资料文件夹或 PDF。</p>
+        <p>{t('还没有已导入资料库。可以先导入资料文件夹或 PDF。')}</p>
       )}
       {page && (
         <>
@@ -322,8 +305,9 @@ function KnowledgeCollectionPicker({
                   {summary.label}
                 </button>
                 <small>
-                  {summary.documentCount} 篇 · {summary.partial ? '部分导入' : '已导入'} ·{' '}
-                  {new Date(summary.createdAt).toLocaleString('zh-CN')}
+                  {t('{count} 篇', { count: summary.documentCount })} ·{' '}
+                  {summary.partial ? t('部分导入') : t('已导入')} ·{' '}
+                  {new Date(summary.createdAt).toLocaleString(locale())}
                 </small>
               </li>
             ))}
@@ -334,15 +318,15 @@ function KnowledgeCollectionPicker({
               disabled={loading || offset === 0}
               onClick={() => setOffset(Math.max(0, offset - 20))}
             >
-              上一批资料库
+              {t('上一批资料库')}
             </button>
-            <span>{page.total} 个资料库</span>
+            <span>{t('{count} 个资料库', { count: page.total })}</span>
             <button
               className="text-button"
               disabled={loading || page.nextOffset === null}
               onClick={() => setOffset(page.nextOffset!)}
             >
-              下一批资料库
+              {t('下一批资料库')}
             </button>
           </div>
         </>
@@ -402,10 +386,10 @@ export function KnowledgeDocuments({
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary>查看已保存资料</summary>
+      <summary>{t('查看已保存资料')}</summary>
       {loading && (
         <p className="project-note" role="status">
-          正在读取资料清单…
+          {t('正在读取资料清单…')}
         </p>
       )}
       {error && (
@@ -429,12 +413,12 @@ export function KnowledgeDocuments({
                   </small>
                   <button
                     className="text-button"
-                    aria-label={`查看资料 ${document.path}`}
+                    aria-label={t('查看资料 {path}', { path: document.path })}
                     onClick={(event) => {
                       setOpened({ document, trigger: event.currentTarget });
                     }}
                   >
-                    查看
+                    {t('查看')}
                   </button>
                 </div>
               </li>
@@ -446,15 +430,15 @@ export function KnowledgeDocuments({
               disabled={loading || !afterDocumentId}
               onClick={() => setAfter(undefined)}
             >
-              回到首批资料
+              {t('回到首批资料')}
             </button>
-            <span>每页最多 50 篇</span>
+            <span>{t('每页最多 50 篇')}</span>
             <button
               className="text-button"
               disabled={loading || !page.hasMore || !page.nextAfterDocumentId}
               onClick={() => setAfter(page.nextAfterDocumentId ?? undefined)}
             >
-              后 50 篇 →
+              {t('后 50 篇 →')}
             </button>
           </div>
         </>
@@ -469,6 +453,35 @@ export function KnowledgeDocuments({
           onClose={() => setOpened(null)}
         />
       )}
+    </details>
+  );
+}
+
+function KnowledgeIdentity({ shown }: { shown: KnowledgeSummary }) {
+  return (
+    <details className="project-identity">
+      <summary>{t('资料版本与来源')}</summary>
+      <dl className="project-facts">
+        <div>
+          <dt>{t('集合')}</dt>
+          <dd>{shown.id}</dd>
+        </div>
+        <div>
+          <dt>{t('资料版本')}</dt>
+          <dd>{shown.generationHash}</dd>
+        </div>
+        <div>
+          <dt>{t('创建')}</dt>
+          <dd>{new Date(shown.createdAt).toLocaleString(locale())}</dd>
+        </div>
+        <div>
+          <dt>{t('来源')}</dt>
+          <dd>{t('用户本机导入 · 原件与资料版本分别保存')}</dd>
+        </div>
+      </dl>
+      <p className="project-note">
+        {t('原目录的后续修改不会自动同步；检索命中是来源线索，不能代替证据检查。')}
+      </p>
     </details>
   );
 }

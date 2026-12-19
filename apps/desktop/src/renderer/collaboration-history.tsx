@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { useEffect, useState } from 'react';
 import type { UserCollaborationStagesPage } from '../../../../packages/contracts/src/collaboration.js';
 import { collaborationPhaseLabels } from './presentation.js';
@@ -24,7 +25,7 @@ export function CollaborationHistory({
     let active = true;
     const value = generation.trim();
     if (value && (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value)))) {
-      setError('接续编号需要是正整数。');
+      setError(t('接续编号需要是正整数。'));
       setPage(null);
       setLoading(false);
       return;
@@ -57,10 +58,10 @@ export function CollaborationHistory({
     setPrevious([]);
   };
   return (
-    <section className="collaboration-full-history" aria-label="完整审阅阶段历史">
+    <section className="collaboration-full-history" aria-label={t('完整审阅阶段历史')}>
       <div className="collaboration-history-filters">
         <label>
-          配置范围
+          {t('配置范围')}
           <select
             value={scope}
             onChange={(event) => {
@@ -68,19 +69,19 @@ export function CollaborationHistory({
               reset();
             }}
           >
-            <option value="all">全部配置</option>
+            <option value="all">{t('全部配置')}</option>
             <option value="current" disabled={!currentPlanId}>
-              当前配置
+              {t('当前配置')}
             </option>
           </select>
         </label>
         <label>
-          接续编号（可选）
+          {t('接续编号（可选）')}
           <input
             type="number"
             min={1}
             value={generation}
-            placeholder="全部"
+            placeholder={t('全部')}
             onChange={(event) => {
               setGeneration(event.target.value);
               reset();
@@ -88,15 +89,17 @@ export function CollaborationHistory({
           />
         </label>
       </div>
-      {loading && <p role="status">正在读取阶段记录…</p>}
+      {loading && <p role="status">{t('正在读取阶段记录…')}</p>}
       {error && (
         <p role="alert" className="model-reason">
-          无法读取阶段历史：{error}
+          {t('无法读取阶段历史：{error}', { error })}
         </p>
       )}
       {page && !error && (
         <>
-          <p className="form-note">共 {page.total} 个阶段 · 按任务执行顺序排列</p>
+          <p className="form-note">
+            {t('共 {count} 个阶段 · 按任务执行顺序排列', { count: page.total })}
+          </p>
           {page.stages.length ? (
             <div className="collaboration-history">
               {page.stages.map((stage) => (
@@ -106,17 +109,18 @@ export function CollaborationHistory({
                   onClick={() => onArtifact(stage.stageArtifactHash)}
                 >
                   <span>
-                    #{stage.ordinal} {collaborationPhaseLabels[stage.phase]} · 第 {stage.round} 轮
+                    #{stage.ordinal} {t(collaborationPhaseLabels[stage.phase])} ·{' '}
+                    {t('第 {round} 轮', { round: stage.round })}
                   </span>
                   <small>
-                    {stage.planId === currentPlanId ? '当前配置' : '先前配置'} · 接续{' '}
-                    {stage.generation} · 查看原件 ↗
+                    {stage.planId === currentPlanId ? t('当前配置') : t('先前配置')} ·{' '}
+                    {t('接续 {generation} · 查看原件 ↗', { generation: stage.generation })}
                   </small>
                 </button>
               ))}
             </div>
           ) : (
-            <p className="form-note">此范围没有已提交的阶段记录。</p>
+            <p className="form-note">{t('此范围没有已提交的阶段记录。')}</p>
           )}
           <div className="collaboration-history-pages">
             <button
@@ -127,7 +131,7 @@ export function CollaborationHistory({
                 setPrevious((items) => items.slice(0, -1));
               }}
             >
-              上一页阶段
+              {t('上一页阶段')}
             </button>
             <button
               type="button"
@@ -139,7 +143,7 @@ export function CollaborationHistory({
                 }
               }}
             >
-              下一页阶段
+              {t('下一页阶段')}
             </button>
           </div>
         </>

@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { PanelReadOwner } from './panel-read-owner.js';
 import type { QueryPorts } from './reasoning-query-controller.js';
 import type { UserReasoningView } from '../../../../packages/contracts/src/reasoning-assist.js';
@@ -37,7 +38,8 @@ export function createReasoningQueryReader(ports: Ports) {
       ...(prior ? { knownDigest: prior.digest } : {}),
     });
     if (next.view) return { digest: next.digest, view: next.view };
-    if (!prior || prior.digest !== next.digest) throw new Error('推理详情版本已变化，请重新读取。');
+    if (!prior || prior.digest !== next.digest)
+      throw new Error(t('推理详情版本已变化，请重新读取。'));
     return prior;
   };
   const read = async () => {
@@ -88,12 +90,12 @@ export function createReasoningQueryReader(ports: Ports) {
       if (active && isSelected() && scope.current(token) && version === generation.current)
         setError(
           rejectedRef.current
-            ? '这次推理未创建。请核对问题和授权后重新确认。'
+            ? t('这次推理未创建。请核对问题和授权后重新确认。')
             : pendingRef.current
-              ? '推理提交仍待核对；读取状态不会自动重发请求。'
+              ? t('推理提交仍待核对；读取状态不会自动重发请求。')
               : e instanceof Error
                 ? e.message
-                : '推理状态读取失败。',
+                : t('推理状态读取失败。'),
         );
     }
   };

@@ -1,3 +1,7 @@
+import {selectForHandoff} from './resource-chat-snapshot.js';
+import { startInitialReasoning } from './initial-reasoning.js';
+import { resourceCatalogRevision } from './resource-catalog-read.js';
+import { initializeDesktopMemory } from './global-memory.js';
 import { HoraeError } from '../../contracts/src/index.js';
 import {
   CreateAndStartResourceTaskInputSchema,
@@ -41,12 +45,11 @@ export function prepareResourceTask(
   modelOnly = false,
 ): { view: TaskView; maxSteps: number } {
   const input = CreateAndStartResourceTaskInputSchema.parse(raw);
-  const overrides: Partial<ResourcePreferences> = {};
+  const overrides: Partial<ResourcePreferences> = { extraReview: false };
   for (const key of [
     'strategy',
     'executorPool',
     'pinnedModelEntryId',
-    'extraReview',
     'autoReasoning',
   ] as const)
     if (input[key] !== undefined) Object.assign(overrides, { [key]: input[key] });
@@ -62,6 +65,8 @@ export function prepareResourceTask(
   if (project && input.projectRevision !== undefined && project.revision !== input.projectRevision)
     throw new HoraeError('PROJECT_VERSION_CONFLICT', 'Selected project changed before submission');
   const snapshotId = project?.roots.find((root) => root.id === project.primaryRootId)?.snapshotId;
+  const workspaceEdits = !modelOnly && !!snapshotId &&
+    (input.enableProjectEdits || preferences.workspaceEdits);
   const primary = resources.route({
     taskId: input.taskId,
     scopeId: 'root',
@@ -83,19 +88,15 @@ export function prepareResourceTask(
       ...(snapshotId ? { projectSnapshotId: snapshotId } : {}),
     },
     modelOnly,
+    input.initialWebSearch,
   );
   approvals.ensure(input.taskId, preferences.approvalMode);
   if (input.attachments) view = engine.userAttachRoot(input.taskId, input.attachments);
-  /*
-   * Edits need a working copy. With the global preference on and no project
-   * selected, the chat still opens read-only instead of refusing to start: a
-   * missing working copy is not a reason to lose the conversation.
-   */
-  if (preferences.workspaceEdits && snapshotId)
-    view = engine.userEnableWorkspace({
-      taskId: input.taskId,
-      expectedRevision: view.task.revision,
-    });
+  if (workspaceEdits)
+    view = engine.userEnableWorkspace(
+      { taskId: input.taskId, expectedRevision: view.task.revision },
+      input.enableProjectEdits === true,
+    );
   if (preferences.strategy === 'ULTRA') {
     if (
       !snapshot.pools
@@ -112,10 +113,10 @@ export function prepareResourceTask(
         ? ['project.list', 'project.read', 'project.search']
         : [];
       if (input.attachments?.length) allowedTools.push('knowledge.search', 'knowledge.read');
-      if (preferences.workspaceEdits)
+      if (view.task.allowedCapabilities.includes('workspace.edit'))
         allowedTools.push('workspace.list', 'workspace.read', 'workspace.search', 'workspace.edit');
       // V2 '.' is the already-authorized immutable task working copy, never a host directory.
-      const writePaths = preferences.workspaceEdits ? ['.'] : [];
+      const writePaths = allowedTools.includes('workspace.edit') ? ['.'] : [];
       roles.push({
         id: role === 'LARGE_EXECUTOR' ? 'large-executor' : 'small-executor',
         label: role === 'LARGE_EXECUTOR' ? '大模型执行者' : '小模型执行者',
@@ -137,7 +138,7 @@ export function prepareResourceTask(
         version: 2,
         snapshotId: snapshot.artifactHash,
         commanderRouteId: primary.id,
-        extraReview: preferences.extraReview,
+        extraReview: false,
       },
       maxActive: preferences.limits.maxActive,
       maxScopes: preferences.limits.maxScopes,
@@ -150,23 +151,6 @@ export function prepareResourceTask(
       },
       reason: 'User selected resource-based Ultra for this task',
     });
-  } else if (preferences.extraReview) {
-    const reviewer = resources.route({
-      taskId: input.taskId,
-      scopeId: 'reviewer',
-      epoch: 1,
-      role: preferences.executorPool,
-    });
-    view = engine.userCollaborationConfigure(
-      {
-        taskId: input.taskId,
-        expectedRevision: view.task.revision,
-        reviewer: modelInput(reviewer.candidate.slot),
-        rounds: preferences.reviewRounds,
-        reason: 'User enabled additional review for the selected execution pool',
-      },
-      true,
-    );
   }
   const legacyAuto =
     !preferences.reasoning && preferences.strategy === 'ULTRA' && input.autoReasoning === true;
@@ -219,6 +203,11 @@ export function createAndStartResourceTask(
       'RUN_NOT_FOUND',
       'Resource task creation did not produce a run authorization',
     );
+  if (input.initialReasoning) {
+    if (purpose !== 'CONVERSATION') throw new HoraeError('ROLE_POOL_UNAVAILABLE', 'Conversation required');
+    startInitialReasoning(engine, resources, view, runId, input.initialReasoning, input.goal, prepared.maxSteps);
+    return { view: engine.view(input.taskId), runId };
+  }
   return { view, runId };
 }
 
@@ -235,16 +224,13 @@ export function decideResourceTaskOpen(
   try {
     return store.transaction(() => {
       const opened = createAndStartResourceTask(engine, navigation, input, approvals, resources);
-      if (input.initialMcpGrants?.length) {
-        const grants = new McpTaskGrants(store, owner, (id) => engine.view(id).task);
-        for (const grant of input.initialMcpGrants)
-          grants.change({
-            ...grant,
-            taskId: input.taskId,
-            expectedGrantRevision: null,
-            action: 'grant',
-          });
-      }
+      if (input.desktopMemory)
+        initializeDesktopMemory(store, input.taskId, input.desktopMemory === 'PAUSE');
+      new McpTaskGrants(store, owner, (id) => engine.view(id).task).initialize(
+        opened.view.task,
+        input.initialMcpGrants,
+        input.useDefaultMcp === true,
+      );
       return opened;
     });
   } catch (error) {
@@ -356,12 +342,12 @@ export function handoffTaskModelResources(
   engine: Engine,
   resources: ModelResourceAuthority,
   raw: unknown,
-): { view: TaskView; snapshot: TaskResourceSnapshot } {
+): { view: TaskView; snapshot: TaskResourceSnapshot | null } {
   const input = TaskResourceHandoffInputSchema.parse(raw);
   return store.transaction(() => {
-    const current = engine.userGet({ taskId: input.taskId, limit: 1 }),
-      snapshot = resources.snapshot(input.taskId);
-    if (!current || !snapshot)
+    const current = engine.userGet({ taskId: input.taskId, limit: 1 });
+    let snapshot = resources.snapshot(input.taskId);
+    if (!current || (!snapshot && !current.forkModel))
       throw new HoraeError(
         'RESOURCE_SNAPSHOT_REQUIRED',
         'A resource handoff requires the original task snapshot',
@@ -401,26 +387,25 @@ export function handoffTaskModelResources(
         'CLUSTER_WORK_UNRESOLVED',
         'Finish or explicitly close all execution scopes before root handoff',
       );
-    if (
-      current.reasoningAdvisories.some((advisory) => advisory.status === 'PENDING') ||
-      store
-        .listRecords<{ taskId: string; state: string }>('reasoning-work-unit')
-        .some(
-          (unit) =>
-            unit.taskId === task.id &&
-            !['RETURNED', 'CANCELLED', 'FAILED', 'STALE'].includes(unit.state),
-        )
-    )
-      throw new HoraeError('REASONING_ACTIVE', 'Dispose active reasoning before root handoff');
+    requireIdleReasoning(store, current);
+    if (!snapshot) return switchForkModel(store, resources, engine, current, input, oldPlan);
     const policy = engine.userReasoningPolicyGet({ taskId: task.id }).policy;
-    const route = resources.route({
-      taskId: task.id,
-      scopeId: 'root',
-      epoch: current.root.modelBinding.revision + 1,
-      role:
-        snapshot.preferences.strategy === 'ULTRA' ? 'COMMANDER' : snapshot.preferences.executorPool,
-      pinnedModelEntryId: input.modelEntryId,
-    });
+    const previousSnapshotHash = snapshot.artifactHash;
+    if (input.expectedResourcesRevision !== undefined)
+      snapshot = selectForHandoff(store, artifacts, resources, snapshot, input.modelEntryId, input.expectedResourcesRevision);
+    // Handoff binds the next model. Request release checks account capacity when a call starts.
+    const routeOptions = { checkAccountCapacity: false };
+    const route = resources.route(
+      {
+        taskId: task.id,
+        scopeId: 'root',
+        epoch: current.root.modelBinding.revision + 1,
+        role:
+          snapshot.preferences.strategy === 'ULTRA' ? 'COMMANDER' : snapshot.preferences.executorPool,
+        pinnedModelEntryId: input.modelEntryId,
+      },
+      routeOptions,
+    );
     const archiveHash = artifacts.put(
       canonicalJson({
         version: 2,
@@ -428,7 +413,7 @@ export function handoffTaskModelResources(
         root: current.root,
         plan: oldPlan,
         scopes: cluster.scopes,
-        resourceSnapshotHash: snapshot.artifactHash,
+        resourceSnapshotHash: previousSnapshotHash,
         previousHandoff: current.handoff,
         reason: input.reason,
         routeDecisionId: route.id,
@@ -464,7 +449,7 @@ export function handoffTaskModelResources(
         taskId: task.id,
         expectedRevision: view.task.revision,
         strategy: 'ULTRA',
-        resourcePolicy: { ...oldPlan.resourcePolicy, commanderRouteId: route.id },
+        resourcePolicy: { ...oldPlan.resourcePolicy, commanderRouteId: route.id, extraReview: false },
         roles,
         maxActive: oldPlan.maxActive,
         maxScopes: oldPlan.maxScopes,
@@ -474,23 +459,6 @@ export function handoffTaskModelResources(
         protectedRootTurns: oldPlan.protectedRootTurns,
         reason: input.reason,
       });
-    } else if (snapshot.preferences.extraReview) {
-      const reviewer = resources.route({
-        taskId: task.id,
-        scopeId: 'reviewer',
-        epoch: route.epoch,
-        role: snapshot.preferences.executorPool,
-      });
-      view = engine.userCollaborationConfigure(
-        {
-          taskId: task.id,
-          expectedRevision: view.task.revision,
-          reviewer: modelInput(reviewer.candidate.slot),
-          rounds: snapshot.preferences.reviewRounds,
-          reason: input.reason,
-        },
-        true,
-      );
     }
     view = engine.userReasoningPolicyConfigure({
       taskId: task.id,
@@ -517,4 +485,39 @@ export function handoffTaskModelResources(
     });
     return { view, snapshot };
   });
+}
+
+function switchForkModel(
+  store: Store, resources: ModelResourceAuthority, engine: Engine,
+  current: NonNullable<ReturnType<Engine['userGet']>>,
+  input: z.infer<typeof TaskResourceHandoffInputSchema>, plan: ClusterPlan | null,
+) {
+  const task = current.view.task;
+  if (!current.forkModel || plan || current.collaboration || (input.mode && input.mode !== task.mode))
+    throw new HoraeError('RESOURCE_SNAPSHOT_REQUIRED', 'Only a single-model fork can switch directly');
+  if (resourceCatalogRevision(store) !== input.expectedResourcesRevision)
+    throw new HoraeError('RESOURCE_VERSION_CONFLICT', 'Model catalog changed');
+  const candidate = resources.materialize(input.modelEntryId);
+  if (!resources.available(candidate))
+    throw new HoraeError('MODEL_ENTRY_UNAVAILABLE', 'Selected chat model is unavailable');
+  const view = engine.userMigrate({
+    taskId: task.id, expectedRevision: task.revision, mode: task.mode,
+    ...modelInput(candidate.slot), reason: input.reason,
+  });
+  return { view, snapshot: null };
+}
+
+function requireIdleReasoning(store:Store,current:NonNullable<ReturnType<Engine['userGet']>>) {
+  const task = current.view.task;
+    if (
+      current.reasoningAdvisories.some((advisory) => advisory.status === 'PENDING') ||
+      store
+        .listRecords<{ taskId: string; state: string }>('reasoning-work-unit')
+        .some(
+          (unit) =>
+            unit.taskId === task.id &&
+            !['RETURNED', 'CANCELLED', 'FAILED', 'STALE'].includes(unit.state),
+        )
+    )
+      throw new HoraeError('REASONING_ACTIVE', 'Dispose active reasoning before root handoff');
 }

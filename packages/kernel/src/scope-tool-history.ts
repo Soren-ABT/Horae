@@ -2,7 +2,8 @@ import { canonicalJson, HoraeError } from '../../contracts/src/index.js';
 import type { UserToolRequest, WorkProposal } from '../../contracts/src/user-task.js';
 import type { ClusterScope, ClusterTurn } from '../../contracts/src/cluster.js';
 import type { KnowledgeBinding } from '../../contracts/src/knowledge.js';
-import type { Store } from '../../storage/src/index.js';
+import type { RuntimeContextView } from '../../contracts/src/context-runtime.js';
+import type { ArtifactStore, Store } from '../../storage/src/index.js';
 
 export interface ScopeToolResult {
   authorizationVersion?: number;
@@ -161,25 +162,118 @@ export function orderedScopeToolResults(store: Store, scopeId: string): ScopeToo
     });
 }
 
-function sameUnknownGroup(a: ScopeToolResult, b: ScopeToolResult): boolean {
-  return (
-    a.resultSequence === undefined &&
-    b.resultSequence === undefined &&
-    epoch(a) === epoch(b) &&
-    a.turn === b.turn
-  );
+function sameBatch(a: ScopeToolResult, b: ScopeToolResult): boolean {
+  return epoch(a) === epoch(b) && a.turn === b.turn;
 }
 
-export function scopeToolWindow(store: Store, scopeId: string, limit = 8) {
-  const ordered = orderedScopeToolResults(store, scopeId);
+export function scopeToolWindow(
+  store: Store,
+  scopeId: string,
+  limit = 8,
+  visible: (result: ScopeToolResult) => boolean = () => true,
+) {
+  const ordered = orderedScopeToolResults(store, scopeId).filter(visible);
   let start = Math.max(0, ordered.length - limit);
-  while (start > 0 && sameUnknownGroup(ordered[start - 1]!, ordered[start]!)) start--;
+  // Each issued batch is an indivisible group, including legacy ties without a sequence.
+  while (start > 0 && start < ordered.length && sameBatch(ordered[start - 1]!, ordered[start]!))
+    start--;
   const calls = ordered.filter((result) => result.call !== undefined);
   const last = calls.at(-1);
   const lastCalls = last
-    ? calls
-        .filter((result) => result === last || sameUnknownGroup(result, last))
-        .map((result) => result.call!)
+    ? calls.filter((result) => sameBatch(result, last)).map((result) => result.call!)
     : [];
   return { ordered, recent: ordered.slice(start), lastCalls };
+}
+
+function deliveredResults(store: Store, artifacts: ArtifactStore, turn: ClusterTurn) {
+  // Prefer the runtime disclosure ledger over reparsing several large packets per step.
+  const view =
+    turn.operationId &&
+    store.getRecord<RuntimeContextView>('runtime-context-view', turn.operationId);
+  if (view && view.ownSources) {
+    if (
+      view.taskId !== turn.taskId ||
+      view.scopeId !== turn.scopeId ||
+      view.turnId !== turn.id ||
+      view.contextArtifactHash !== turn.contextArtifactHash ||
+      view.authorizationVersion !== turn.authorizationVersion ||
+      view.inputVersion !== turn.inputVersion ||
+      view.contractVersion !== turn.contractVersion
+    )
+      return new Set<string>();
+    return new Set(
+      view.ownSources
+        .filter(
+          (s) =>
+            s.kind === 'tool' &&
+            s.exposure === 'CONTENT' &&
+            s.offsetBytes === 0 &&
+            s.contentHash === s.artifactHash,
+        )
+        .map((s) => canonicalJson([s.id, s.artifactHash])),
+    );
+  }
+  const { packet } = JSON.parse(artifacts.read(turn.contextArtifactHash).toString('utf8'));
+  if (
+    packet?.taskId !== turn.taskId ||
+    packet.planId !== turn.planId ||
+    packet.scopeId !== turn.scopeId ||
+    packet.scopeEpoch !== turn.scopeEpoch ||
+    packet.authorizationVersion !== turn.authorizationVersion ||
+    packet.inputVersion !== turn.inputVersion ||
+    packet.contractVersion !== turn.contractVersion ||
+    !Array.isArray(packet.toolResults)
+  )
+    return new Set<string>();
+  return new Set<string>(
+    packet.toolResults.map((row: { requestId?: string; artifactHash: string }) =>
+      canonicalJson([row.requestId ?? row.artifactHash, row.artifactHash]),
+    ),
+  );
+}
+
+/** Retire a whole batch only after a later settled worker actually received its results.
+ * A directory entry, a failed dispatch or another worker's view is not disclosure. */
+export function disclosedToolCuts(
+  store: Store,
+  artifacts: ArtifactStore,
+  scope: ClusterScope,
+  recent: ScopeToolResult[],
+) {
+  const cuts: number[] = [];
+  if (recent.length < 2) return cuts;
+  const completed = store
+    .recordsForTask<ClusterTurn>('cluster-turn', scope.taskId)
+    .filter(
+      (t) =>
+        t.scopeId === scope.id &&
+        t.planId === scope.planId &&
+        t.observed &&
+        t.status === 'SETTLED' &&
+        t.scopeEpoch === scope.epoch &&
+        t.responseArtifactHash,
+    )
+    .sort((a, b) => a.ordinal - b.ordinal);
+  const delivered = new Map<string, Set<string>>();
+  for (let i = 0; i < recent.length - 1; i++) {
+    const receipt = recent[i]!;
+    if (epoch(receipt) !== scope.epoch) break;
+    const next = completed.find(
+      (t) =>
+        t.ordinal > receipt.turn &&
+        t.authorizationVersion === receipt.authorizationVersion &&
+        t.inputVersion === receipt.inputVersion &&
+        t.contractVersion === receipt.contractVersion,
+    );
+    if (!next) break;
+    if (!delivered.has(next.id)) delivered.set(next.id, deliveredResults(store, artifacts, next));
+    if (
+      !delivered
+        .get(next.id)!
+        .has(canonicalJson([receipt.requestId ?? receipt.artifactHash, receipt.artifactHash]))
+    )
+      break;
+    if (!sameBatch(receipt, recent[i + 1]!)) cuts.push(i + 1);
+  }
+  return cuts;
 }

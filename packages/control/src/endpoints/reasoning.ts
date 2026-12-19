@@ -5,7 +5,6 @@ import {
   ListUserReasoningInputSchema,
   ControlUserReasoningInputSchema,
   reasoningAnswerReceipt,
-  CheckUserReasoningInputSchema,
   HandoffUserReasoningInputSchema,
   AdoptUserReasoningInputSchema,
   type UserReasoningView,
@@ -96,7 +95,6 @@ async function handleStartUserReasoning(
   method:
     | 'desktop.startUserReasoning'
     | 'desktop.controlUserReasoning'
-    | 'desktop.checkUserReasoning'
     | 'desktop.handoffUserReasoning'
     | 'desktop.adoptUserReasoning',
   raw: unknown,
@@ -107,11 +105,9 @@ async function handleStartUserReasoning(
       ? StartUserReasoningInputSchema.parse(raw)
       : method === 'desktop.controlUserReasoning'
         ? ControlUserReasoningInputSchema.parse(raw)
-        : method === 'desktop.checkUserReasoning'
-          ? CheckUserReasoningInputSchema.parse(raw)
-          : method === 'desktop.handoffUserReasoning'
-            ? HandoffUserReasoningInputSchema.parse(raw)
-            : AdoptUserReasoningInputSchema.parse(raw);
+        : method === 'desktop.handoffUserReasoning'
+          ? HandoffUserReasoningInputSchema.parse(raw)
+          : AdoptUserReasoningInputSchema.parse(raw);
   if (
     method === 'desktop.startUserReasoning' ||
     (method === 'desktop.controlUserReasoning' &&
@@ -154,7 +150,6 @@ async function handleStartUserReasoning(
   const kind = {
     'desktop.startUserReasoning': 'control.userReasoningStart',
     'desktop.controlUserReasoning': 'control.userReasoningControl',
-    'desktop.checkUserReasoning': 'control.userReasoningCheck',
     'desktop.handoffUserReasoning': 'control.userReasoningHandoff',
     'desktop.adoptUserReasoning': 'control.userReasoningAdopt',
   }[method];
@@ -213,11 +208,6 @@ export const ReasoningEndpoints = {
     raw: unknown,
     identity: Identity | undefined,
   ) => handleStartUserReasoning(ports, 'desktop.controlUserReasoning', raw, identity),
-  'desktop.checkUserReasoning': (
-    ports: ReasoningPorts,
-    raw: unknown,
-    identity: Identity | undefined,
-  ) => handleStartUserReasoning(ports, 'desktop.checkUserReasoning', raw, identity),
   'desktop.handoffUserReasoning': (
     ports: ReasoningPorts,
     raw: unknown,

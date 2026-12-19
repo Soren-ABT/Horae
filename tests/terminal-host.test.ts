@@ -106,7 +106,7 @@ test.skipIf(process.platform !== 'win32')(
   30_000,
 );
 
-test('keeps remote and missing primary folders out of the local terminal', async () => {
+test('rejects a remote primary folder and uses the launch directory when a local one is missing', async () => {
   const taskId = 'scope-task';
   const root: NavigationRoot = {
     id: 'primary',
@@ -114,24 +114,29 @@ test('keeps remote and missing primary folders out of the local terminal', async
     path: tmpdir(),
     remoteLocation: { id: 'server', revision: 1 },
   };
-  const host = new TerminalHost({
-    readDesktop: async () => ({
-      selectedConversation: { taskId, projectId: 'project' },
-      navigation: {
-        projects: [{ id: 'project', primaryRootId: 'primary', roots: [root], deletedAt: null }],
-      },
-    }),
-    getUserHostExec: ungranted,
-    onChange: noChanges,
-  });
+  const host = new TerminalHost(
+    {
+      readDesktop: async () => ({
+        selectedConversation: { taskId, projectId: 'project' },
+        navigation: {
+          projects: [{ id: 'project', primaryRootId: 'primary', roots: [root], deletedAt: null }],
+        },
+      }),
+      getUserHostExec: ungranted,
+      onChange: noChanges,
+    },
+    tmpdir(),
+  );
   try {
     await expect(host.handle({ action: 'OPEN', taskId })).rejects.toMatchObject({
       code: 'TERMINAL_REMOTE_ROOT',
     });
     delete root.remoteLocation;
     root.path = join(tmpdir(), 'missing-horae-primary-' + crypto.randomUUID());
-    await expect(host.handle({ action: 'OPEN', taskId })).rejects.toMatchObject({
-      code: 'TERMINAL_ROOT_UNAVAILABLE',
+    await expect(host.handle({ action: 'OPEN', taskId })).resolves.toMatchObject({
+      state: 'RUNNING',
+      rootPath: tmpdir(),
+      unavailablePrimaryRoot: root.path,
     });
   } finally {
     await host.close();

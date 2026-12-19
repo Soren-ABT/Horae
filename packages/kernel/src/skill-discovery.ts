@@ -18,11 +18,13 @@ import {
 import type { ArtifactStore, Store } from '../../storage/src/index.js';
 import { activePluginLocks, readPluginPackage } from './extensions.js';
 import { skillMetadata } from './project-skills.js';
+import { professionalSkills, suggestedSkill } from './professional-skills.js';
+import { ieeeSkillSources, archiveIeeePack } from '../../knowledge/src/ieee-pack.js';
 
 export const USER_SKILL = 'user-skill';
 export const SKILL_ACTIVATION = 'skill-activation';
 type SkillReads = Pick<Store, 'getRecord' | 'listRecords'>;
-type Artifacts = Pick<ArtifactStore, 'read'>;
+type Artifacts = Pick<ArtifactStore, 'read' | 'put'>;
 export interface SkillDefinition {
   card: SkillCard;
   content: string;
@@ -176,33 +178,80 @@ export function userSkills(store: SkillReads) {
   return store.listRecords<unknown>(USER_SKILL).map((row) => UserSkillRecordSchema.parse(row));
 }
 
+let ieeeDefinitions: SkillDefinition[] | undefined;
+export function bundledSkills() {
+  return (ieeeDefinitions ??= ieeeSkillSources().map(({ path, content, hash }) => {
+    const definition = skillDefinition(content, 'BUILTIN', path, hash, null);
+    if (!definition) throw new Error('Invalid bundled skill: ' + path);
+    return definition;
+  }));
+}
+
 export function availableSkills(
   store: SkillReads,
   artifacts: Artifacts,
   task: Task,
   path: string | null,
+  includeBuiltins: boolean | string = true,
 ): SkillDefinition[] {
   const { entries, projectId } = projectSources(store, artifacts, task);
+  const includeIeee =
+    includeBuiltins === true ||
+    (typeof includeBuiltins === 'string' && includeBuiltins.startsWith('ieee-'));
+  if (includeIeee) archiveIeeePack(artifacts);
   const personal = userSkills(store).map(({ card }) => ({
     card,
-    content: artifacts.read(card.sourceHash).toString('utf8'),
+    get content() {
+      return artifacts.read(card.sourceHash).toString('utf8');
+    },
   }));
   const prioritized = [
     ...repositorySkills(artifacts, entries, path),
     ...personal,
     ...pluginSkills(store, artifacts, projectId),
+    ...(includeIeee
+      ? bundledSkills().filter(
+          ({ card }) => includeBuiltins === true || card.name === includeBuiltins,
+        )
+      : []),
   ];
   const unique = new Map<string, SkillDefinition>();
   for (const definition of prioritized)
     if (!unique.has(definition.card.name)) unique.set(definition.card.name, definition);
-  return [...unique.values()].sort((a, b) => a.card.name.localeCompare(b.card.name));
+  for (const [name, source] of professionalSkills) {
+    if ((includeBuiltins !== true && includeBuiltins !== name) || unique.has(name)) continue;
+    const content = source();
+    const definition = skillDefinition(
+      content,
+      'BUILTIN',
+      'professional/' + name + '/SKILL.md',
+      artifacts.put(content).hash,
+      null,
+    );
+    if (definition?.card.name !== name) throw new Error('Invalid bundled skill: ' + name);
+    unique.set(name, definition);
+  }
+  return [...unique.values()].sort(
+    (a, b) =>
+      Number(a.card.owner === 'BUILTIN') - Number(b.card.owner === 'BUILTIN') ||
+      a.card.name.localeCompare(b.card.name),
+  );
 }
 
-export function skillSurface(store: SkillReads, artifacts: Artifacts, task: Task, paths: string[]) {
+export function skillSurface(
+  store: SkillReads,
+  artifacts: Artifacts,
+  task: Task,
+  paths: string[],
+  question = '',
+) {
   const activation = activeSkill(store, task.id);
   const path = paths[0] ?? activation?.requestedPath ?? null;
-  const offered = availableSkills(store, artifacts, task, path);
-  const active =
+  // Explicit deactivation, stale pins and out-of-scope selections must not silently fall back.
+  const suggestion = activation ? undefined : suggestedSkill(task.mode, question);
+  const selected = activation?.card?.owner === 'BUILTIN' ? activation.card.name : suggestion;
+  const offered = availableSkills(store, artifacts, task, path, selected ?? false);
+  const pinned =
     activation?.authorizationVersion === task.authorizationVersion &&
     activation.card &&
     paths.every((current) => skillPath(activation.card!.scope, current))
@@ -214,7 +263,18 @@ export function skillSurface(store: SkillReads, artifacts: Artifacts, task: Task
             card.sourceHash === activation.card!.sourceHash,
         ) ?? null)
       : null;
-  return offered.length || active
-    ? { catalog: offered.slice(0, 32).map(({ card }) => card), active }
+  const visible = offered.slice(0, 32);
+  const active =
+    pinned ??
+    (suggestion
+      ? (visible.find(({ card }) => card.owner === 'BUILTIN' && card.name === suggestion) ?? null)
+      : null);
+  return visible.length || active
+    ? {
+        catalog: visible.map(({ card }) => card),
+        // Materialize the selected body once. Unselected personal skills stay lazy,
+        // and the context serializer only receives plain data properties.
+        active: active ? { card: active.card, content: active.content } : null,
+      }
     : undefined;
 }

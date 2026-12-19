@@ -112,6 +112,10 @@ const basicCommit: Record<string, z.ZodType> = {
   VideoInputStaged: z.strictObject({ inputVersion: Count, artifactHash: Hash, frameCount: Count }),
 };
 const directMetadata: Record<string, z.ZodType> = {
+  PaperSearchCompleted: z.strictObject({ searchId: Id, turnId: Id, count: Count }),
+  PaperSearchReviewed: z.strictObject({ searchId: Id }),
+  PaperSavedToLibrary: z.strictObject({ searchId: Id, ordinal: Count, collectionId: Id }),
+  PaperPdfSaved: z.strictObject({ searchId: Id, ordinal: Count }),
   WorkDecisionRecorded: z.strictObject({ operationId: Id, scopeId: Id.nullable() }),
   NavigationProjectCreated: z.strictObject({ projectId: Id, revision: Count }),
   NavigationProjectUpdated: z.strictObject({ projectId: Id, revision: Count }),

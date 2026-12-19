@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { KnowledgeDocument } from '../../../../../../packages/contracts/src/knowledge.js';
 import {
@@ -5,6 +6,7 @@ import {
   type KnowledgePdfPage,
 } from '../../../../../../packages/contracts/src/pdf-api.js';
 import { type KnowledgeReaderProps, failureText } from './knowledge-reader-types.js';
+import { useReaderPages } from './reader-pages.js';
 export type PdfReaderBodyProps = KnowledgeReaderProps & {
   document: Extract<KnowledgeDocument, { mediaType: 'application/pdf' }>;
   initialPageIndex?: number;
@@ -29,6 +31,7 @@ export function usePdfReaderBodyController({
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
   const [imageFailed, setImageFailed] = useState(false);
+  const pages = useReaderPages<KnowledgePdfPage>(scope, 2);
   const tabs = useRef<HTMLDivElement>(null);
   const id = useId();
   useEffect(() => {
@@ -36,16 +39,15 @@ export function usePdfReaderBodyController({
     setPage(null);
     setError('');
     setImageFailed(false);
-    void window.horae
-      .getKnowledgePdfPage({
-        collectionId,
-        generationHash,
-        documentId: source.id,
-        scope,
-        pageIndex,
-      })
-      .then((raw) => {
-        if (!active) return;
+    void pages
+      .read(pageIndex, async () => {
+        const raw = await window.horae.getKnowledgePdfPage({
+          collectionId,
+          generationHash,
+          documentId: source.id,
+          scope,
+          pageIndex,
+        });
         const result = KnowledgePdfPageSchema.parse(raw);
         if (
           result.collectionId !== collectionId ||
@@ -62,8 +64,11 @@ export function usePdfReaderBodyController({
             : result.textRange.textArtifactHash !== null ||
               result.textRange.startBytes !== result.textRange.endBytes)
         )
-          throw new Error('PDF 原页与已保存来源不一致。');
-        setPage(result);
+          throw new Error(t('PDF 原页与已保存来源不一致。'));
+        return result;
+      })
+      .then((result) => {
+        if (active && result) setPage(result);
       })
       .catch((failure: unknown) => {
         if (active) setError(failureText(failure));
@@ -71,7 +76,7 @@ export function usePdfReaderBodyController({
     return () => {
       active = false;
     };
-  }, [pageIndex, retry]);
+  }, [pageIndex, retry, pages]);
   const current = page?.pageIndex === pageIndex ? page : null;
   const goToPage = (next: number) => {
     if (!Number.isInteger(next) || next < 0 || next >= source.origin.pageCount) {
@@ -93,7 +98,10 @@ export function usePdfReaderBodyController({
     mode,
     setMode,
     error,
-    setRetry,
+    retryPage: () => {
+      pages.invalidate();
+      setRetry((value) => value + 1);
+    },
     imageFailed,
     setImageFailed,
     tabs,

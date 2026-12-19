@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { useEffect, useId, useRef } from 'react';
 import { isFrontReader } from './reader-layer.js';
 import { DocumentReader } from './document-reader.js';
@@ -49,10 +50,10 @@ export function TaskTimeline({
 }) {
   return (
     <div className="task-timeline">
-      <section className="activity-section" aria-label="持久活动记录">
+      <section className="activity-section" aria-label={t('持久活动记录')}>
         <div className="section-heading">
-          <h2>推进记录</h2>
-          <span>{events.length} 条持久事件</span>
+          <h2>{t('推进记录')}</h2>
+          <span>{t('{count} 条持久事件', { count: events.length })}</span>
         </div>
         {events.length ? (
           <ol className="activity-list">
@@ -65,7 +66,7 @@ export function TaskTimeline({
                 </span>
                 <details>
                   <summary>
-                    <span>{eventTitles[event.type] ?? event.type}</span>
+                    <span>{t(eventTitles[event.type] ?? event.type)}</span>
                     <time>{displayDate(event.createdAt)}</time>
                   </summary>
                   <div className="event-detail">
@@ -79,18 +80,18 @@ export function TaskTimeline({
             ))}
           </ol>
         ) : (
-          <p className="inline-empty">正在读取任务的持久活动记录…</p>
+          <p className="inline-empty">{t('正在读取任务的持久活动记录…')}</p>
         )}
       </section>
       <section className="frontier-block">
         <div className="block-title">
-          {view.task.status === 'ACCEPTED' ? '验收前检查点' : '最近持久检查点'}
-          <small>已保存</small>
+          {view.task.status === 'ACCEPTED' ? t('验收前检查点') : t('最近持久检查点')}
+          <small>{t('已保存')}</small>
         </div>
         <p>{view.task.frontier.summary}</p>
         {view.task.frontier.nextSteps.length > 0 && (
           <div className="frontier-items">
-            <h3>下一步</h3>
+            <h3>{t('下一步')}</h3>
             <ol>
               {view.task.frontier.nextSteps.map((step, i) => (
                 <li key={i}>{step}</li>
@@ -100,7 +101,7 @@ export function TaskTimeline({
         )}
         {view.task.frontier.unresolved.length > 0 && (
           <div className="frontier-items">
-            <h3>未决事项</h3>
+            <h3>{t('未决事项')}</h3>
             <ul>
               {view.task.frontier.unresolved.map((item, i) => (
                 <li key={i}>{item}</li>
@@ -111,10 +112,13 @@ export function TaskTimeline({
       </section>
       <section className="criteria-section">
         <div className="section-heading">
-          <h2>验收证据</h2>
+          <h2>{t('验收证据')}</h2>
           <span>
-            {view.task.criteria.filter((c) => latestReceipt(view, c.id)?.status === 'PASS').length}{' '}
-            / {view.task.criteria.length} 通过
+            {t('{count} / {total} 通过', {
+              count: view.task.criteria.filter((c) => latestReceipt(view, c.id)?.status === 'PASS')
+                .length,
+              total: view.task.criteria.length,
+            })}
           </span>
         </div>
         {view.task.criteria.map((criterion) => {
@@ -126,17 +130,18 @@ export function TaskTimeline({
               </span>
               <div>
                 <h3>{criterion.description}</h3>
-                <p>{receipt?.reason ?? '等待候选产物与独立检查。'}</p>
+                <p>{receipt?.reason ?? t('等待候选产物与独立检查。')}</p>
                 <div className="receipt-footer">
                   <span className={'status ' + statusClass(receipt?.status ?? '')}>
-                    {receipt ? checkLabels[receipt.status] : '待检查'}
+                    {receipt ? t(checkLabels[receipt.status] ?? receipt.status) : t('待检查')}
                   </span>
                   {receipt && (
                     <button
                       className="text-button artifact-link"
                       onClick={() => onArtifact(receipt.artifactHash)}
                     >
-                      查看原始产物 <span aria-hidden="true">↗</span>
+                      {t('查看原始产物')}
+                      <span aria-hidden="true">↗</span>
                     </button>
                   )}
                 </div>
@@ -147,7 +152,7 @@ export function TaskTimeline({
       </section>
       {view.task.stopReason && (
         <p className="stop-reason">
-          <span>停止原因</span>
+          <span>{t('停止原因')}</span>
           <code>{view.task.stopReason}</code>
         </p>
       )}
@@ -167,33 +172,38 @@ export function EvidencePanel({
     <>
       <section>
         <div className="inspector-label">
-          模型调用 <small>{calls.length}</small>
+          {t('模型调用')}
+          <small>{calls.length}</small>
         </div>
         <div className="budget-number">
           {calls.filter((operation) => ['SUCCEEDED', 'FAILED'].includes(operation.status)).length}
-          <small> 次已结束</small>
+          <small> {t(' 次已结束')}</small>
         </div>
         {view.task.budgetUnit === 'modelCalls' && (
-          <p className="muted">剩余 {budgetAmount(view, view.budget.available)}</p>
+          <p className="muted">
+            {t('剩余')}
+            {budgetAmount(view, view.budget.available)}
+          </p>
         )}
         <dl className="budget-breakdown">
           <div>
-            <dt>已准备</dt>
+            <dt>{t('已准备')}</dt>
             <dd>{calls.filter((operation) => operation.status === 'ADMITTED').length}</dd>
           </div>
           <div>
-            <dt>执行中</dt>
+            <dt>{t('执行中')}</dt>
             <dd>{calls.filter((operation) => operation.status === 'DISPATCHED').length}</dd>
           </div>
           <div>
-            <dt>待核对</dt>
+            <dt>{t('待核对')}</dt>
             <dd>{calls.filter((operation) => operation.status === 'UNKNOWN').length}</dd>
           </div>
         </dl>
       </section>
       <section>
         <div className="inspector-label">
-          产物与证据 <small>{view.evidence.length}</small>
+          {t('产物与证据')}
+          <small>{view.evidence.length}</small>
         </div>
         <div className="artifact-list">
           {view.evidence.length ? (
@@ -206,7 +216,7 @@ export function EvidencePanel({
                     {receipt.artifactHash.slice(0, 12)} · v{receipt.inputVersion}
                     {receipt.inputVersion !== view.task.inputVersion ||
                     receipt.contractVersion !== view.task.contractVersion
-                      ? ' · 已过期'
+                      ? t(' · 已过期')
                       : ''}
                   </small>
                 </span>
@@ -214,12 +224,12 @@ export function EvidencePanel({
               </button>
             ))
           ) : (
-            <p className="muted">尚无验证回执。</p>
+            <p className="muted">{t('尚无验证回执。')}</p>
           )}
         </div>
       </section>
       <section>
-        <div className="inspector-label">模型绑定</div>
+        <div className="inspector-label">{t('模型绑定')}</div>
         <strong className="binding-name">{view.task.modelBinding.model}</strong>
         <p className="muted">
           {view.task.modelBinding.provider} · revision {view.task.modelBinding.revision}
@@ -227,7 +237,8 @@ export function EvidencePanel({
       </section>
       <section>
         <div className="inspector-label">
-          操作账本 <small>{view.operations.length}</small>
+          {t('操作账本')}
+          <small>{view.operations.length}</small>
         </div>
         {view.operations.map((operation) => (
           <div className="operation-entry" key={operation.id}>
@@ -243,14 +254,14 @@ export function EvidencePanel({
 export function ArtifactDialog({
   artifact,
   onClose,
-  title = '原始产物',
+  title = t('原始产物'),
   path,
   sourceText,
   returnFocus,
   metadata = [],
   selection,
-  hashLabel = '原件 SHA-256',
-  sizeLabel = '原件大小',
+  hashLabel = t('原件 SHA-256'),
+  sizeLabel = t('原件大小'),
   returnFocusResolver,
 }: {
   artifact: { content: string; hash: string; size: number };
@@ -315,10 +326,10 @@ export function ArtifactDialog({
       aria-labelledby={titleId}
       style={resize.style}
     >
-      <PanelResizeHandle resize={resize} label="调整原件阅读器宽度" />
+      <PanelResizeHandle resize={resize} label={t('调整原件阅读器宽度')} />
       <header>
         <h2 id={titleId}>{title}</h2>
-        <button className="icon-button" autoFocus aria-label="关闭产物" onClick={onClose}>
+        <button className="icon-button" autoFocus aria-label={t('关闭产物')} onClick={onClose}>
           ×
         </button>
       </header>
@@ -337,7 +348,7 @@ export function ArtifactDialog({
           { label: sizeLabel, value: `${artifact.size.toLocaleString()} bytes` },
           ...metadata,
           ...(sourceText !== undefined
-            ? [{ label: '阅读内容', value: '原件的可读投影；原文保留读取到的完整内容。' }]
+            ? [{ label: t('阅读内容'), value: t('原件的可读投影；原文保留读取到的完整内容。') }]
             : []),
         ]}
       />

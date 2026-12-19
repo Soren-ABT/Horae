@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { useEffect, useState } from 'react';
 import './runtime-learning.css';
 import type { MemoryControl } from '../../../../packages/contracts/src/memory-control.js';
@@ -14,7 +15,7 @@ export function RuntimeLearning({ taskId, revision }: { taskId: string; revision
   const [policy, setPolicy] = useState(''),
     [experimental, setExperimental] = useState(false);
   const [manifest, setManifest] = useState(
-    JSON.stringify({ ...BASELINE_POLICY, name: '我的实验策略' }, null, 2),
+    JSON.stringify({ ...BASELINE_POLICY, name: t('我的实验策略') }, null, 2),
   );
   useEffect(() => {
     let current = true;
@@ -70,86 +71,32 @@ export function RuntimeLearning({ taskId, revision }: { taskId: string; revision
     MemoryControl['action'],
     { kind: 'READ_SOURCE' }
   > | null>(null);
-  if (!view) return <p role="status">{error || '正在读取经验与策略…'}</p>;
+  if (!view) return <p role="status">{error || t('正在读取经验与策略…')}</p>;
   const current = view.policies.find((p) => p.hash === view.currentPolicyHash);
   const next = view.policies.find((p) => p.hash === view.nextPolicyHash);
   return (
     <div className="runtime-learning">
-      <h2>经验与策略</h2>
+      <h2>{t('经验与策略')}</h2>
       {error && <p role="alert">{error}</p>}
-      {view.costs && (
-        <p>
-          求解 {view.costs.solving} · 记忆维护 {view.costs.memoryMaintenance} · 离线搜索{' '}
-          {view.costs.offlineSearch}（{view.costs.unit}）
-        </p>
-      )}
+      <MemoryUsage view={view} />
       <section>
-        <h3>本轮记忆使用</h3>
-        <p>
-          {view.memoryFeedback?.exposures.length ?? 0} 次实际带入，
-          {view.memoryFeedback?.applications.length ?? 0} 次声明采用。
-        </p>
-        {view.memoryFeedback?.applications.map((a) => (
-          <article key={a.id}>
-            <h4>
-              {a.kind === 'memory-case' ? '跨项目借用' : '采用经验'} · {a.memoryId}
-            </h4>
-            <p>{a.intendedAction}</p>
-            <details>
-              <summary>条件、结果与反馈</summary>
-              <pre>
-                {JSON.stringify(
-                  {
-                    version: a.version,
-                    sourceProject: a.sourceProjectId,
-                    sourceTask: a.sourceTaskId,
-                    conditions: a.conditions,
-                    unknown: a.unknownConditions,
-                    differences: a.conditionDifferences,
-                    calibration: a.calibrationActions,
-                    outcomes: a.outcomes,
-                    feedback: a.feedback,
-                  },
-                  null,
-                  2,
-                )}
-              </pre>
-            </details>
-          </article>
-        ))}
-        <details>
-          <summary>实际带入的片段与团队比较</summary>
-          <pre>
-            {JSON.stringify(
-              {
-                exposures: view.memoryFeedback?.exposures,
-                comparisons: view.memoryFeedback?.comparisons,
-                comparisonExperiences: view.memoryFeedback?.comparisonExperiences,
-              },
-              null,
-              2,
-            )}
-          </pre>
-        </details>
-      </section>
-      <section>
-        <h3>任务记忆与整理</h3>
+        <h3>{t('任务记忆与整理')}</h3>
         <button
           className="text-button"
           disabled={busy}
           onClick={() => memoryAction({ kind: 'MAINTAIN' })}
         >
-          整理已结算经验
+          {t('整理已结算经验')}
         </button>
         {view.memories?.map((m) => (
           <details key={m.id}>
             <summary>
               {m.key} ·{' '}
               {m.retrievalState === 'ARCHIVED'
-                ? '已归档'
+                ? t('已归档')
                 : m.state === 'ACTIVE'
-                  ? '当前记忆'
-                  : '已撤回'}
+                  ? t('当前记忆')
+                  : t('已撤回')}
             </summary>
             <p style={{ whiteSpace: 'pre-wrap' }}>{m.content}</p>
             <pre>
@@ -181,7 +128,7 @@ export function RuntimeLearning({ taskId, revision }: { taskId: string; revision
                   })
                 }
               >
-                查看来源片段 {i + 1}
+                {t('查看来源片段 {number}', { number: i + 1 })}
               </button>
             ))}
             <button
@@ -196,7 +143,7 @@ export function RuntimeLearning({ taskId, revision }: { taskId: string; revision
                 })
               }
             >
-              {m.retrievalState === 'ARCHIVED' ? '恢复默认召回' : '归档'}
+              {m.retrievalState === 'ARCHIVED' ? t('恢复默认召回') : t('归档')}
             </button>
             {(m.kind === 'PROCEDURE' || m.details?.preference?.scope === 'USER_DEFAULT') && (
               <button
@@ -214,18 +161,18 @@ export function RuntimeLearning({ taskId, revision }: { taskId: string; revision
                   })
                 }
               >
-                提议为个人经验
+                {t('提议为个人经验')}
               </button>
             )}
           </details>
         ))}
         <details>
-          <summary>整理作业</summary>
+          <summary>{t('整理作业')}</summary>
           <pre>{JSON.stringify(view.maintenance, null, 2)}</pre>
         </details>
         {!!source && (
           <details open>
-            <summary>实际读取的来源片段</summary>
+            <summary>{t('实际读取的来源片段')}</summary>
             <pre>{JSON.stringify(source, null, 2)}</pre>
             {sourceRequest && (
               <button
@@ -236,23 +183,23 @@ export function RuntimeLearning({ taskId, revision }: { taskId: string; revision
                     memoryAction({ ...sourceRequest, offsetBytes: source.nextOffsetBytes });
                 }}
               >
-                下一段来源
+                {t('下一段来源')}
               </button>
             )}
           </details>
         )}
       </section>
       <section>
-        <h3>过程经验</h3>
+        <h3>{t('过程经验')}</h3>
         {view.procedures?.map((p) => (
           <article key={p.version}>
             <h4>
               {p.title} ·{' '}
               {p.state === 'PUBLISHED'
                 ? p.validationLevel === 'INDEPENDENT_CASES_V1'
-                  ? '已通过独立用例'
-                  : '已发布（旧验证）'
-                : '候选'}
+                  ? t('已通过独立用例')
+                  : t('已发布（旧验证）')
+                : t('候选')}
             </h4>
             <p>{p.conditions.map((c) => `${c.name}=${c.value}`).join('；')}</p>
             <button
@@ -260,7 +207,7 @@ export function RuntimeLearning({ taskId, revision }: { taskId: string; revision
               disabled={busy}
               onClick={() => memoryAction({ kind: 'READ_PROCEDURE', version: p.version })}
             >
-              查看版本与实测结果
+              {t('查看版本与实测结果')}
             </button>
             {p.state === 'CANDIDATE' && (
               <button
@@ -268,29 +215,30 @@ export function RuntimeLearning({ taskId, revision }: { taskId: string; revision
                 disabled={busy}
                 onClick={() => memoryAction({ kind: 'PUBLISH_PROCEDURE', version: p.version })}
               >
-                发布已验证过程
+                {t('发布已验证过程')}
               </button>
             )}
           </article>
         ))}
         {!!procedure && (
           <details open>
-            <summary>过程详情</summary>
+            <summary>{t('过程详情')}</summary>
             <pre>{JSON.stringify(procedure, null, 2)}</pre>
           </details>
         )}
         <details>
-          <summary>预先登记验证用例</summary>
+          <summary>{t('预先登记验证用例')}</summary>
           <p>
-            在首次试用前登记任务族、确切输入和预期通过或拒用结果。
-            工作区过程还需指定预期行为产物。登记后返回的用例版本可用于本任务的过程调用。
+            {t(
+              '在首次试用前登记任务族、确切输入和预期通过或拒用结果。 工作区过程还需指定预期行为产物。登记后返回的用例版本可用于本任务的过程调用。',
+            )}
           </p>
           <label>
-            Worker 范围，留空用于 root
+            {t('Worker 范围，留空用于 root')}
             <input value={validationScope} onChange={(e) => setValidationScope(e.target.value)} />
           </label>
           <label>
-            验证用例 JSON
+            {t('验证用例 JSON')}
             <textarea
               rows={8}
               value={validationInput}
@@ -317,36 +265,41 @@ export function RuntimeLearning({ taskId, revision }: { taskId: string; revision
               })
             }
           >
-            登记用例
+            {t('登记用例')}
           </button>
           {procedureCase && (
             <p role="status">
-              已登记 {procedureCase.family}，预期
-              {procedureCase.expected === 'PASS' ? '通过' : '拒用'}。 用例版本{' '}
+              {t('已登记 {family}，预期{outcome}。 用例版本', {
+                family: procedureCase.family,
+                outcome: procedureCase.expected === 'PASS' ? t('通过') : t('拒用'),
+              })}{' '}
               <code>{procedureCase.caseHash}</code>
             </p>
           )}
         </details>
       </section>
       <section>
-        <h3>项目与个人经验</h3>
+        <h3>{t('项目与个人经验')}</h3>
         <p>
           {view.project.projectId
-            ? '同项目且具有读取权限的任务可使用已接纳经验。'
-            : '绑定项目后，可审阅并共享任务提出的经验。'}
+            ? t('同项目且具有读取权限的任务可使用已接纳经验。')
+            : t('绑定项目后，可审阅并共享任务提出的经验。')}
         </p>
         {[...view.project.proposals, ...(view.project.personal?.proposals ?? [])].map((p) => (
           <article key={p.proposalId}>
             <h4>
-              {p.key} · {p.target === 'PERSONAL' ? '个人' : '项目'} · {p.kind} ·{' '}
-              {p.status === 'CONFLICTED' ? '版本冲突' : '待审阅'}
+              {p.key} · {p.target === 'PERSONAL' ? t('个人') : t('项目')} · {p.kind} ·{' '}
+              {p.status === 'CONFLICTED' ? t('版本冲突') : t('待审阅')}
             </h4>
             <p style={{ whiteSpace: 'pre-wrap' }}>{p.content}</p>
             <p>
-              来源：{p.sourceScopeId ?? '主执行者'} · {p.sourceRefs.length} 项原件
+              {t('来源：{scope} · {count} 项原件', {
+                scope: p.sourceScopeId ?? t('主执行者'),
+                count: p.sourceRefs.length,
+              })}
             </p>
             <details>
-              <summary>来源与适用条件</summary>
+              <summary>{t('来源与适用条件')}</summary>
               <pre>
                 {JSON.stringify(
                   {
@@ -366,7 +319,7 @@ export function RuntimeLearning({ taskId, revision }: { taskId: string; revision
                 review({ action: 'ACCEPT', proposalId: p.proposalId, proposalHash: p.proposalHash })
               }
             >
-              接纳经验
+              {t('接纳经验')}
             </button>
             <button
               className="text-button"
@@ -380,7 +333,7 @@ export function RuntimeLearning({ taskId, revision }: { taskId: string; revision
                 })
               }
             >
-              拒绝
+              {t('拒绝')}
             </button>
           </article>
         ))}
@@ -392,7 +345,7 @@ export function RuntimeLearning({ taskId, revision }: { taskId: string; revision
         ).map((e) => (
           <article key={e.id}>
             <h4>
-              {e.key} · {e.target === 'PERSONAL' ? '个人' : '项目'} · 已接纳
+              {e.key} · {e.target === 'PERSONAL' ? t('个人') : t('项目')} {t(' · 已接纳')}
             </h4>
             <p style={{ whiteSpace: 'pre-wrap' }}>{e.content}</p>
             <button
@@ -407,7 +360,7 @@ export function RuntimeLearning({ taskId, revision }: { taskId: string; revision
                 })
               }
             >
-              {e.retrievalState === 'ARCHIVED' ? '恢复默认召回' : '归档'}
+              {e.retrievalState === 'ARCHIVED' ? t('恢复默认召回') : t('归档')}
             </button>
             <button
               className="text-button"
@@ -421,42 +374,50 @@ export function RuntimeLearning({ taskId, revision }: { taskId: string; revision
                 })
               }
             >
-              停用经验
+              {t('停用经验')}
             </button>
           </article>
         ))}
         {!view.project.entries.length && !view.project.proposals.length && (
-          <p>暂无可用项目经验。</p>
+          <p>{t('暂无可用项目经验。')}</p>
         )}
         {!!view.project.omitted.length && (
           <details>
-            <summary>{view.project.omitted.length} 项经验因来源或条件变化停止召回</summary>
+            <summary>
+              {t('{count} 项经验因来源或条件变化停止召回', { count: view.project.omitted.length })}
+            </summary>
             <pre>{JSON.stringify(view.project.omitted, null, 2)}</pre>
           </details>
         )}
       </section>
       <section>
-        <h3>运行策略</h3>
+        <h3>{t('运行策略')}</h3>
         <button
           className="text-button"
           disabled={busy}
           onClick={() => memoryAction({ kind: 'CREATE_V4_POLICY' })}
         >
-          创建 v4 记忆学习实验策略
+          {t('创建 v4 记忆学习实验策略')}
         </button>
         <p>
-          本轮：{current?.manifest.name ?? '基线'}。下次新运行：{next?.manifest.name ?? '默认策略'}
-          。
+          {t('本轮：{current}。下次新运行：{next}。', {
+            current: current?.manifest.name ?? t('基线'),
+            next: next?.manifest.name ?? t('默认策略'),
+          })}
         </p>
-        <p>继续暂停的运行会保留原策略。新选择在下次新运行生效。</p>
+        <p>{t('继续暂停的运行会保留原策略。新选择在下次新运行生效。')}</p>
         <label>
-          策略版本{' '}
+          {t('策略版本')}{' '}
           <select value={policy} onChange={(e) => setPolicy(e.target.value)}>
-            <option value="">选择版本</option>
+            <option value="">{t('选择版本')}</option>
             {view.policies.map((p) => (
               <option key={p.hash} value={p.hash}>
                 {p.manifest.name} ·{' '}
-                {p.state === 'EXPERIMENTAL' ? '实验' : p.state === 'VALIDATED' ? '已验证' : '基线'}{' '}
+                {p.state === 'EXPERIMENTAL'
+                  ? t('实验')
+                  : p.state === 'VALIDATED'
+                    ? t('已验证')
+                    : t('基线')}{' '}
                 · {p.hash.slice(0, 8)}
               </option>
             ))}
@@ -468,7 +429,7 @@ export function RuntimeLearning({ taskId, revision }: { taskId: string; revision
             checked={experimental}
             onChange={(e) => setExperimental(e.target.checked)}
           />
-          允许本任务使用实验策略
+          {t('允许本任务使用实验策略')}
         </label>
         <button
           className="text-button"
@@ -484,29 +445,29 @@ export function RuntimeLearning({ taskId, revision }: { taskId: string; revision
             )
           }
         >
-          用于下次新运行
+          {t('用于下次新运行')}
         </button>
         <details>
-          <summary>创建实验策略</summary>
+          <summary>{t('创建实验策略')}</summary>
           <button
             className="text-button"
             disabled={busy}
             onClick={() => memoryAction({ kind: 'CREATE_V5_POLICY' })}
           >
-            基于当前上下文与记忆配置创建协作 v5
+            {t('基于当前上下文与记忆配置创建协作 v5')}
           </button>
           <button
             className="text-button"
             disabled={busy}
             onClick={() => memoryAction({ kind: 'CREATE_V6_POLICY' })}
           >
-            创建工具与记忆实验 v6
+            {t('创建工具与记忆实验 v6')}
           </button>
-          <p>编辑上下文、记忆与调度参数。新版本需明确选择，默认配置须通过独立确认实验。</p>
+          <p>{t('编辑上下文、记忆与调度参数。新版本需明确选择，默认配置须通过独立确认实验。')}</p>
           <label>
-            策略配置
+            {t('策略配置')}
             <textarea
-              aria-label="策略配置"
+              aria-label={t('策略配置')}
               spellCheck={false}
               rows={18}
               value={manifest}
@@ -525,14 +486,82 @@ export function RuntimeLearning({ taskId, revision }: { taskId: string; revision
               })
             }
           >
-            保存实验版本
+            {t('保存实验版本')}
           </button>
         </details>
       </section>
       <details>
-        <summary>近期决策记录</summary>
+        <summary>{t('近期决策记录')}</summary>
         <pre>{JSON.stringify(view.trace, null, 2)}</pre>
       </details>
     </div>
+  );
+}
+
+function MemoryUsage({ view }: { view: RuntimeLearningView }) {
+  return (
+    <>
+      {view.costs && (
+        <p>
+          {t('求解 {solve} · 记忆维护 {memory} · 离线搜索 {search}（{unit}）', {
+            solve: view.costs.solving,
+            memory: view.costs.memoryMaintenance,
+            search: view.costs.offlineSearch,
+            unit: view.costs.unit,
+          })}
+        </p>
+      )}
+      <section>
+        <h3>{t('本轮记忆使用')}</h3>
+        <p>
+          {t('{exposures} 次实际带入，{applications} 次声明采用。', {
+            exposures: view.memoryFeedback?.exposures.length ?? 0,
+            applications: view.memoryFeedback?.applications.length ?? 0,
+          })}
+        </p>
+        {view.memoryFeedback?.applications.map((a) => (
+          <article key={a.id}>
+            <h4>
+              {a.kind === 'memory-case' ? t('跨项目借用') : t('采用经验')} · {a.memoryId}
+            </h4>
+            <p>{a.intendedAction}</p>
+            <details>
+              <summary>{t('条件、结果与反馈')}</summary>
+              <pre>
+                {JSON.stringify(
+                  {
+                    version: a.version,
+                    sourceProject: a.sourceProjectId,
+                    sourceTask: a.sourceTaskId,
+                    conditions: a.conditions,
+                    unknown: a.unknownConditions,
+                    differences: a.conditionDifferences,
+                    calibration: a.calibrationActions,
+                    outcomes: a.outcomes,
+                    feedback: a.feedback,
+                  },
+                  null,
+                  2,
+                )}
+              </pre>
+            </details>
+          </article>
+        ))}
+        <details>
+          <summary>{t('实际带入的片段与团队比较')}</summary>
+          <pre>
+            {JSON.stringify(
+              {
+                exposures: view.memoryFeedback?.exposures,
+                comparisons: view.memoryFeedback?.comparisons,
+                comparisonExperiences: view.memoryFeedback?.comparisonExperiences,
+              },
+              null,
+              2,
+            )}
+          </pre>
+        </details>
+      </section>
+    </>
   );
 }

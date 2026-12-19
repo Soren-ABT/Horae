@@ -812,7 +812,7 @@ describe('desktop privilege bridge', () => {
     expect(
       DesktopCallSchema.safeParse({ method: 'configureUserCollaboration', args: collaboration })
         .success,
-    ).toBe(true);
+    ).toBe(false);
     for (const extra of [
       { budgetMicroUsd: 999 },
       { phase: 'COMPLETE' },
@@ -841,7 +841,7 @@ describe('desktop privilege bridge', () => {
         method: 'disableUserCollaboration',
         args: { taskId: 'task-1', expectedRevision: 3, reason: 'Stop collaboration.' },
       }).success,
-    ).toBe(true);
+    ).toBe(false);
     expect(
       DesktopCallSchema.safeParse({
         method: 'disableUserCollaboration',
@@ -986,7 +986,7 @@ describe('desktop privilege bridge', () => {
     ).toBe(false);
     const review = { ...ref, turnId: 'turn-1', artifactHash: 'b'.repeat(64), decision: 'APPROVE' };
     expect(DesktopCallSchema.safeParse({ method: 'reviewUserTask', args: review }).success).toBe(
-      true,
+      false,
     );
     expect(
       DesktopCallSchema.safeParse({ method: 'reviewUserTask', args: { ...review, status: 'PASS' } })

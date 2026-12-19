@@ -38,7 +38,10 @@ export class UserWorkspaceEnableAuthority {
     private dataDir: string,
     private port: WorkspaceEnablePort,
   ) {}
-  enable(input: ReturnType<typeof EnableUserWorkspaceInputSchema.parse>): TaskView {
+  enable(
+    input: ReturnType<typeof EnableUserWorkspaceInputSchema.parse>,
+    directIfMissing = false,
+  ): TaskView {
     const task = this.port.task(input.taskId),
       grant = this.port.projectGrant(task.id);
     this.port.userRoot(task.id);
@@ -46,14 +49,15 @@ export class UserWorkspaceEnableAuthority {
       ownerEpoch: task.ownerEpoch,
       expectedRevision: input.expectedRevision,
     });
+    const previous = this.port.workspace(task.id);
+    if (directIfMissing && (previous || grant?.state !== 'ACTIVE')) return this.port.view(task.id);
     if (['CANCELLED', 'ACCEPTED'].includes(task.status))
       this.port.fail('TASK_STOPPED', 'Closed task cannot enable edits');
     if (!grant || grant.state !== 'ACTIVE')
       this.port.fail('PROJECT_NOT_BOUND', 'Bind a project before creating its working copy');
-    if (this.port.workspace(task.id)?.state === 'ACTIVE')
+    if (previous?.state === 'ACTIVE')
       this.port.fail('WORKSPACE_EXISTS', 'A working copy is already active');
-    const summary = this.port.projectSummary(grant.snapshotId),
-      previous = this.port.workspace(task.id);
+    const summary = this.port.projectSummary(grant.snapshotId);
     const id =
       previous?.baseManifestHash === summary.manifestHash && previous.baseSnapshotId === summary.id
         ? previous.id
@@ -66,6 +70,7 @@ export class UserWorkspaceEnableAuthority {
       sourceCandidate && existsSync(sourceCandidate) && statSync(sourceCandidate).isDirectory()
         ? sourceCandidate
         : undefined;
+    if (directIfMissing && !sourceRoot) return this.port.view(task.id);
     const initial =
       previous?.id === id
         ? {

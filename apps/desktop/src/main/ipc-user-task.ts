@@ -16,13 +16,14 @@ export function userTaskHandlers(
     | 'submitUserMessage'
     | 'stopUserTask'
     | 'getUserInbox'
+    | 'sessionGoal'
     | 'getUserSubmission'
     | 'applyUserInbox'
+    | 'editUserInboxQueue'
     | 'startUserTask'
     | 'pauseUserTask'
     | 'resumeUserTask'
     | 'selectCandidate'
-    | 'reviewUserTask'
     | 'reconcileUserTask'
   >,
 ): MainHandlers<
@@ -44,13 +45,14 @@ export function userTaskHandlers(
   | 'submitUserMessage'
   | 'stopUserTask'
   | 'getUserInbox'
+  | 'sessionGoal'
   | 'getUserSubmission'
   | 'applyUserInbox'
+  | 'editUserInboxQueue'
   | 'startUserTask'
   | 'pauseUserTask'
   | 'resumeUserTask'
   | 'selectCandidate'
-  | 'reviewUserTask'
   | 'reconcileUserTask'
 > {
   return {
@@ -126,6 +128,8 @@ export function userTaskHandlers(
     applyUserInbox: async (call) => {
       return await controller.applyUserInbox(call.args);
     },
+    editUserInboxQueue: (call) => controller.editUserInboxQueue(call.args),
+    sessionGoal: (call) => controller.sessionGoal(call.args),
     startUserTask: async (call) => {
       return await controller.startUserTask(call.args);
     },
@@ -137,9 +141,6 @@ export function userTaskHandlers(
     },
     selectCandidate: async (call) => {
       return await controller.selectCandidate(call.args);
-    },
-    reviewUserTask: async (call) => {
-      return await controller.reviewUserTask(call.args);
     },
     reconcileUserTask: async (call) => {
       return await controller.reconcileUserTask(call.args);

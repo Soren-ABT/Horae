@@ -1,0 +1,342 @@
+.latex-workbench {
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+}
+.tex-toolbar,
+.tex-file,
+.tex-layout,
+.tex-actions,
+.tex-source-bar,
+.tex-outline,
+.tex-footer,
+.tex-footer button,
+.tex-compile,
+.tex-diagnostic {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.tex-toolbar,
+.tex-footer {
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 8px 12px;
+}
+.tex-toolbar {
+  border-bottom: 1px solid var(--line);
+}
+.tex-file {
+  flex: 1 1 180px;
+  min-width: 0;
+  gap: 3px;
+}
+.tex-file > svg {
+  color: var(--text-secondary);
+}
+.tex-file strong,
+.tex-outline > span,
+.tex-diagnostic span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tex-file strong {
+  font-size: var(--chat-detail-size);
+  font-weight: 550;
+  margin-inline: 4px;
+}
+.tex-dirty {
+  flex: 0 0 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  margin-right: 4px;
+}
+.tex-layout {
+  padding: 3px;
+  gap: 1px;
+  border-radius: var(--radius-md);
+  background: var(--surface-soft);
+}
+.tex-layout button,
+.tex-footer button,
+.tex-compile,
+.tex-diagnostic button {
+  border: 0;
+  padding: 3px 10px;
+  font: inherit;
+  background: none;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.tex-layout button:hover,
+.tex-footer button:enabled:hover,
+.tex-outline:hover {
+  color: var(--text);
+  background: var(--surface-sunken);
+}
+.tex-layout button[aria-pressed='true'] {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 0 0 1px var(--line-strong);
+}
+.tex-compile {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-weight: 550;
+  padding-block: 5px;
+}
+.tex-compile:enabled:hover {
+  background: color-mix(in srgb, var(--accent-soft) 86%, var(--accent));
+}
+.latex-workbench button:disabled {
+  cursor: default;
+  opacity: 0.52;
+}
+.latex-pages {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.latex-pages[data-mode='both'] {
+  grid-template-columns: var(--panel-resize-width, 48%) minmax(0, 1fr);
+}
+.latex-pages[data-mode='both'] .tex-source {
+  border-inline-end: 1px solid var(--line-strong);
+}
+.tex-source:not([hidden]),
+.tex-preview:not([hidden]) {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.tex-source-bar {
+  flex: none;
+  height: 36px;
+  justify-content: space-between;
+  padding: 0 12px;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.tex-outline {
+  flex-direction: row;
+  min-width: 0;
+  position: relative;
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+}
+.tex-outline:focus-within {
+  outline: 2px solid var(--accent);
+}
+.tex-outline select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+  font: inherit;
+}
+.tex-location {
+  margin-inline-start: auto;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.tex-editor {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.tex-editor textarea,
+.tex-mirror {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  resize: none;
+  padding: 14px;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  font: var(--chat-code-size)/1.6 var(--font-mono);
+  font-variant-ligatures: none;
+  letter-spacing: normal;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+  text-align: left;
+  tab-size: 2;
+  background: var(--workspace-paper);
+  color: var(--text);
+  outline-offset: -2px;
+}
+.tex-mirror,
+.tex-editor[data-highlight] textarea {
+  padding-inline-start: 56px;
+}
+.latex-workbench .tex-source .tex-editor[data-highlight] textarea {
+  background: transparent;
+  color: transparent;
+  caret-color: var(--text);
+}
+.tex-editor[data-highlight] textarea::selection {
+  color: transparent;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.tex-mirror {
+  pointer-events: none;
+  user-select: none;
+  overflow: hidden;
+  counter-reset: line;
+}
+.tex-mirror > div {
+  position: relative;
+  counter-increment: line;
+}
+.tex-mirror .tex-current-line {
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  border-radius: 3px;
+}
+.tex-mirror .tex-current-line::before {
+  color: var(--accent);
+}
+.tex-mirror > div::before {
+  position: absolute;
+  right: calc(100% + 16px);
+  content: counter(line);
+  color: var(--text-muted);
+  font-size: var(--text-base);
+  line-height: calc(var(--chat-code-size) * 1.6);
+}
+.tex-placeholder {
+  margin: auto;
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  color: var(--text-secondary);
+}
+.tex-footer,
+.tex-diagnostic {
+  border-top: 1px solid var(--line);
+  padding-block: 5px;
+  color: var(--text-secondary);
+}
+.tex-footer button {
+  padding-inline: 5px;
+}
+.tex-footer [role='status'] {
+  margin-right: auto;
+}
+.tex-footer [role='status']::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin: 0 7px 2px 0;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+.tex-footer [data-state='ready']::before {
+  background: var(--positive);
+}
+.tex-footer [data-state='running']::before {
+  background: var(--accent);
+}
+.tex-footer [data-state='failed']::before {
+  background: var(--danger);
+}
+.tex-footer [aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.tex-footer [role='switch'] span {
+  background: var(--text-muted);
+  width: 26px;
+  height: 16px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+}
+.tex-footer [role='switch'] span::before {
+  content: '';
+  display: block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--surface);
+}
+.tex-footer [aria-checked='true'] span {
+  background: var(--accent-strong);
+}
+.tex-footer [aria-checked='true'] span::before {
+  transform: translateX(10px);
+}
+.tex-diagnostic {
+  padding-inline: 12px;
+  color: var(--danger);
+  background: var(--danger-soft);
+  user-select: text;
+}
+.tex-diagnostic button {
+  color: inherit;
+  padding: 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.tex-log {
+  max-height: min(12rem, 25vh);
+  overflow: auto;
+  margin: 0;
+  padding: 10px 12px;
+  font: var(--text-base)/1.6 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--surface-soft);
+  user-select: text;
+}
+@container (max-width: 559px) {
+  .tex-file {
+    flex-basis: 100%;
+  }
+  .tex-file strong {
+    flex: 1;
+  }
+  .tex-toolbar,
+  .tex-footer {
+    gap: 4px;
+    padding-inline: 8px;
+  }
+  .tex-layout button,
+  .tex-compile {
+    padding-inline: 7px;
+  }
+}
+@container (max-width: 599px) {
+  .latex-pages[data-mode='both'] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+  }
+  .latex-pages[data-mode='both'] .tex-source {
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--line-strong);
+  }
+}
+@media (forced-colors: active) {
+  .tex-mirror {
+    display: none;
+  }
+  .latex-workbench .tex-source .tex-editor[data-highlight] textarea {
+    color: CanvasText;
+  }
+  .tex-editor[data-highlight] textarea::selection {
+    color: HighlightText;
+    background: Highlight;
+  }
+}

@@ -1,5 +1,7 @@
+import { t } from './i18n.js';
 import { Activity, useLayoutEffect, useRef, useState } from 'react';
 import type { BilateralDialogueState } from '../../../../packages/contracts/src/reasoning-dialogue.js';
+import { sameReasoningModel } from '../../../../packages/contracts/src/reasoning-pool.js';
 import { ChatContent } from './features/chat/chat-ui.js';
 import { Icon } from './icons.js';
 import type {
@@ -65,18 +67,18 @@ function SidebarSummary({
   const fullQuestion = characters.length > 96 || unit.question.includes('\n');
   const goal = dialogue.directed?.intent?.stageGoal;
   const purpose = goal
-    ? stageGoals[goal]
+    ? t(stageGoals[goal]!)
     : dialogue.directed && !dialogue.directed.intent
       ? null
-      : dialoguePurposeLabels[dialogue.purpose];
+      : t(dialoguePurposeLabels[dialogue.purpose]!);
   return (
     <header className="rd-header">
       <div className="rd-kicker">
         <span>
-          <Icon name="reasoning" size={15} /> 双助手推理
+          <Icon name="reasoning" size={15} /> {t('双助手推理')}
         </span>
         <span className="rd-header-meta">
-          {[purpose, unit.origin === 'AUTO' ? '自动发起' : null].filter(Boolean).join(' · ')}
+          {[purpose, unit.origin === 'AUTO' ? t('自动发起') : null].filter(Boolean).join(' · ')}
         </span>
       </div>
       <h2 className="rd-heading">
@@ -85,7 +87,7 @@ function SidebarSummary({
       </h2>
       {fullQuestion && (
         <details className="rd-disclosure rd-question">
-          <summary>查看完整问题</summary>
+          <summary>{t('查看完整问题')}</summary>
           <ChatContent text={unit.question} />
         </details>
       )}
@@ -95,15 +97,15 @@ function SidebarSummary({
           !report.report.stage &&
           dialogue.outcome?.kind === 'CONVERGED' &&
           status.tone === 'positive' &&
-          (dialogue.discussion || status.label === '已交回')
-            ? '已收敛'
+          (dialogue.discussion || status.label === t('已交回'))
+            ? t('已收敛')
             : status.label}
         </span>
         {delivery && (
           <span className="rd-delivery" data-tone={delivery.tone}>
             {delivery.label}
             {delivery.returnToChat && data.run?.state === 'PAUSED' && mainConversation?.canResume
-              ? '。可在主对话恢复任务。'
+              ? t('。可在主对话恢复任务。')
               : ''}
           </span>
         )}
@@ -121,7 +123,7 @@ function SidebarSummary({
             })
           }
         >
-          <Icon name="link" size={14} /> 查看主对话答复
+          <Icon name="link" size={14} /> {t('查看主对话答复')}
         </button>
       )}
       {!answer && delivery?.returnToChat && mainConversation && (
@@ -130,7 +132,7 @@ function SidebarSummary({
           type="button"
           onClick={(event) => mainConversation.open(event.currentTarget)}
         >
-          <Icon name="arrow-left" size={14} /> 返回主对话
+          <Icon name="arrow-left" size={14} /> {t('返回主对话')}
         </button>
       )}
       {showModels && <SidebarModels dialogue={dialogue} />}
@@ -140,16 +142,21 @@ function SidebarSummary({
 
 function SidebarModels({ dialogue }: Pick<SidebarProps, 'dialogue'>) {
   return (
-    <div className="rd-seats" role="group" aria-label="参与模型">
-      {(['A', 'B'] as const).map((seat) => {
-        const model = dialogue.slots[seat].modelBinding.model;
-        return (
-          <span className="rd-seat-model" data-seat={seat} title={model} key={seat}>
-            {model}
-          </span>
-        );
-      })}
-    </div>
+    <>
+      <div className="rd-seats" role="group" aria-label={t('参与模型')}>
+        {(['A', 'B'] as const).map((seat) => {
+          const model = dialogue.slots[seat].modelBinding.model;
+          return (
+            <span className="rd-seat-model" data-seat={seat} title={model} key={seat}>
+              {model}
+            </span>
+          );
+        })}
+      </div>
+      {sameReasoningModel(dialogue.slots.A, dialogue.slots.B) && (
+        <small>{t('两位助手使用同一模型，分别生成意见。')}</small>
+      )}
+    </>
   );
 }
 
@@ -158,23 +165,39 @@ function SidebarBudget({ data, unit }: Pick<SidebarProps, 'data' | 'unit'>) {
     (operation) => operation.status === 'DISPATCHED',
   ).length;
   const hasCost = data.usage.spent > 0 || data.usage.unknown > 0 || data.usage.reserved > 0;
-  const budgetLabel = data.view.task.budgetUnit === 'modelCalls' ? '次' : '微美元';
+  const budgetLabel = data.view.task.budgetUnit === 'modelCalls' ? t('次') : t('微美元');
   const allocated = (amount: number) => `${amount.toLocaleString('zh-CN')} ${budgetLabel}`;
   return (
     <div className="rd-meter">
       <div className="rd-budget-line">
-        <span>已分配调用</span>
+        <span>{t('已分配调用')}</span>
         <strong>
           {unit.callsAllocated} / {unit.maxCalls}
         </strong>
       </div>
-      <progress aria-label="已分配调用" value={unit.callsAllocated} max={unit.maxCalls} />
+      <progress aria-label={t('已分配调用')} value={unit.callsAllocated} max={unit.maxCalls} />
       {(hasCost || dispatched > 0) && (
         <div className="rd-budget-line rd-usage">
-          {dispatched > 0 && <span>{dispatched} 个调用在途</span>}
-          {data.usage.spent > 0 && <span>已记账 {allocated(data.usage.spent)}</span>}
-          {data.usage.reserved > 0 && <span>预留 {allocated(data.usage.reserved)}</span>}
-          {data.usage.unknown > 0 && <span>待确认 {allocated(data.usage.unknown)}</span>}
+          {dispatched > 0 && (
+            <span>
+              {dispatched} {t('个调用在途')}
+            </span>
+          )}
+          {data.usage.spent > 0 && (
+            <span>
+              {t('已记账')} {allocated(data.usage.spent)}
+            </span>
+          )}
+          {data.usage.reserved > 0 && (
+            <span>
+              {t('预留')} {allocated(data.usage.reserved)}
+            </span>
+          )}
+          {data.usage.unknown > 0 && (
+            <span>
+              {t('待确认')} {allocated(data.usage.unknown)}
+            </span>
+          )}
         </div>
       )}
     </div>
@@ -200,7 +223,7 @@ function SidebarActions({
           disabled={busy}
           onClick={() => control('PAUSE')}
         >
-          暂停
+          {t('暂停')}
         </button>
       )}
       {allowedActions.resume && unit.waitReason !== 'INPUT' && (
@@ -211,18 +234,18 @@ function SidebarActions({
           disabled={busy}
           onClick={() => control('RESUME')}
         >
-          恢复
+          {t('恢复')}
         </button>
       )}
       <details className="rd-more">
-        <summary>更多操作</summary>
+        <summary>{t('更多操作')}</summary>
         <div className="rd-actions">
           <button
             type="button"
             className="rd-artifact"
             onClick={() => onArtifact(unit.configArtifactHash)}
           >
-            问题与授权 <Icon name="external" size={13} />
+            {t('问题与授权')} <Icon name="external" size={13} />
           </button>
           {allowedActions.cancel && (
             <button
@@ -232,7 +255,7 @@ function SidebarActions({
               disabled={busy}
               onClick={() => control('CANCEL')}
             >
-              取消推理
+              {t('取消推理')}
             </button>
           )}
         </div>
@@ -255,7 +278,7 @@ function SidebarNotice({ unit, data }: Pick<SidebarProps, 'unit' | 'data'>) {
         <ChatContent text={stop.text} />
       ) : (
         <details className="rd-disclosure">
-          <summary>查看运行原因</summary>
+          <summary>{t('查看运行原因')}</summary>
           <code>{stop.code}</code>
         </details>
       )}
@@ -309,7 +332,7 @@ export function ReasoningSidebar(props: SidebarProps) {
   return (
     <section
       className="rd-panel"
-      aria-label="双助手推理"
+      aria-label={t('双助手推理')}
       data-view={page}
       ref={panel}
       onClickCapture={(event) => {
@@ -328,8 +351,12 @@ export function ReasoningSidebar(props: SidebarProps) {
             <span className="rd-discussion-progress">
               {discussionProgressLabel(unit)} ·{' '}
               {dialogue.discussion.maximumRounds !== undefined
-                ? `上限 ${dialogue.discussion.maximumRounds} 轮`
-                : `原最低 ${dialogue.discussion.minimumRounds} 轮`}
+                ? t('上限 {maximumRounds} 轮', {
+                    maximumRounds: String(dialogue.discussion.maximumRounds),
+                  })
+                : t('原最低 {minimumRounds} 轮', {
+                    minimumRounds: String(dialogue.discussion.minimumRounds),
+                  })}
             </span>
           ) : (
             <SidebarBudget {...props} />
@@ -349,14 +376,14 @@ export function ReasoningSidebar(props: SidebarProps) {
       )}
       {!needsInput && <SidebarNotice unit={unit} data={props.data} />}
       {report && (
-        <nav className="rd-panel-nav" aria-label="推理视图">
+        <nav className="rd-panel-nav" aria-label={t('推理视图')}>
           <button
             type="button"
             className="rd-tab"
             aria-pressed={page === 'report'}
             onClick={() => changePage('report')}
           >
-            报告
+            {t('报告')}
           </button>
           <button
             type="button"
@@ -364,7 +391,7 @@ export function ReasoningSidebar(props: SidebarProps) {
             aria-pressed={page === 'process'}
             onClick={() => changePage('process')}
           >
-            对话
+            {t('对话')}
           </button>
         </nav>
       )}
@@ -377,7 +404,7 @@ export function ReasoningSidebar(props: SidebarProps) {
             onArtifact={onArtifact}
           />
           <details className="rd-disclosure rd-run-info">
-            <summary>模型、调用与授权</summary>
+            <summary>{t('模型、调用与授权')}</summary>
             <div>
               <SidebarModels dialogue={dialogue} />
               <SidebarBudget {...props} />

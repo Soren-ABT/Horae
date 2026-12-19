@@ -640,9 +640,7 @@ describe('actual PDF ingestion through MCP, official offline SDK and Metis accep
     }
     expect(current.toolBudget.scannedBytesUsed).toBe(exactScans);
     expect(exactScans).toBeGreaterThan(e.original.length);
-    await expect(attemptReview(e, ackOf(research))).rejects.toMatchObject({
-      code: 'STALE_INPUT',
-    });
+    await expect(attemptReview(e, ackOf(research))).rejects.toThrow('UNKNOWN_DESKTOP_METHOD');
     const delivered = await e.state();
     expect(delivered.view.task).toMatchObject({ status: 'READY', stopReason: null });
     expect(delivered.state.candidate).toBeNull();
@@ -673,9 +671,7 @@ describe('actual PDF ingestion through MCP, official offline SDK and Metis accep
       expect(research.check!.items.find((item) => item.targetKind === 'SOURCE')!.status).toBe(
         'FAIL',
       );
-      await expect(attemptReview(e, ackOf(research))).rejects.toMatchObject({
-        code: 'STALE_INPUT',
-      });
+      await expect(attemptReview(e, ackOf(research))).rejects.toThrow('UNKNOWN_DESKTOP_METHOD');
       const delivered = await e.state();
       expect(delivered.view.task.status).toBe('READY');
       expect(delivered.state.candidate).toBeNull();
@@ -706,9 +702,7 @@ describe('actual PDF ingestion through MCP, official offline SDK and Metis accep
       pdfOriginalBytes: e.original.length,
       pdfOriginalReads: 1,
     });
-    await expect(attemptReview(e, ackOf(failed))).rejects.toMatchObject({
-      code: 'STALE_INPUT',
-    });
+    await expect(attemptReview(e, ackOf(failed))).rejects.toThrow('UNKNOWN_DESKTOP_METHOD');
     const current = await e.state();
     await e.service.handle('desktop.revokeUserKnowledge', {
       taskId: e.taskId,

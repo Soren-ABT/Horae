@@ -1,4 +1,5 @@
 import type { UserWorkspaceController } from './user-workspace.js';
+import { workspaceReasoningExecution } from './reasoning-draft.js';
 type Ports = Pick<
   UserWorkspaceController,
   | 'attachments'
@@ -45,11 +46,11 @@ export function createWorkspaceReasoningAction({
         question: message.trim(),
         target: reasoning.selection.target,
         ...(reasoning.selection.consumer ? { consumer: reasoning.selection.consumer } : {}),
-        maxCalls: reasoningTotalSteps,
-        execution: {
-          kind: 'BILATERAL_DIALOGUE',
-          maxDiscussionRounds: reasoningMaximumRounds,
-        },
+        ...workspaceReasoningExecution(
+          reasoning.selection,
+          reasoningMaximumRounds,
+          reasoningTotalSteps,
+        ),
         ...(!run || run.state === 'STOPPED'
           ? {
               runPolicy: {

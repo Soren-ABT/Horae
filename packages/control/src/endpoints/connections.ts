@@ -54,11 +54,17 @@ async function handleSaveConnection(
       newReference = await ports.vault.put(input.apiKey);
       credentialRef = newReference;
     }
+    const contextTokens =
+      input.contextTokens ??
+      (sameCredentialTarget && previous?.model === input.model
+        ? previous.contextTokens
+        : undefined);
     const record: ConnectionRecord = {
       id,
       label: input.label,
       provider: input.provider,
       model: input.model,
+      ...(contextTokens !== undefined && { contextTokens }),
       ...(input.baseUrl ? { baseUrl: input.baseUrl } : {}),
       ...(input.parameters ? { parameters: input.parameters } : {}),
       revision: (previous?.revision ?? 0) + 1,

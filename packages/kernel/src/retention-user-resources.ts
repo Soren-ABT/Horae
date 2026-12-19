@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  SaveResourcePreferencesInputSchema,
+  ResourcePreferenceFieldsSchema,
   ResourceRoleSchema,
   ModelCapabilitiesSchema,
 } from '../../contracts/src/model-resources.js';
@@ -17,7 +17,7 @@ import {
 
 const Id = z.string().min(1),
   Revision = z.number().int().nonnegative();
-export const ResourcePreferencesSchema = SaveResourcePreferencesInputSchema.omit({
+export const ResourcePreferencesSchema = ResourcePreferenceFieldsSchema.omit({
   expectedRevision: true,
 }).extend({ revision: Revision });
 export const FrozenResourceCandidateSchema = z.strictObject({
@@ -43,6 +43,7 @@ export const TaskResourceSnapshotBodySchema = z.strictObject({
   revision: Revision,
   catalogRevision: Revision,
   preferences: ResourcePreferencesSchema,
+  directChatModelId: Id.optional(),
   pools: z.array(FrozenResourcePoolSchema),
 });
 const noArtifactKinds = [

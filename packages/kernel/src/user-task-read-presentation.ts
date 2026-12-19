@@ -1,6 +1,7 @@
+import { modelFailureMessage } from '../../contracts/src/model-execution.js';
 import { createHash } from 'node:crypto';
 import { isInternalMessage } from './report-work-message.js';
-import type { ArtifactStore } from '../../storage/src/index.js';
+import type { ArtifactStore, Store } from '../../storage/src/index.js';
 import { canonicalJson, type Operation, type Task } from '../../contracts/src/index.js';
 import {
   USER_TASK_LIMITS,
@@ -20,6 +21,16 @@ import {
 } from '../../contracts/src/instructions.js';
 
 interface MessageSource {
+  historicalToolMessage(message: UserMessageRecord): string | undefined;
+  result(operationId: string):
+    | {
+        taskId: string;
+        failure?: import('../../contracts/src/model-execution.js').ModelFailure;
+        reasoningSummary?: string;
+        reasoningSummaryTruncated?: true;
+      }
+    | undefined
+    | null;
   turn(turnId: string): UserTurnRecord | undefined;
   execution(taskId: string, operationId: string): ModelExecutionRecord | null;
   operation(taskId: string, operationId: string): Operation;
@@ -87,7 +98,17 @@ export function presentUserMessages(
       source.fail('MODEL_SOURCE_CONFLICT', 'Message source does not match its recorded operation');
     const binding = execution ? RealModelBindingSchema.parse(execution.binding) : null;
     const internal = isInternalMessage(message, source.turn);
+    const result =
+      !internal &&
+      message.role === 'assistant' &&
+      message.operationId &&
+      (message.kind === 'invalid' || binding?.provider === 'openai')
+        ? source.result(message.operationId)
+        : null;
+    const failure = message.kind === 'invalid' ? result?.failure : undefined;
     const bytes = internal ? Buffer.alloc(0) : artifacts.read(message.artifactHash);
+    const replacement = internal ? undefined : source.historicalToolMessage(message);
+    const unexecutedTool = !!replacement && message.kind === 'answer';
     let excerpt = bytes.subarray(0, USER_TASK_LIMITS.excerptBytes).toString('utf8');
     if (bytes.length > USER_TASK_LIMITS.excerptBytes) excerpt = excerpt.replace(/\uFFFD$/, '');
     const operation =
@@ -96,6 +117,7 @@ export function presentUserMessages(
         : null;
     return {
       ...message,
+      ...(unexecutedTool && { kind: 'invalid' as const }),
       ...(internal ? { internal: true } : {}),
       ...(message.attachmentAssociationId
         ? {
@@ -105,8 +127,23 @@ export function presentUserMessages(
       modelSource: binding
         ? { provider: binding.provider, model: binding.model, revision: binding.revision }
         : null,
-      excerpt,
-      truncated: bytes.length > USER_TASK_LIMITS.excerptBytes,
+      excerpt:
+        replacement ??
+        (failure && !excerpt.startsWith(modelFailureMessage(failure))
+          ? modelFailureMessage(failure)
+          : excerpt),
+      ...(failure && { failure }),
+      ...(result?.taskId === task.id &&
+      result.reasoningSummary &&
+      !unexecutedTool &&
+      !message.reasoningWorkUnitId &&
+      message.kind !== 'invalid'
+        ? {
+            reasoningSummary: result.reasoningSummary,
+            ...(result.reasoningSummaryTruncated && { reasoningSummaryTruncated: true as const }),
+          }
+        : {}),
+      truncated: !replacement && bytes.length > USER_TASK_LIMITS.excerptBytes,
       historical:
         task.status === 'CANCELLED' ||
         (operation !== null &&
@@ -116,6 +153,39 @@ export function presentUserMessages(
         message.contractVersion !== task.contractVersion,
     };
   });
+}
+
+export function presentResearchAccess(
+  store: Store,
+  task: Pick<Task, 'mode' | 'id'>,
+  migrated: boolean,
+): Pick<UserTaskView, 'priorResearchPolicy'> {
+  return task.mode !== 'research' && migrated && store.getRecord('research-policy', task.id)
+    ? { priorResearchPolicy: true }
+    : {};
+}
+
+export function presentPaperSearchTurns(
+  messages: Pick<UserMessageRecord, 'kind' | 'turnId'>[],
+  requests: UserToolRequest[],
+): Pick<UserTaskView, 'paperSearchTurnIds'> {
+  if (!requests.length) return {};
+  // The receipt table shows only the latest 20 calls. History pages can contain earlier searches.
+  const searches = new Set<string>();
+  for (const { call, sourceTurnId } of requests) {
+    if (call.name !== 'mcp.call') continue;
+    const { tool, serverId } = call.arguments;
+    if (
+      (serverId === 'arxiv' && tool === 'search_papers') ||
+      (serverId === 'openalex' && tool === 'search_works')
+    )
+      searches.add(sourceTurnId);
+  }
+  if (!searches.size) return {};
+  const turns = messages.flatMap((m) =>
+    m.kind === 'tool' && m.turnId && searches.has(m.turnId) ? [m.turnId] : [],
+  );
+  return turns.length ? { paperSearchTurnIds: [...new Set(turns)] } : {};
 }
 
 export function presentTaskTools(

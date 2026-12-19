@@ -48,6 +48,7 @@ const ExecutionErrorPayloadSchema = z.strictObject({
   kind: z.literal('error'),
   code: z.string().min(1).max(80),
   message: z.string().max(512),
+  userFeedback: z.string().max(2048).optional(),
 });
 export const ExecutionRequestErrorResultSchema = z
   .strictObject({

@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   SideBrowserBounds,
@@ -73,7 +74,7 @@ export function useSideBrowser(viewportId: string) {
       if (version === request.current) setPage(state);
     } catch (error) {
       if (version === request.current)
-        setBrowserError(error instanceof Error ? error.message : '无法连接侧栏浏览器。');
+        setBrowserError(error instanceof Error ? error.message : t('无法连接侧栏浏览器。'));
     }
   }, []);
   const command = useCallback(

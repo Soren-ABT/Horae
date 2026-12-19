@@ -41,7 +41,7 @@ export function criticalExchangeInstructions(state: BilateralDialogueState, seat
     ? JSON.stringify(requestedStageAction[goal])
     : '"REVIEW"|"APPLY"|"COMPARE"|"EXPERIMENT"';
   return seat === 'A'
-    ? `回应对方最重要的质疑，写出你现在的立场、改变或坚持的理由。若已有可交出的阶段成果，在 stage 提议具体版本：{kind:"PROPOSE",actionKind:${action},nextStep,use,items:[{requirement:"q1",refs:["已发表的完整观点ref"],status:"ANSWERED"|"DEFERRED"}],reservations:[{ref,impact,reason}]}。nextStep 的文字会直接显示给用户。用原题里的名称写下结论或具体下一步，use 说明谁能据此做什么、适用到哪里。逐项覆盖要求，系统分配的要求编号写在 items[].requirement。原题的变量、型号和引文照原样保留。实验还须 experiment:{observation,ifFirst,ifSecond,inconclusive}，说明怎样看出差别、两种观测各怎样改变决定、区分不开时怎么办。`
+    ? `回应对方最重要的质疑，写出你现在的立场、改变或坚持的理由。若已有可交出的阶段成果，在 stage 提议具体版本：{kind:"PROPOSE",actionKind:${action},nextStep:"具体结论或下一步",use:"适用条件",items:[{requirement:"q1",refs:["已发表的完整观点ref"],status:"ANSWERED"|"DEFERRED"}],reservations:[{ref,impact,reason}]}。nextStep 的文字会直接显示给用户。用原题里的名称写下结论或具体下一步，use 说明谁能据此做什么、适用到哪里。逐项覆盖要求，系统分配的要求编号写在 items[].requirement。原题的变量、型号和引文照原样保留。实验还须 experiment:{observation,ifFirst,ifSecond,inconclusive}，说明怎样看出差别、两种观测各怎样改变决定、区分不开时怎么办。`
     : '读 stageOffer 和 A 的原话后，从你的立场独立检验这份具体交付。给出公开理由；有实质保留时说明它改变行动还是限制结论，没有发现时说明查过的范围。能否按所列条件进入下一步？有 stageOffer 才填 stage:{kind:"ASSESS",offerTurnId:stageOffer.turnId,readiness:"READY"|"BLOCKED",reason,reservations:[{ref,impact,reason}]}。新改的实质版本要让对方看过。';
 }
 

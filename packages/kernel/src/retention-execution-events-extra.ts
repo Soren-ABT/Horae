@@ -8,6 +8,7 @@ import { retainedCommitDetail } from './retention-commit.js';
 import { Count, Hash, Id, Text, link, refs, result } from './retention-execution-types.js';
 
 const Metadata = {
+  ModelRequestRefusalRecovered: z.strictObject({ operationId: Id }),
   ClusterDisabled: z.strictObject({ reason: Text, closedTask: z.literal(true).optional() }),
   ObjectTransformReleased: z.strictObject({ requestId: Id, jobId: Id }),
   UserPermissionChanged: z.strictObject({

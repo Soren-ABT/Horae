@@ -1,3 +1,4 @@
+import { t, useInterfaceLanguage } from '../../i18n.js';
 import { memo, useLayoutEffect, useRef, useState, type ComponentType } from 'react';
 import { isTypeScriptDocument } from '../../../../../../packages/contracts/src/workspace-diagnostics.js';
 import type { WorkspaceFileTab } from '../../workspace-presentation.js';
@@ -31,9 +32,11 @@ export const FileWorkbench = memo(function FileWorkbench({
   diagnosticsAvailable,
   onOpenFile,
 }: FileProps) {
+  useInterfaceLanguage();
   const { path, revisionHash } = file;
   const directory = useProjectDirectory();
-  const current = directory?.workspace.revisionHash === revisionHash ? directory : null;
+  const current =
+    !file.revisionCount && directory?.workspace.revisionHash === revisionHash ? directory : null;
   const preview = useFilePreview(taskId, file, !hidden);
   const historicalListing = (file.sequence ?? 0) > 0;
   const revision = useRevisionFileList(taskId, file, !hidden && !current && historicalListing);
@@ -53,7 +56,7 @@ export const FileWorkbench = memo(function FileWorkbench({
   const canCheck = diagnosticsAvailable && head && !head.missing && isTypeScriptDocument(path);
   const projectName = rootLabel?.split(/[\\/]/).filter(Boolean).at(-1);
   const label = path.split('/').at(-1) ?? path;
-  const copyLabel = source.page?.truncated ? '复制预览内容' : '复制文件内容';
+  const copyLabel = source.page?.truncated ? t('复制预览内容') : t('复制文件内容');
   const sidebar = (visible: boolean, back: () => void) => {
     const open = (next: WorkspaceFileTab) => {
       back();
@@ -75,12 +78,12 @@ export const FileWorkbench = memo(function FileWorkbench({
     );
   };
   return (
-    <div className="file-workbench" hidden={hidden} aria-label={'文件 ' + label}>
+    <div className="file-workbench" hidden={hidden} aria-label={t('文件') + ' ' + label}>
       <WorkbenchFrame
         leading={
           <FileBreadcrumb
             path={path}
-            rootLabel={projectName || '项目'}
+            rootLabel={projectName || t('项目')}
             directory={current}
             revision={revision}
             browsable={!!current || historicalListing}
@@ -88,20 +91,20 @@ export const FileWorkbench = memo(function FileWorkbench({
             onSelect={(next) => onOpenFile({ ...file, path: next })}
           />
         }
-        sidebarLabel={current ? '项目文件' : '更改的文件'}
+        sidebarLabel={current ? t('项目文件') : t('更改的文件')}
         {...(current || historicalListing ? { sidebar } : {})}
         actions={
           <>
             {canPreview && !showDiff && (
               <WorkbenchButton
                 icon={rendered ? 'code' : 'file'}
-                label={rendered ? '查看源代码' : '查看文档预览'}
+                label={rendered ? t('查看源代码') : t('查看文档预览')}
                 onClick={() => setReading(rendered ? 'source' : 'preview')}
               />
             )}
             <WorkbenchButton
               icon="diff"
-              label={showDiff && canCompare ? '显示文件' : '显示更改'}
+              label={showDiff && canCompare ? t('显示文件') : t('显示更改')}
               pressed={showDiff && canCompare}
               disabled={!canCompare}
               onClick={() => setShowDiff(!showDiff)}
@@ -109,19 +112,24 @@ export const FileWorkbench = memo(function FileWorkbench({
             {canCheck && (
               <WorkbenchButton
                 icon="activity"
-                label={showDiagnostics ? '收起文件诊断' : '检查当前文件'}
+                label={showDiagnostics ? t('收起文件诊断') : t('检查当前文件')}
                 pressed={showDiagnostics}
                 onClick={() => setShowDiagnostics(!showDiagnostics)}
               />
             )}
-            <WorkbenchMore label="复制选项" icon="copy">
-              <button type="button" onClick={() => copyWorkbenchText(path, '已复制文件路径')}>
-                复制文件路径
+            <WorkbenchMore label={t('复制选项')} icon="copy">
+              <button type="button" onClick={() => copyWorkbenchText(path, t('已复制文件路径'))}>
+                {t('复制文件路径')}
               </button>
               <button
                 type="button"
                 disabled={!source.page || source.page.missing}
-                onClick={() => copyWorkbenchText(source.text, '已' + copyLabel)}
+                onClick={() =>
+                  copyWorkbenchText(
+                    source.text,
+                    source.page?.truncated ? t('已复制预览内容') : t('已复制文件内容'),
+                  )
+                }
               >
                 {copyLabel}
               </button>
@@ -172,35 +180,35 @@ function FileEditor({
       <p className="workbench-message" role="alert">
         {error}
         <button type="button" className="text-button" onClick={preview.retry}>
-          重新读取
+          {t('重新读取')}
         </button>
       </p>
     );
   if (loading)
     return (
       <p className="workbench-message" role="status">
-        正在读取文件…
+        {t('正在读取文件…')}
       </p>
     );
   return (
     <>
-      {limited && <p className="bench-note">差异超出逐行比较范围，正在显示文件内容。</p>}
+      {limited && <p className="bench-note">{t('差异超出逐行比较范围，正在显示文件内容。')}</p>}
       {!preview.showDiff &&
         isMarkdownPath(path) &&
         source.page &&
         (source.page.fileBytes > MARKDOWN_PREVIEW_BYTES ? (
-          <p className="bench-note">文档超过 128 KiB，使用源码阅读。</p>
+          <p className="bench-note">{t('文档超过 128 KiB，使用源码阅读。')}</p>
         ) : (
-          source.page.truncated && <p className="bench-note">读完整份文档后可切换预览。</p>
+          source.page.truncated && <p className="bench-note">{t('读完整份文档后可切换预览。')}</p>
         ))}
       {preview.head?.missing && sourceVisible && (
-        <p className="bench-note">已删除 · 删除前的内容</p>
+        <p className="bench-note">{t('已删除 · 删除前的内容')}</p>
       )}
       {rendered && source.text ? (
         <div
           className="workbench-document"
           role="region"
-          aria-label="文档预览"
+          aria-label={t('文档预览')}
           ref={content}
           onScroll={record}
           tabIndex={0}
@@ -232,20 +240,21 @@ function FileEditor({
           ))}
         </div>
       ) : (
-        <p className="workbench-message">文件内容为空</p>
+        <p className="workbench-message">{t('文件内容为空')}</p>
       )}
       {sourceVisible && source.page?.truncated && (
         <div className="bench-page-footer">
           <span>
             {source.error ||
-              '已显示 ' +
+              t('已显示') +
+                ' ' +
                 Math.ceil((source.page.offsetBytes + source.page.bytesRead) / 1024) +
                 ' / ' +
                 Math.ceil(source.page.fileBytes / 1024) +
                 ' KiB'}
           </span>
           <button type="button" disabled={source.busy} onClick={source.loadMore}>
-            {source.busy ? '正在读取…' : source.error ? '重新读取' : '继续读取'}
+            {source.busy ? t('正在读取…') : source.error ? t('重新读取') : t('继续读取')}
           </button>
         </div>
       )}
@@ -257,5 +266,7 @@ function copyWorkbenchText(text: string, message: string) {
   void window.horae
     .copyText({ text })
     .then(() => toast({ title: message, tone: 'success' }))
-    .catch((failure) => toast({ title: '复制失败', description: String(failure), tone: 'error' }));
+    .catch((failure) =>
+      toast({ title: t('复制失败'), description: String(failure), tone: 'error' }),
+    );
 }

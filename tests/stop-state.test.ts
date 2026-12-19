@@ -75,6 +75,27 @@ describe('shutdown inventory reads', () => {
     expect(network).toHaveBeenCalledTimes(1);
   });
 
+  it('recognizes a stopped chat with a saved message and keeps active executions in the shutdown inventory', () => {
+    const { store, owner } = fixture();
+    store.putRecord('task', 'chat', { id: 'chat', status: 'BLOCKED' });
+    store.putRecord('user-state', 'chat', { runId: 'r' });
+    store.putRecord('user-run', 'r', { state: 'STOPPED' });
+    store.putRecord('user-inbox', 'draft', { receipt: { taskId: 'chat', status: 'QUEUED' } });
+    const inventory = () => readStopState(store, owner, () => []);
+    expect(inventory().tasks[0]?.idleUserChat).toBe(true);
+    store.putRecord('user-run', 'r', { state: 'PAUSED' });
+    expect(inventory().tasks[0]?.idleUserChat).toBe(true);
+    store.putRecord('user-run', 'r', { state: 'ACTIVE' });
+    expect(inventory().tasks[0]?.idleUserChat).toBeUndefined();
+    store.putRecord('user-run', 'r', { state: 'STOPPED' });
+    store.putRecord('operation', 'op', { id: 'op', taskId: 'chat', status: 'DISPATCHED' });
+    expect(inventory().tasks[0]?.idleUserChat).toBeUndefined();
+    expect(inventory().unresolvedOperationIds).toEqual(['op']);
+    store.putRecord('operation', 'op', { id: 'op', taskId: 'chat', status: 'UNKNOWN' });
+    expect(inventory().tasks[0]?.idleUserChat).toBe(true);
+    expect(inventory().unresolvedOperationIds).toEqual(['op']);
+  });
+
   it('uses partial indexes and iterates metadata without loading completed operation histories', () => {
     const { store, owner } = fixture();
     store.transaction(() => {

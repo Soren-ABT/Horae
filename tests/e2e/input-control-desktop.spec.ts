@@ -17,6 +17,7 @@ import type { TaskView } from '../../packages/kernel/src/engine.js';
 import type { ListActivityView } from '../../packages/contracts/src/activity.js';
 import type { UserTaskView } from '../../packages/contracts/src/user-task.js';
 import { canonicalJson } from '../../packages/contracts/src/index.js';
+import type { PaperCard } from '../../packages/contracts/src/paper-search.js';
 
 const require = createRequire(import.meta.url);
 type InputHost = {
@@ -29,7 +30,167 @@ type InputHost = {
   evidence: string;
 };
 
-async function withInputHost(paginated: boolean, use: (host: InputHost) => Promise<void>) {
+async function saveInputScreenshot(
+  page: Page,
+  running: ElectronApplication,
+  path: string,
+  clip?: { x: number; y: number; width: number; height: number } | null,
+) {
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await Promise.all(
+      document
+        .getAnimations()
+        .filter((animation) => animation.effect?.getTiming().iterations !== Infinity)
+        .map((animation) => animation.finished.catch(() => {})),
+    );
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+    );
+  });
+  const png = await running.evaluate(async ({ BrowserWindow }, box) => {
+    const contents = BrowserWindow.getAllWindows()[0]!.webContents;
+    const frame = await new Promise<Electron.NativeImage>((resolve, reject) => {
+      const timer = setTimeout(() => reject(Error('No offscreen Electron paint received')), 5000);
+      contents.once('paint', (_event, _dirty, frame) => {
+        clearTimeout(timer);
+        resolve(frame);
+      });
+      contents.invalidate();
+    });
+    return (
+      box
+        ? frame.crop({
+            x: Math.round(box.x),
+            y: Math.round(box.y),
+            width: Math.round(box.width),
+            height: Math.round(box.height),
+          })
+        : frame
+    )
+      .toPNG()
+      .toString('base64');
+  }, clip ?? null);
+  writeFileSync(path, Buffer.from(png, 'base64'));
+}
+
+test('paper results expand inline, paginate, save, open in a side tab and survive a reload', async () => {
+  test.setTimeout(120_000);
+  const examples = [
+    ['Attention Is All You Need', 'Ashish Vaswani', 2017, '1706.03762'],
+    ['Universal Transformers', 'Mostafa Dehghani', 2018, '1807.03819'],
+    ['Adaptive Computation Time for Recurrent Neural Networks', 'Alex Graves', 2016, '1603.08983'],
+    ['Deep Equilibrium Models', 'Shaojie Bai', 2019, '1909.01377'],
+    ['Recurrent Independent Mechanisms', 'Anirudh Goyal', 2019, '1909.10893'],
+    [
+      'Transformer-XL: Attentive Language Models Beyond a Fixed-Length Context',
+      'Zihang Dai',
+      2019,
+      '1901.02860',
+    ],
+  ] as const;
+  const sample: Omit<PaperCard, 'taskId' | 'turnId'> = {
+    id: 'literature-card',
+    source: 'arXiv',
+    query: '共享深度与循环计算',
+    goal: '比较循环计算对序列建模的影响。',
+    total: 216,
+    createdAt: new Date().toISOString(),
+    papers: Array.from({ length: 16 }, (_, i) => {
+      const work = examples[i];
+      return {
+        id: 'arxiv:' + (work?.[3] ?? 'fixture-' + i),
+        title: work?.[0] ?? '分页测试记录 ' + (i + 1),
+        authors: work ? [work[1]] : [],
+        venue: 'arXiv',
+        year: work?.[2] ?? null,
+        abstract: '界面示例，比较重复计算与不同深度下的表现。',
+        citations: null,
+        doi: null,
+        pdf: work ? 'https://arxiv.org/pdf/' + work[3] : null,
+        url: work ? 'https://arxiv.org/abs/' + work[3] : 'https://arxiv.org',
+      };
+    }),
+    review: {
+      summary:
+        '通用 Transformer 在深度方向重复使用同一计算块，是这个问题最直接的阅读起点 [2]。可以先与标准 Transformer 的逐层变换作比较 [1]，再看自适应计算时间如何让不同输入使用不同数量的计算步骤 [3]。如果关注迭代是否必须持续到稳定状态，平衡模型提供了另一种建模思路 [4]。整理这些工作时，可分别记录参数是否共享、模型如何决定停止，以及实验对照是否匹配计算预算。',
+      assessments: [
+        { ordinal: 2, score: 94, reason: '直接讨论跨深度共享计算及自适应迭代。' },
+        { ordinal: 3, score: 89, reason: '给出了随输入调整计算量的机制。' },
+        { ordinal: 4, score: 82, reason: '描述固定点形式的深度计算。' },
+      ],
+    },
+    receipts: {},
+  };
+  await withInputHost(
+    false,
+    async ({ page, running, evidence, message }) => {
+      await message.fill('');
+      const row = page.getByRole('region', { name: '论文检索 · 共享深度与循环计算', exact: true });
+      const open = row.getByRole('button', { name: '显示论文检索结果' });
+      await expect(open).toBeVisible();
+      await open.click();
+      await expect(row.locator('[data-paper-ordinal]')).toHaveCount(5);
+      await saveInputScreenshot(
+        page,
+        running,
+        join(evidence, 'paper-results-inline.png'),
+        await row.boundingBox(),
+      );
+      await row.getByRole('button', { name: '展开综述' }).click();
+      await expect(row.getByRole('button', { name: '收起综述' })).toBeVisible();
+      await row.getByRole('button', { name: '再显示 10 篇' }).click();
+      await expect(row.locator('[data-paper-ordinal]')).toHaveCount(15);
+      await row.getByRole('button', { name: '相关性' }).click();
+      await expect(row.locator('[data-paper-ordinal]').first()).toHaveAttribute(
+        'data-paper-ordinal',
+        '2',
+      );
+      await row.getByRole('button', { name: '第 2 篇详情' }).click();
+      await row.getByRole('button', { name: '核查来源与相关性' }).click();
+      await expect(row.getByText('arXiv 编号一致')).toBeVisible();
+      await expect(row.getByText('摘要命中 循环计算', { exact: false })).toBeVisible();
+      await row.getByRole('button', { name: '收录到资料库' }).click();
+      await expect(
+        row.getByRole('button', { name: '已收录到「研究项目 / 参考文献」' }),
+      ).toBeVisible();
+      await row.getByRole('button', { name: '全屏查看' }).click();
+      const full = page.getByRole('dialog', { name: '全屏论文检索' });
+      await expect(full.locator('[data-paper-ordinal]')).toHaveCount(16);
+      await page.keyboard.press('Escape');
+      await expect(full).toHaveCount(0);
+      await row.getByRole('button', { name: '在侧栏标签页中打开检索结果' }).click();
+      const dock = page.getByRole('region', { name: '论文检索标签页' });
+      await expect(dock.locator('[data-paper-ordinal]')).toHaveCount(16);
+      await expect(row.getByRole('button', { name: '已打开论文检索结果' })).toBeVisible();
+      await expect(row.getByRole('table')).toHaveCount(0);
+      await expect(
+        dock.getByRole('heading', { name: '论文检索 · 共享深度与循环计算' }),
+      ).toBeInViewport();
+      const dockBounds = await dock.boundingBox();
+      expect(dockBounds!.x).toBeGreaterThan((await page.locator('body').boundingBox())!.width / 2);
+      await saveInputScreenshot(page, running, join(evidence, 'paper-results-sidebar.png'));
+      await page.reload();
+      await page.locator('.conversation-name').filter({ hasText: '研究资料检索' }).click();
+      await expect(row.getByText('1 篇已收录到「研究项目 / 参考文献」')).toBeVisible();
+      await page.getByRole('button', { name: '打开资料空间', exact: true }).click();
+      await page.getByRole('button', { name: /研究项目 \/ 参考文献/ }).click();
+      await expect(page.getByRole('button', { name: '返回全部资料' })).toBeVisible();
+      await expect(
+        page.locator('.library-results').getByText('Universal Transformers.md'),
+      ).toBeVisible();
+    },
+    sample,
+  );
+});
+
+async function withInputHost(
+  paginated: boolean,
+  use: (host: InputHost) => Promise<void>,
+  paperCard?: Omit<PaperCard, 'taskId' | 'turnId'>,
+) {
   // This is a renderer/isolated-preload test. Kernel/pipe authorization and
   // submission transactions are covered separately by real actor tests.
   const directory = mkdtempSync(join(tmpdir(), 'horae-input-renderer-'));
@@ -141,6 +302,13 @@ async function withInputHost(paginated: boolean, use: (host: InputHost) => Promi
       },
     ];
     const newestMessage = task.messages[0]!;
+    if (paperCard) {
+      task.paperSearchTurnIds = [turnId];
+      newestMessage.kind = 'tool';
+      newestMessage.excerpt = '检索论文的标题和摘要。';
+      task.view.task.title = '研究资料检索';
+      task.root.goal = '帮我找几篇关于共享深度与循环计算的论文，看看哪些适合写进综述。';
+    }
     if (paginated)
       task.messages.unshift(
         {
@@ -203,6 +371,7 @@ async function withInputHost(paginated: boolean, use: (host: InputHost) => Promi
       fixture,
       JSON.stringify({
         task,
+        paperCards: paperCard ? [{ ...paperCard, taskId, turnId }] : [],
         activity,
         reasoning,
         reasoningHistory,
@@ -278,6 +447,73 @@ async function withInputHost(paginated: boolean, use: (host: InputHost) => Promi
   }
 }
 
+test('reorders queued messages by drag, keyboard and priority controls in the composer', async () => {
+  test.setTimeout(60_000);
+  await withInputHost(false, async ({ running, page, message, evidence }) => {
+    const list = page.getByRole('list', { name: '待发消息', exact: true });
+    const previews = list.locator('.queued-input-preview');
+    const samples = [
+      '先列出实验真实输入与假设。',
+      '整理对照实验中需要复查的原始数据。',
+      '最后把实验说明补到项目文档。',
+    ];
+    for (const [index, text] of samples.entries()) {
+      await message.fill(text);
+      await message.press('Enter');
+      await expect(previews).toHaveText(samples.slice(0, index + 1));
+    }
+
+    const handleAt = (position: number) =>
+      list.getByRole('button', { name: `排序第 ${position} 条待发消息` });
+    const dragBetween = async (from: number, to: number) => {
+      const handle = handleAt(from);
+      await expect(handle).toBeEnabled();
+      await handle.hover();
+      const start = (await handle.boundingBox())!;
+      const end = (await handleAt(to).boundingBox())!;
+      const x = start.x + start.width / 2;
+      await page.mouse.down();
+      await page.mouse.move(x, to < from ? end.y + 2 : end.y + end.height, { steps: 14 });
+    };
+    await dragBetween(3, 1);
+    await expect(previews).toHaveText([samples[2]!, samples[0]!, samples[1]!]);
+    await page.mouse.up();
+    await expect
+      .poll(() => running.evaluate(() => (globalThis as any).horaeInputFixture.queueOrder.length))
+      .toBe(3);
+    await page.reload();
+    await expect(previews).toHaveText([samples[2]!, samples[0]!, samples[1]!]);
+
+    await dragBetween(1, 3);
+    await expect(previews).toHaveText(samples);
+    await page.mouse.up();
+    const firstHandle = handleAt(1);
+    await expect(firstHandle).toBeEnabled();
+    await firstHandle.press('ArrowDown');
+    await expect(previews).toHaveText([samples[1]!, samples[0]!, samples[2]!]);
+    await expect(handleAt(2)).toBeFocused();
+    await list.getByRole('listitem').last().getByRole('button', { name: '优先发送' }).click();
+    await expect(previews).toHaveText([samples[2]!, samples[1]!, samples[0]!]);
+    const removeLast = list.getByRole('listitem').last().getByRole('button', { name: '移出队列' });
+    await expect(removeLast).toBeEnabled();
+    await page.mouse.move(8, 8);
+    await page.evaluate(() => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    });
+    await saveInputScreenshot(
+      page,
+      running,
+      join(evidence, 'queued-input-order.png'),
+      await page.locator('.chat-composer-width').boundingBox(),
+    );
+
+    await removeLast.click();
+    await expect(previews).toHaveText([samples[2]!, samples[1]!]);
+    await page.reload();
+    await expect(previews).toHaveText([samples[2]!, samples[1]!]);
+  });
+});
+
 test('production renderer keeps stop available during blocked reads and recovers a lost submission ACK without resending', async () => {
   await withInputHost(false, async ({ running, page, message, evidence }) => {
     await test.step('inspect a long activity list and return to the same reply', async () => {
@@ -351,11 +587,10 @@ test('production renderer keeps stop available during blocked reads and recovers
       BrowserWindow.getAllWindows()[0]!.webContents.send('horae:changed');
     });
     const outbox = page.locator('.queued-input');
-    await expect(outbox.locator('summary')).toContainText('1 条待发消息');
+    await expect(outbox.getByRole('status')).toHaveText('1 条待发消息');
     await expect(
       page.locator('.composer-feedback').filter({ hasText: '尚未确认发送' }),
     ).toHaveCount(0);
-    await outbox.locator('summary').press('Enter');
     await expect(outbox.getByRole('listitem')).toHaveText('下一边界检查原始实验条件。');
     await page.reload();
     await expect(outbox.locator('.queued-input-preview')).toHaveText('下一边界检查原始实验条件。');
@@ -379,20 +614,9 @@ test('production renderer keeps stop available during blocked reads and recovers
     }));
     expect(geometry.overflow).toBe(false);
     expect(geometry.inputBottom).toBeLessThan(geometry.height);
-    await page.evaluate(
-      () =>
-        new Promise<void>((done) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => done())),
-        ),
-    );
-    const screenshot = await running.evaluate(async ({ BrowserWindow }) => {
-      const window = BrowserWindow.getAllWindows()[0]!;
-      window.webContents.invalidate();
-      return (await window.capturePage(undefined, { stayHidden: true })).toPNG().toString('base64');
-    });
-    writeFileSync(join(evidence, 'submission-ui.png'), Buffer.from(screenshot, 'base64'));
+    await saveInputScreenshot(page, running, join(evidence, 'submission-ui.png'));
 
-    await outbox.locator('summary').focus();
+    await outbox.getByRole('button', { name: '移出队列' }).focus();
     await running.evaluate(({ BrowserWindow }) => {
       const fixture = (globalThis as any).horaeInputFixture;
       fixture.receipts[0].status = 'APPLIED';
@@ -468,7 +692,7 @@ test('latest activity returns to the draft on an older page and respects other c
     true,
     async ({ running, page, message, turnId, previousTurnId, activity }) => {
       await test.step('inspect the task-wide latest receipt without leaving an older message page', async () => {
-        await page.getByRole('button', { name: '上 20 条消息' }).click();
+        await page.getByRole('button', { name: '更早的消息' }).click();
         const history = page.locator('.chat-scroll');
         const old = history.getByText('Earlier observation.', { exact: true });
         await expect(old).toBeVisible();
@@ -604,18 +828,27 @@ test('opening long code preserves the first lines until the reader returns to th
         );
         const box = node.getBoundingClientRect();
         const header = node.querySelector('.code-block-fold')!.getBoundingClientRect();
-        const source = node.querySelector('.code-block code')!.firstChild!;
-        const text = document.createRange();
-        text.setStart(source, 0);
-        text.setEnd(source, source.textContent!.indexOf('L4'));
-        const first = text.getBoundingClientRect();
+        // A folded code block releases its text nodes. Only an open block can
+        // supply a range for the first three lines of this plain-text fixture.
+        const code = node.querySelector('.code-block pre:not([hidden]) code');
+        let firstLines: [number, number] | null = null;
+        if (code) {
+          const source = code.firstChild;
+          if (!(source instanceof Text) || !source.data.startsWith('L1\nL2\nL3\nL4'))
+            throw new Error('The open code block is missing the first lines of the fixture.');
+          const text = document.createRange();
+          text.setStart(source, 0);
+          text.setEnd(source, source.data.indexOf('L4'));
+          const first = text.getBoundingClientRect();
+          firstLines = [first.top - box.top, first.bottom - box.top];
+        }
         return {
           top: node.scrollTop,
           height: node.clientHeight,
           total: node.scrollHeight,
           remaining: node.scrollHeight - node.clientHeight - node.scrollTop,
           button: [header.top - box.top, header.bottom - box.top],
-          firstLines: [first.top - box.top, first.bottom - box.top],
+          firstLines,
         };
       });
       samples[stage] = point;
@@ -626,6 +859,7 @@ test('opening long code preserves the first lines until the reader returns to th
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     const before = await sample('collapsed');
+    expect(before.firstLines).toBeNull();
     expect(before.remaining).toBeLessThanOrEqual(2);
     await expect(latest).toHaveCount(0);
     for (const method of ['mouse', 'keyboard']) {
@@ -636,8 +870,10 @@ test('opening long code preserves the first lines until the reader returns to th
       expect(opened.total - before.total).toBeGreaterThan(opened.height);
       expect(opened.top).toBeCloseTo(before.top, 0);
       expect(opened.button[0]).toBeCloseTo(before.button[0]!, 0);
-      expect(opened.firstLines[0]).toBeGreaterThanOrEqual(0);
-      expect(opened.firstLines[1]).toBeLessThan(opened.height);
+      expect(opened.firstLines).not.toBeNull();
+      expect(opened.firstLines![0]).toBeGreaterThanOrEqual(0);
+      expect(opened.firstLines![1]).toBeGreaterThan(opened.firstLines![0]);
+      expect(opened.firstLines![1]).toBeLessThan(opened.height);
       await expect(latest).toBeVisible();
       if (method === 'mouse') {
         await toggle.click();
@@ -710,6 +946,18 @@ test('chat table actions copy spreadsheet cells and return focus after expanded 
     });
     const toolbar = await actions.boundingBox();
     expect(toolbar!.y + toolbar!.height).toBeLessThanOrEqual(textY);
+    // Approach from the left, crossing the gap before entering the raised toolbar.
+    const bounds = (await frame.boundingBox())!;
+    await page.mouse.move(bounds.x + 24, bounds.y + bounds.height / 2);
+    await page.mouse.move(toolbar!.x - 80, bounds.y - 8, { steps: 12 });
+    await expect(actions).toHaveCSS('pointer-events', 'auto');
+    const target = (await expand.boundingBox())!;
+    await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 5 });
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect(page.getByRole('dialog', { name: '展开的表格' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(expand).toBeFocused();
     // Exercise multiline cells and retained tabs independently of GFM's single-line syntax.
     await frame.getByRole('cell', { name: '空白' }).evaluate((element) => {
       const second = document.createElement('span');

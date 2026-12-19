@@ -11,6 +11,8 @@ import {
 import { planArtifactRetention } from '../packages/kernel/src/artifact-retention.js';
 import { scopedRetentionFixture } from './fixtures/retention-scoped-reasoning.js';
 
+import { openLegacyReview } from './fixtures/legacy-review-history.js';
+
 const cleanups: Array<() => void> = [];
 afterEach(() =>
   cleanups
@@ -67,7 +69,7 @@ function start(f: Fixture, sequential = false) {
       : {}),
   });
 }
-function auditPublished(f: Fixture) {
+function auditPublished(f: Pick<Fixture, 'store' | 'artifacts' | 'taskId'>) {
   const records = f.store.db
     .prepare("SELECT kind,id,json FROM records WHERE kind LIKE 'reasoning-%' ORDER BY kind,id")
     .all() as Array<{ kind: string; id: string; json: string }>;
@@ -95,17 +97,8 @@ function auditPublished(f: Fixture) {
 }
 function finishManual(f: Fixture, workUnitId: string) {
   let current = f.engine.userReasoningGet({ taskId: f.taskId, workUnitId });
-  const candidate = current.unit.candidate!;
-  current = f.engine.userReasoningCheck({
-    taskId: f.taskId,
-    workUnitId,
-    expectedRevision: current.unit.revision,
-    expectedEpoch: current.unit.epoch,
-    candidateTurnId: candidate.turnId,
-    candidateArtifactHash: candidate.artifactHash,
-    status: 'PASS',
-    reason: 'Explicit synthetic human check, not automated proof.',
-  });
+  expect(current.unit.state).toBe('RETURNED');
+  expect(current.unit.checks).toEqual([]);
   current = f.engine.userReasoningHandoff({
     taskId: f.taskId,
     workUnitId,
@@ -132,7 +125,7 @@ function finishManual(f: Fixture, workUnitId: string) {
 }
 
 describe('reasoning retention from real source Engine writers', () => {
-  it('retains manual candidate/check/handoff/adoption/config and rejects unknown artifact versions', () => {
+  it('retains manual candidate/handoff/adoption/config and rejects unknown artifact versions', () => {
     const f = fixture(),
       opened = start(f),
       workUnitId = opened.unit.workUnitId;
@@ -155,31 +148,18 @@ describe('reasoning retention from real source Engine writers', () => {
     expect(plan.orphanCandidates).toContainEqual({ hash: orphan.hash, bytes: orphan.size });
   });
   it('retains every sequential solver/critic/synthesis original and the immutable plan', () => {
-    const f = fixture(),
-      opened = start(f, true),
-      workUnitId = opened.unit.workUnitId;
-    f.settle(f.issue(), report());
-    let current = f.engine.userReasoningGet({ taskId: f.taskId, workUnitId });
-    const candidate = current.unit.executionState!.actorCandidateRef!;
-    f.settle(f.issue(), {
-      ...proposal('review'),
-      review: {
-        candidateTurnId: candidate.turnId,
-        candidateArtifactHash: candidate.artifactHash,
-        findings: [{ id: 'finding', kind: 'REFINE', message: 'Keep the boundary explicit.' }],
-      },
-    });
-    current = f.engine.userReasoningGet({ taskId: f.taskId, workUnitId });
-    const critique = current.unit.executionState!.critiqueRef!;
-    f.settle(f.issue(), {
-      ...report(),
-      reviewResponse: {
-        reviewArtifactHash: critique.artifactHash,
-        responses: [{ id: 'finding', disposition: 'ACCEPT', reason: 'Kept the stated boundary.' }],
-      },
-    });
-    const finished = finishManual(f, workUnitId),
-      hashes = auditPublished(f);
+    const f = openLegacyReview('sequential');
+    cleanups.push(f.close);
+    const finished = f.engine.userReasoningGet({ taskId: f.taskId, workUnitId: f.workUnitId });
+    expect(finished.stages.map((s) => s.execution?.phase)).toEqual([
+      'SOLVE',
+      'CRITIQUE',
+      'SYNTHESIZE',
+    ]);
+    expect(finished.handoffs).toHaveLength(1);
+    const candidate = finished.unit.executionState!.actorCandidateRef!;
+    const critique = finished.unit.executionState!.critiqueRef!;
+    const hashes = auditPublished(f);
     expect(hashes).toEqual(expect.objectContaining({ size: expect.any(Number) }));
     expect([...hashes]).toEqual(
       expect.arrayContaining([
@@ -189,6 +169,23 @@ describe('reasoning retention from real source Engine writers', () => {
         finished.unit.executionPlan!.configArtifactHash,
       ]),
     );
+  });
+  it('reads a saved sequential preset as one solver call and returns its first report', () => {
+    const f = fixture();
+    const opened = start(f, true);
+    expect(opened.unit.executionPlan).toBeUndefined();
+    const issued = f.issue();
+    expect(issued.turn!.reasoning?.execution).toBeUndefined();
+    f.settle(issued, report());
+    const finished = f.engine.userReasoningGet({
+      taskId: f.taskId,
+      workUnitId: opened.unit.workUnitId,
+    });
+    expect(finished.unit.state).toBe('RETURNED');
+    expect(finished.stages).toHaveLength(1);
+    expect(finished.stages[0]!.execution).toBeUndefined();
+    expect(finished.unit.checks).toEqual([]);
+    expect(f.current().view.budget.spent).toBe(10);
   });
   it('retains automatic trigger source proposals, advisory and root disposition without following equality digests', () => {
     const f = fixture();

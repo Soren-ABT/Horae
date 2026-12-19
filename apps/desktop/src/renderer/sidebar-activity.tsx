@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { t, locale } from './i18n.js';
+import { useEffect, useMemo, useState } from 'react';
 import type {
   ConversationRecord,
   NavigationProject,
@@ -27,9 +28,15 @@ const dayLabel = (value: string, now: Date) => {
   const today = dayKey(now.toISOString());
   const day = dayKey(value);
   const diff = Math.round((today - day) / 86_400_000);
-  if (diff <= 0) return '今天';
-  if (diff === 1) return '昨天';
-  if (diff < 7) return '星期' + '日一二三四五六'[new Date(value).getDay()];
+  if (diff <= 0) return t('今天');
+  if (diff === 1) return t('昨天');
+  if (diff < 7) return new Date(value).toLocaleDateString(locale(), { weekday: 'long' });
+  if (locale() === 'en-US')
+    return new Date(value).toLocaleDateString(locale(), {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    });
   const date = new Date(value);
   if (date.getFullYear() === now.getFullYear())
     return `${date.getMonth() + 1}月${date.getDate()}日`;
@@ -44,6 +51,34 @@ const cleanPreview = (text: string) =>
     .replace(/[\`*_~]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+
+const pendingReads = new Map<string, Promise<string>>();
+
+function readPreview(item: ConversationRecord) {
+  const key = item.taskId + ':' + item.updatedAt;
+  const existing = pendingReads.get(key);
+  if (existing) return existing;
+  const read = window.horae
+    .getUserTask({ taskId: item.taskId, latest: true, limit: 4 })
+    .then((view) => {
+      // Internal activity and recovery records are not conversation previews.
+      for (const message of view?.messages?.slice().reverse() ?? []) {
+        if (
+          message.internal ||
+          message.reasoningWorkUnitId ||
+          (message.role !== 'user' && !['answer', 'progress', 'needs_input'].includes(message.kind))
+        )
+          continue;
+        const text = cleanPreview(message.excerpt ?? '');
+        if (text) return text;
+      }
+      return '';
+    })
+    .catch(() => '')
+    .finally(() => pendingReads.delete(key));
+  pendingReads.set(key, read);
+  return read;
+}
 
 interface Group {
   key: string;
@@ -69,7 +104,7 @@ export function SidebarActivity({
     for (const [taskId, entry] of previewCache) seed[taskId] = entry;
     return seed;
   });
-  const inFlight = useRef(new Set<string>());
+
   const [now] = useState(() => new Date());
   const projectName = useMemo(() => {
     const map = new Map<string, string>();
@@ -78,7 +113,9 @@ export function SidebarActivity({
   }, [projects]);
 
   const groups = useMemo<Group[]>(() => {
-    const visible = conversations.filter((item) => item.archived === archived);
+    const visible = conversations
+      .filter((item) => item.archived === archived)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.taskId.localeCompare(b.taskId));
     const pinned = visible.filter((item) => item.pinned);
     const rest = visible.filter((item) => !item.pinned);
     const byDay = new Map<string, Group>();
@@ -90,14 +127,10 @@ export function SidebarActivity({
       byDay.set(key, group);
     }
     const ordered: Group[] = [];
-    if (pinned.length) ordered.push({ key: 'priority', label: '优先事项', items: pinned });
+    if (pinned.length) ordered.push({ key: 'priority', label: t('优先事项'), items: pinned });
     ordered.push(...byDay.values());
-    for (const group of ordered)
-      group.items.sort(
-        (a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.taskId.localeCompare(b.taskId),
-      );
     return ordered;
-  }, [archived, conversations, now]);
+  }, [archived, conversations, now, locale()]);
 
   const pending = useMemo(() => {
     const list: ConversationRecord[] = [];
@@ -111,6 +144,7 @@ export function SidebarActivity({
     }
     return list;
   }, [groups]);
+  const pendingIds = useMemo(() => new Set(pending.map((item) => item.taskId)), [pending]);
 
   useEffect(() => {
     if (!pending.length) return;
@@ -121,21 +155,10 @@ export function SidebarActivity({
       while (!cancelled && active < 3 && index < pending.length) {
         const item = pending[index++];
         if (!item) break;
-        if (inFlight.current.has(item.taskId)) continue;
-        inFlight.current.add(item.taskId);
         active++;
-        void window.horae
-          .getUserTask({ taskId: item.taskId, latest: true, limit: 4 })
-          .then((view) => {
+        void readPreview(item)
+          .then((text) => {
             if (cancelled) return;
-            // The newest message can be a tool-only turn; the preview should show
-            // the last message that actually carries prose.
-            const message =
-              view?.messages
-                ?.slice()
-                .reverse()
-                .find((entry) => cleanPreview(entry.excerpt ?? '').length > 0) ?? null;
-            const text = message ? cleanPreview(message.excerpt ?? '') : '';
             const entry = { key: item.updatedAt, text };
             if (previewCache.size >= PREVIEW_CACHE_LIMIT) {
               const oldest = previewCache.keys().next();
@@ -146,14 +169,8 @@ export function SidebarActivity({
               old[item.taskId]?.key === entry.key ? old : { ...old, [item.taskId]: entry },
             );
           })
-          .catch(() => {
-            const entry = { key: item.updatedAt, text: '' };
-            previewCache.set(item.taskId, entry);
-            if (!cancelled) setPreviews((old) => ({ ...old, [item.taskId]: entry }));
-          })
           .finally(() => {
             active--;
-            inFlight.current.delete(item.taskId);
             pump();
           });
       }
@@ -165,7 +182,9 @@ export function SidebarActivity({
   }, [pending]);
 
   if (!groups.length)
-    return <p className="sidebar-empty">{archived ? '没有归档的聊天' : '你的工作会保存在这里'}</p>;
+    return (
+      <p className="sidebar-empty">{archived ? t('没有归档的聊天') : t('你的工作会保存在这里')}</p>
+    );
 
   return (
     <div className="activity-feed">
@@ -182,15 +201,26 @@ export function SidebarActivity({
               <button
                 type="button"
                 key={item.taskId}
+                title={item.title}
+                aria-current={selected === item.taskId ? 'page' : undefined}
                 className={'activity-row' + (selected === item.taskId ? ' selected' : '')}
                 onClick={() => onSelect(item)}
               >
                 <span className="activity-title-line">
                   <span className="activity-title">{item.title}</span>
-                  {label && <span className="activity-tag">{label}</span>}
+                  <time dateTime={item.updatedAt}>
+                    {new Date(item.updatedAt).toLocaleTimeString(locale(), {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </time>
                 </span>
-                <span className={'activity-preview' + (ready ? '' : ' is-loading')}>
-                  {(ready && preview.text) || ' '}
+                <span
+                  className="activity-preview"
+                  aria-busy={!ready && pendingIds.has(item.taskId)}
+                >
+                  {label && <span className="activity-tag">{label}</span>}
+                  {ready && preview.text}
                 </span>
               </button>
             );

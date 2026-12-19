@@ -70,6 +70,35 @@ const AnalysisSchema = z.strictObject({
     meanDifference: z.number().finite(),
   }),
 });
+const GroupCount = z.number().int().nonnegative().max(1e12);
+const GroupedDataset = z
+  .strictObject({
+    version: z.literal(1),
+    kind: z.literal('grouped-accuracy'),
+    rows: z
+      .array(
+        z.strictObject({
+          id: RowSchema.shape.id,
+          n: GroupCount.min(1),
+          baselineCorrect: GroupCount,
+          candidateCorrect: GroupCount,
+        }),
+      )
+      .min(1)
+      .max(PAIRED_METRICS_LIMITS.rows),
+  })
+  .refine(
+    ({ rows }) =>
+      new Set(rows.map((row) => row.id)).size === rows.length &&
+      rows.every((row) => row.baselineCorrect <= row.n && row.candidateCorrect <= row.n),
+  );
+const GroupedAnalysis = AnalysisSchema.extend({
+  kind: z.literal('grouped-accuracy-v1'),
+  protocol: z.strictObject({
+    metric: z.enum(['EQUAL_GROUP_ACCURACY', 'POOLED_ACCURACY']),
+    missing: z.literal('REJECT'),
+  }),
+});
 
 class DatasetError extends Error {}
 
@@ -134,6 +163,101 @@ function close(actual: number, reported: number): boolean {
     PAIRED_METRICS_TOLERANCE.absolute +
       PAIRED_METRICS_TOLERANCE.relative * Math.max(1, Math.abs(actual), Math.abs(reported))
   );
+}
+
+// The sample bound (1024 * 10^12) preserves exact integer totals. All scores are
+// percentages. The gap is candidate minus baseline in percentage points.
+function groupedValues(
+  { rows }: z.infer<typeof GroupedDataset>,
+  metric: z.infer<typeof GroupedAnalysis>['protocol']['metric'],
+) {
+  const n = rows.length;
+  const samples = sum(rows.map((row) => row.n));
+  function scores(pooled: boolean) {
+    const mean = (key: 'baselineCorrect' | 'candidateCorrect') =>
+      100 *
+      (pooled
+        ? sum(rows.map((row) => row[key])) / samples
+        : sum(rows.map((row) => row[key] / row.n)) / n);
+    const baselineMean = mean('baselineCorrect'),
+      candidateMean = mean('candidateCorrect');
+    const meanDifference =
+      100 *
+      (pooled
+        ? sum(rows.map((row) => row.candidateCorrect - row.baselineCorrect)) / samples
+        : sum(rows.map((row) => (row.candidateCorrect - row.baselineCorrect) / row.n)) / n);
+    return { baselineMean, candidateMean, meanDifference };
+  }
+  const equalGroup = scores(false),
+    pooled = scores(true);
+  const sign = (d: number) => (close(d, 0) ? 0 : Math.sign(d));
+  const directionChanges = sign(equalGroup.meanDifference) !== sign(pooled.meanDifference);
+  return {
+    n,
+    ...(metric === 'EQUAL_GROUP_ACCURACY' ? equalGroup : pooled),
+    grouped: { metric, samples, equalGroup, pooled, directionChanges },
+  };
+}
+
+/** Distinct, versioned protocols. Never infer the metric from a dataset or claim. */
+export function checkResearchMetrics(data: string | Uint8Array, analysis: unknown) {
+  if (
+    !analysis ||
+    typeof analysis !== 'object' ||
+    !('kind' in analysis) ||
+    analysis.kind !== 'grouped-accuracy-v1'
+  )
+    return checkPairedMetrics(data, analysis);
+  const base = {
+    checkerVersion: 'grouped-accuracy-v1/1',
+    coverage: 'COMPUTATION_CONSISTENCY' as const,
+    studyValidity: 'NOT_CHECKED' as const,
+    tolerance: PAIRED_METRICS_TOLERANCE,
+  };
+  const invalid = {
+    ...base,
+    status: 'INCONCLUSIVE' as const,
+    reason:
+      'Expected a complete UTF-8 grouped-accuracy JSON source, valid counts, and a grouped-accuracy-v1 report in percentages.',
+  };
+  try {
+    if (typeof data !== 'string' && !(data instanceof Uint8Array)) return invalid;
+    const bytes = typeof data === 'string' ? Buffer.from(data, 'utf8') : Buffer.from(data);
+    if (bytes.length > PAIRED_METRICS_LIMITS.bytes) return invalid;
+    const text = bytes.toString('utf8');
+    if ((typeof data === 'string' && text !== data) || !Buffer.from(text, 'utf8').equals(bytes))
+      return invalid;
+    const parsed = GroupedDataset.safeParse(strictJson(text));
+    const report = GroupedAnalysis.safeParse(analysis);
+    if (!parsed.success || !report.success) return invalid;
+    const recomputed = groupedValues(parsed.data, report.data.protocol.metric);
+    const { reported } = report.data;
+    const matches =
+      reported.n === recomputed.n &&
+      close(recomputed.baselineMean, reported.baselineMean) &&
+      close(recomputed.candidateMean, reported.candidateMean) &&
+      close(recomputed.meanDifference, reported.meanDifference);
+    return {
+      ...base,
+      recomputed,
+      status: matches ? ('PASS' as const) : ('FAIL' as const),
+      reason:
+        (matches
+          ? 'Reported percentages match the selected aggregation.'
+          : 'Report disagrees with the selected aggregation.') +
+        (recomputed.grouped.directionChanges
+          ? ' Equal-group and pooled results differ in direction. State the aggregation explicitly.'
+          : '') +
+        ' Dataset identity, significance and generalization remain unverified.',
+    };
+  } catch (error) {
+    if (error instanceof SyntaxError || error instanceof DatasetError) return invalid;
+    return {
+      ...base,
+      status: 'HARNESS_ERROR' as const,
+      reason: 'Grouped recomputation failed. No scientific conclusion follows.',
+    };
+  }
 }
 
 /** No gold, executable code, path, network, significance test or causal judgment is accepted here. */

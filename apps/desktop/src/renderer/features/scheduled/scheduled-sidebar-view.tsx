@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import { ScheduledTaskRow } from './scheduled-task-row.js';
 import {
   type Group,
@@ -34,6 +35,7 @@ export function ScheduledSidebarView({
   onOpenTask,
   statusFilter,
   hasStatusFilter,
+  empty,
   showNoMatches,
   setStatusFilter,
   collapsed,
@@ -48,8 +50,10 @@ export function ScheduledSidebarView({
   const viewerZone = systemTimeZone();
   return (
     <div className="scheduled-sidebar">
-      <ScheduledSidebarScheduledSidebarTitle
+      <ScheduledSidebarTitle
         {...{
+          query,
+          setQuery,
           searchOpen,
           setSearchOpen,
           filterOpen,
@@ -60,23 +64,10 @@ export function ScheduledSidebarView({
           setStatusFilter,
         }}
       />
-      {searchOpen && (
-        <label className="scheduled-search">
-          <Glyph path={icons.search} size={15} />
-          <input
-            autoFocus
-            value={query}
-            maxLength={120}
-            placeholder="搜索定时任务"
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        </label>
-      )}
       <button className="scheduled-sidebar-row is-create" onClick={() => setDialog({})}>
         <Glyph path={icons.plus} size={16} />
-        新建任务
+        {t('新建任务')}
       </button>
-      {trash && <p className="scheduled-sidebar-note">回收站</p>}
       <div className="scheduled-task-list">
         {groups.map((entry) => (
           <section
@@ -95,7 +86,10 @@ export function ScheduledSidebarView({
                 }))
               }
             >
-              {entry.label}
+              {t(entry.label)}
+              <span className="scheduled-group-count" aria-hidden="true">
+                {entry.items.length}
+              </span>
               <span
                 className="scheduled-group-chevron"
                 data-open={!collapsed[entry.group]}
@@ -129,19 +123,27 @@ export function ScheduledSidebarView({
               ))}
           </section>
         ))}
-        {showNoMatches && (
+        {showNoMatches || empty ? (
           <p className="scheduled-sidebar-empty" role="status">
-            没有匹配的定时任务
+            {showNoMatches
+              ? t('没有匹配的定时任务')
+              : trash
+                ? t('回收站为空')
+                : t('还没有安排任务')}
+          </p>
+        ) : null}
+        {error && (
+          <p className="scheduled-sidebar-error" role="alert">
+            {error}
           </p>
         )}
-        {error && <p className="scheduled-sidebar-error">{error}</p>}
       </div>
       <button
         className="scheduled-sidebar-row is-trash"
         onClick={() => setTrash((value) => !value)}
       >
         <Glyph path={icons.trash} size={16} />
-        {trash ? '返回任务' : '回收站'}
+        {trash ? t('返回任务') : t('回收站')}
       </button>
       {dialog && (
         <ScheduleDialog
@@ -162,8 +164,10 @@ export function ScheduledSidebarView({
   );
 }
 
-type ScheduledSidebarScheduledSidebarTitleProps = Pick<
+type ScheduledSidebarTitleProps = Pick<
   ScheduledSidebarViewProps,
+  | 'query'
+  | 'setQuery'
   | 'searchOpen'
   | 'setSearchOpen'
   | 'filterOpen'
@@ -173,7 +177,9 @@ type ScheduledSidebarScheduledSidebarTitleProps = Pick<
   | 'hasStatusFilter'
   | 'setStatusFilter'
 >;
-function ScheduledSidebarScheduledSidebarTitle({
+function ScheduledSidebarTitle({
+  query,
+  setQuery,
   searchOpen,
   setSearchOpen,
   filterOpen,
@@ -182,7 +188,7 @@ function ScheduledSidebarScheduledSidebarTitle({
   statusFilter,
   hasStatusFilter,
   setStatusFilter,
-}: ScheduledSidebarScheduledSidebarTitleProps) {
+}: ScheduledSidebarTitleProps) {
   const menu = usePopupMenu(filterOpen, () => setFilterOpen(false));
   const showFilter = () => {
     setSearchOpen(false);
@@ -192,7 +198,7 @@ function ScheduledSidebarScheduledSidebarTitle({
   return (
     <>
       <div className="scheduled-sidebar-title">
-        <h1>定时任务</h1>
+        <h1>{t('定时任务')}</h1>
         <div className="scheduled-sidebar-actions">
           <div className="scheduled-popover-anchor" ref={menu.root}>
             <button
@@ -205,9 +211,9 @@ function ScheduledSidebarScheduledSidebarTitle({
                 }
               }}
               className={'icon-button' + (filterOpen || hasStatusFilter ? ' is-active' : '')}
-              aria-label="筛选定时任务"
+              aria-label={t('筛选定时任务')}
               aria-expanded={filterOpen}
-              title="筛选"
+              title={t('筛选')}
               onClick={() => (filterOpen ? setFilterOpen(false) : showFilter())}
             >
               <Glyph path={icons.filter} size={19} />
@@ -216,10 +222,10 @@ function ScheduledSidebarScheduledSidebarTitle({
               <div
                 className="scheduled-popover"
                 role="menu"
-                aria-label="筛选定时任务"
+                aria-label={t('筛选定时任务')}
                 onKeyDown={menu.onMenuKeyDown}
               >
-                <p className="scheduled-popover-label">状态</p>
+                <p className="scheduled-popover-label">{t('状态')}</p>
                 {(['running', 'paused', 'done'] as Group[]).map((status) => (
                   <button
                     key={status}
@@ -232,7 +238,7 @@ function ScheduledSidebarScheduledSidebarTitle({
                       }))
                     }
                   >
-                    {statusLabels[status]}
+                    {t(statusLabels[status])}
                     {statusFilter[status] && <span aria-hidden="true">✓</span>}
                   </button>
                 ))}
@@ -241,9 +247,9 @@ function ScheduledSidebarScheduledSidebarTitle({
           </div>
           <button
             className={'icon-button' + (searchOpen ? ' is-active' : '')}
-            aria-label="搜索定时任务"
+            aria-label={t('搜索定时任务')}
             aria-expanded={searchOpen}
-            title="搜索"
+            title={t('搜索')}
             onClick={() => {
               setSearchOpen((value) => !value);
               setFilterOpen(false);
@@ -254,6 +260,19 @@ function ScheduledSidebarScheduledSidebarTitle({
           </button>
         </div>
       </div>
+      {searchOpen && (
+        <label className="scheduled-search">
+          <Glyph path={icons.search} size={15} />
+          <input
+            autoFocus
+            aria-label={t('搜索定时任务')}
+            value={query}
+            maxLength={120}
+            placeholder={t('搜索定时任务')}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </label>
+      )}
     </>
   );
 }

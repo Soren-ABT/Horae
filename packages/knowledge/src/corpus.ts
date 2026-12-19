@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { isUtf8 } from 'node:buffer';
 import { constants, openSync, closeSync, fstatSync, lstatSync, readFileSync } from 'node:fs';
 import { join, extname, basename } from 'node:path';
-import { canonicalJson } from '../../contracts/src/index.js';
-import { ArtifactStore, MAX_ARTIFACT_BYTES } from '../../storage/src/index.js';
+import { canonicalJson } from '../../contracts/src/canonical-json.js';
+import { ArtifactStore, MAX_ARTIFACT_BYTES } from '../../storage/src/artifacts.js';
 import { importProjectSnapshot, loadProjectManifest } from '../../projects/src/index.js';
 import type { ProjectSnapshotSummary } from '../../contracts/src/project.js';
 import {
@@ -14,6 +15,7 @@ import {
   KNOWLEDGE_PROFILE,
   KNOWLEDGE_LIMITS,
   type KnowledgeGeneration,
+  type KnowledgeRanking,
   type KnowledgeSummary,
   type KnowledgeToolCall,
   type KnowledgeToolResult,
@@ -22,13 +24,16 @@ import {
 import { getExpectedKnowledgeCatalog } from './catalog.js';
 import {
   BLOCK_INDEX_VERSION,
+  PREVIOUS_BLOCK_INDEX_VERSION,
+  lexicalTokens,
+  countNewlines,
   splitTextBlocks,
   rankTextBlocks,
   type SearchBlockInput,
 } from './text-blocks.js';
 import {
   validatePdfKnowledgeDocument,
-  getPdfTextProvenance,
+  pdfRangeLookup,
   validatePdfKnowledgeGeneration,
 } from './pdf-generation.js';
 
@@ -156,17 +161,7 @@ export async function importKnowledgeCollection(
   const source = await importProjectSnapshot(dataDir, rootPath, { label });
   return createKnowledgeGeneration(dataDir, source.summary, { id: randomUUID(), label });
 }
-function* tokens(text: string): Generator<string> {
-  for (const match of text.toLowerCase().matchAll(/[\p{Script=Han}]+|[\p{L}\p{N}_]+/gu)) {
-    const value = match[0];
-    if (/^\p{Script=Han}+$/u.test(value)) {
-      const chars = Array.from(value);
-      if (chars.length === 1) yield value;
-      else for (let i = 0; i < chars.length - 1; i++) yield chars[i]! + chars[i + 1]!;
-    } else yield value;
-  }
-}
-/** Deterministic read-only retrieval over a published generation; derived statistics are rebuilt, never authority. */
+/** Deterministic read-only retrieval over a published generation. */
 export class KnowledgeCorpus {
   readonly generation: KnowledgeGeneration;
   private readonly metadataScannedBytes: number;
@@ -174,6 +169,7 @@ export class KnowledgeCorpus {
     readonly artifactsDirectory: string,
     readonly generationHash: string,
     documentIds?: string[],
+    private readonly ranking: KnowledgeRanking | 'legacy' = 'standard-v1',
   ) {
     let metadata = 0;
     this.generation = loadKnowledgeGenerationFromArtifacts(
@@ -186,14 +182,12 @@ export class KnowledgeCorpus {
     if (documentIds !== undefined) {
       const ids = KnowledgeBindingSchema.shape.documentIds.parse(documentIds)!;
       const allowed = new Set(ids);
-      if (ids.some((id) => !this.generation.documents.some((document) => document.id === id)))
-        throw new Error('KNOWLEDGE_DOCUMENT_SCOPE_MISMATCH');
+      const documents = this.generation.documents.filter((document) => allowed.has(document.id));
+      if (documents.length !== allowed.size) throw new Error('KNOWLEDGE_DOCUMENT_SCOPE_MISMATCH');
       this.generation = {
         ...this.generation,
-        documents: this.generation.documents.filter((document) => allowed.has(document.id)),
-        totalBytes: this.generation.documents
-          .filter((document) => allowed.has(document.id))
-          .reduce((sum, document) => sum + document.size, 0),
+        documents,
+        totalBytes: documents.reduce((sum, document) => sum + document.size, 0),
       } as KnowledgeGeneration;
     }
     this.metadataScannedBytes = metadata;
@@ -210,48 +204,78 @@ export class KnowledgeCorpus {
       pdf?.bytes ??
       readKnowledgeArtifact(this.artifactsDirectory, document.artifactHash, document.size);
     if (bytes.length !== document.size) throw new Error('KNOWLEDGE_DOCUMENT_SIZE_MISMATCH');
-    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-    if (text.includes('\0')) throw new Error('INVALID_KNOWLEDGE_TEXT');
+    if (!isUtf8(bytes) || bytes.includes(0)) throw new Error('INVALID_KNOWLEDGE_TEXT');
     return {
       bytes,
-      text,
       extraScannedBytes: pdf?.manifestBytes ?? 0,
       provenance:
         pdf && document.mediaType === 'application/pdf'
-          ? (offset: number, length: number) =>
-              getPdfTextProvenance(pdf.manifest, document.origin, offset, length)
+          ? pdfRangeLookup(pdf.manifest, document.origin)
           : undefined,
     };
   }
+  private get blockVersion() {
+    // Shared generations carry no task mode. v1 has its own document-only scoring path.
+    const version = this.generation.indexVersion;
+    const enhanced =
+      this.ranking === 'legacy'
+        ? version === BLOCK_INDEX_VERSION
+        : this.ranking !== 'standard-v1' && version !== 'unicode-bm25-v1';
+    return enhanced ? BLOCK_INDEX_VERSION : PREVIOUS_BLOCK_INDEX_VERSION;
+  }
+  /** Embedding batches need verified block identities, not rankings or page spans. */
+  indexBlocks(query: string) {
+    const terms = new Set(lexicalTokens(query, this.blockVersion));
+    if (terms.size === 0 || terms.size > 64) throw new Error('INVALID_QUERY');
+    return this.generation.documents.flatMap((doc) => {
+      const source = this.read(doc);
+      return splitTextBlocks(source.bytes, doc.artifactHash).map(
+        ({ blockId, artifactHash, offsetBytes, lengthBytes }) => ({
+          blockId,
+          artifactHash,
+          offsetBytes,
+          lengthBytes,
+        }),
+      );
+    });
+  }
   /** Statistics are computed only over this corpus's authorized documents. */
-  searchBlocks(query: string) {
-    const rows: SearchBlockInput[] = [];
+  searchBlocks(query: string, documentsOnly = false) {
+    const indexVersion = this.blockVersion;
+    const directory: Omit<SearchBlockInput, 'text'>[] = [];
     const provenance = new Map<string, ReturnType<KnowledgeCorpus['read']>['provenance']>();
     let scannedBytes = this.metadataScannedBytes;
-    for (const doc of this.generation.documents) {
-      const source = this.read(doc);
-      scannedBytes += doc.size + source.extraScannedBytes;
-      provenance.set(doc.id, source.provenance);
-      for (const block of splitTextBlocks(source.text, doc.artifactHash))
-        rows.push({
-          ...block,
-          documentId: doc.id,
-          path: doc.path,
-          title: doc.title,
-          text: source.bytes
-            .subarray(block.offsetBytes, block.offsetBytes + block.lengthBytes)
-            .toString('utf8'),
-        });
+    function* rows(corpus: KnowledgeCorpus) {
+      for (const doc of corpus.generation.documents) {
+        const source = corpus.read(doc);
+        scannedBytes += doc.size + source.extraScannedBytes;
+        provenance.set(doc.id, source.provenance);
+        for (const block of splitTextBlocks(source.bytes, doc.artifactHash)) {
+          const entry = { ...block, documentId: doc.id, path: doc.path, title: doc.title };
+          if (!documentsOnly) directory.push(entry);
+          yield {
+            ...entry,
+            text: source.bytes.toString(
+              'utf8',
+              block.offsetBytes,
+              block.offsetBytes + block.lengthBytes,
+            ),
+          };
+        }
+      }
     }
-    const hits = rankTextBlocks(rows, query).map((h) => ({
+    const hits = rankTextBlocks(rows(this), query, indexVersion, documentsOnly, {
+      retainResearchTerms: this.ranking === 'research-v1' || this.ranking === 'research-v2',
+      naturalQueries: this.ranking === 'research-v2',
+    }).map((h) => ({
       ...h,
       ...(provenance.get(h.documentId)?.(h.excerptOffsetBytes, h.excerptBytes) ?? {}),
     }));
     return {
-      indexVersion: BLOCK_INDEX_VERSION,
+      indexVersion,
       scannedBytes,
       hits,
-      blocks: rows.map(({ text: _text, ...block }) => ({
+      blocks: directory.map((block) => ({
         ...block,
         ...(provenance.get(block.documentId)?.(block.offsetBytes, block.lengthBytes) ?? {}),
       })),
@@ -301,45 +325,37 @@ export class KnowledgeCorpus {
           'The read window must contain the next UTF-8 character.',
           scannedBytes,
         );
+      const startLine = 1 + countNewlines(bytes, offset);
       const render = () => {
-        const content = bytes.subarray(offset, end).toString('utf8'),
-          startLine = bytes.subarray(0, offset).toString('utf8').split('\n').length,
-          endLine = startLine + (content.match(/\n/g)?.length ?? 0);
+        const content = bytes.subarray(offset, end).toString('utf8');
+        const source = {
+          documentId: doc.id,
+          path: doc.path,
+          artifactHash: doc.artifactHash,
+          offsetBytes: offset,
+          bytesRead: end - offset,
+          startLine,
+          endLine: startLine + (content.match(/\n/g)?.length ?? 0),
+          ...provenance?.(offset, end - offset),
+        };
         return {
           ...base,
           scannedBytes,
           truncated: end < bytes.length,
           nextOffsetBytes: end < bytes.length ? end : null,
-          sourceRefs: [
-            {
-              documentId: doc.id,
-              path: doc.path,
-              artifactHash: doc.artifactHash,
-              offsetBytes: offset,
-              bytesRead: end - offset,
-              startLine,
-              endLine,
-              ...(provenance?.(offset, end - offset) ?? {}),
-            },
-          ],
+          sourceRefs: [source],
           payload: {
             kind: 'read' as const,
-            documentId: doc.id,
-            path: doc.path,
-            artifactHash: doc.artifactHash,
-            offsetBytes: offset,
-            bytesRead: end - offset,
             totalBytes: bytes.length,
             content,
             encoding: 'utf8' as const,
-            startLine,
-            endLine,
-            ...(provenance?.(offset, end - offset) ?? {}),
+            ...source,
           },
         };
       };
+      let result = render();
       if (provenance) {
-        while (Buffer.byteLength(canonicalJson(render())) > KNOWLEDGE_LIMITS.resultBytes) {
+        while (Buffer.byteLength(canonicalJson(result)) > KNOWLEDGE_LIMITS.resultBytes) {
           end = offset + Math.floor((end - offset) / 2);
           while (end > offset && end < bytes.length && (bytes[end]! & 0xc0) === 0x80) end--;
           if (end === offset && offset < bytes.length)
@@ -348,21 +364,17 @@ export class KnowledgeCorpus {
               'PDF page provenance exceeds the bounded read result.',
               scannedBytes,
             );
+          result = render();
         }
       }
-      return KnowledgeToolResultSchema.parse(render());
+      return KnowledgeToolResultSchema.parse(result);
     }
-    const terms = [...new Set(tokens(call.arguments.query))];
+    const terms = [...new Set(lexicalTokens(call.arguments.query, this.blockVersion))];
     if (!terms.length || terms.length > 64)
       return error('INVALID_QUERY', 'Use one to 64 searchable words or CJK bigrams.');
-    if (g.indexVersion === BLOCK_INDEX_VERSION) {
-      const result = this.searchBlocks(call.arguments.query);
-      const seen = new Set<string>();
-      const hits = result.hits.filter((h) => {
-        if (seen.has(h.documentId)) return false;
-        seen.add(h.documentId);
-        return true;
-      });
+    if (g.indexVersion !== 'unicode-bm25-v1') {
+      const result = this.searchBlocks(call.arguments.query, true);
+      const hits = result.hits;
       if (call.arguments.cursor > hits.length)
         return error(
           'INVALID_CURSOR',
@@ -428,11 +440,12 @@ export class KnowledgeCorpus {
     let totalLength = 0;
     let extraScanned = this.metadataScannedBytes;
     const rows = g.documents.map((doc) => {
-      const { text, provenance, extraScannedBytes } = this.read(doc);
+      const { bytes, provenance, extraScannedBytes } = this.read(doc);
+      const text = bytes.toString('utf8');
       extraScanned += extraScannedBytes;
       let length = 0;
       const tf = new Map<string, number>();
-      for (const token of tokens(text)) {
+      for (const token of lexicalTokens(text)) {
         length++;
         if (termSet.has(token)) tf.set(token, (tf.get(token) ?? 0) + 1);
       }
@@ -440,7 +453,7 @@ export class KnowledgeCorpus {
       totalLength += length;
       const firstLine = text
         .split('\n')
-        .findIndex((line) => [...tokens(line)].some((t) => termSet.has(t)));
+        .findIndex((line) => [...lexicalTokens(line)].some((t) => termSet.has(t)));
       const line = firstLine < 0 ? '' : text.split('\n')[firstLine]!;
       const excerpt = line.slice(0, 512).replace(/[\uD800-\uDBFF]$/u, '');
       const lineOffset =
@@ -536,6 +549,7 @@ export function validateKnowledgeResult(
   rawBinding: KnowledgeBinding,
   rawCall: KnowledgeToolCall,
   candidate: unknown,
+  ranking: KnowledgeRanking | 'legacy' = 'standard-v1',
 ): KnowledgeToolResult {
   const binding = KnowledgeBindingSchema.parse(rawBinding),
     call = KnowledgeToolCallSchema.parse(rawCall),
@@ -546,6 +560,7 @@ export function validateKnowledgeResult(
     join(dataDir, 'artifacts'),
     binding.generationHash,
     binding.documentIds,
+    ranking,
   );
   if (corpus.generation.collectionId !== binding.collectionId)
     throw new Error('KNOWLEDGE_COLLECTION_MISMATCH');

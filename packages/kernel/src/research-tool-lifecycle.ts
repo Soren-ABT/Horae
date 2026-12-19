@@ -207,6 +207,7 @@ export class ResearchToolAuthority {
             },
             deliveryEligible: result.check.deliveryEligible,
             unknownCoverage: result.check.unknownCoverage,
+            ...(result.claimReview ? { claimReview: result.claimReview } : {}),
           };
         }
         if (!result.dossier || (result.freshness !== 'CURRENT' && result.freshness !== 'STALE'))

@@ -30,7 +30,7 @@ import { ApprovalAuthority } from '../packages/kernel/src/approval-state.js';
 import { createAndStartUserTask } from '../packages/kernel/src/user-open.js';
 import { ArtifactStore, openStore, type Store } from '../packages/storage/src/index.js';
 import { estimateReservation } from '../packages/providers/src/billing.js';
-import { restoreLegacyReasoningMode } from './helpers/legacy-user-mode.js';
+import { restoreLegacyReasoningMode, restoreAcceptedChat } from './helpers/legacy-user-mode.js';
 
 const environments: Array<{ directory: string; store: Store }> = [];
 afterEach(() => {
@@ -554,11 +554,7 @@ describe('R0 new-domain writers and immutable four-mode history', () => {
     const env = setup(),
       taskId = createLegacyTask(env);
     start(env, taskId);
-    /*
-     * Chat delivery never enters ACCEPTED any more, but the retained-candidate
-     * compatibility path still does: an explicit selection followed by the
-     * independent review interface is the only way to freeze an accepted task.
-     */
+    // Seed the historical receipt shape directly. New clients have no review command.
     const delivered = settleCandidate(env, taskId),
       deliveredVersion = deliveredCandidate(delivered),
       selected = env.engine.userSelectCandidate({
@@ -568,13 +564,7 @@ describe('R0 new-domain writers and immutable four-mode history', () => {
         artifactHash: deliveredVersion.artifactHash,
         reason: 'Explicitly retain the delivered candidate for the acceptance reader.',
       });
-    env.engine.userReview({
-      taskId,
-      expectedRevision: selected.task.revision,
-      turnId: deliveredVersion.turnId,
-      artifactHash: deliveredVersion.artifactHash,
-      decision: 'APPROVE',
-    });
+    restoreAcceptedChat(env.store, selected.task, deliveredVersion);
     const before = env.engine.userGet({ taskId })!,
       receipts = env.store.listRecords('human-review');
     const original = env.artifacts.read(before.state.candidate!.artifactHash);

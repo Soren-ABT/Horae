@@ -1,0 +1,14 @@
+.chat-content .stream-link-label {
+  color: color-mix(in srgb, var(--accent-strong) 76%, var(--text));
+}
+.chat-content .stream-math-source {
+  display: block;
+  overflow: auto;
+  scrollbar-width: thin;
+  margin-block: var(--space-4);
+  font-family: var(--font-mono);
+  font-size: var(--chat-code-size);
+  color: var(--text-secondary);
+  text-align: center;
+  white-space: pre;
+}

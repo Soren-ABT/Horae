@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { Activity } from 'react';
 import {
   createChatRouteContentCommands,
@@ -40,7 +41,7 @@ export function LegacyTaskView(props: LegacyTaskViewProps) {
                 connection.hasCredential,
             )
               ? null
-              : '冻结连接或凭证不可用。'
+              : t('冻结连接或凭证不可用。')
           }
         />
       )}
@@ -60,14 +61,18 @@ export function LegacyTaskView(props: LegacyTaskViewProps) {
         }
         onClick={commands.runLegacyTask}
       >
-        {modelPlan ? (canReconcileModel(view) ? '恢复本地对账' : '开始模型调用') : '推进验证样例'}
+        {modelPlan
+          ? canReconcileModel(view)
+            ? t('恢复本地对账')
+            : t('开始模型调用')
+          : t('推进验证样例')}
       </button>
       <button
         className="text-button"
         disabled={!!props.busy || ['ACCEPTED', 'CANCELLED'].includes(view.task.status)}
         onClick={commands.cancelLegacyTask}
       >
-        取消任务
+        {t('取消任务')}
       </button>
       {view.task.modelBinding.provider === 'mock' && (
         <button
@@ -75,11 +80,11 @@ export function LegacyTaskView(props: LegacyTaskViewProps) {
           disabled={!!props.busy || view.task.status === 'CANCELLED'}
           onClick={commands.reviseLegacyTask}
         >
-          更新输入版本
+          {t('更新输入版本')}
         </button>
       )}
       <details>
-        <summary>运行记录</summary>
+        <summary>{t('运行记录')}</summary>
         <EventLog events={props.events} />
       </details>
     </div>
@@ -194,6 +199,7 @@ export function ChatRouteContent(props: ChatRouteContentProps) {
           }}
           onLibrary={() => props.setScreen('library')}
           busy={props.firstSendBusy}
+          savingModel={props.isPending('resource-preferences')}
           restoringDraft={props.restoringFirstDraft}
           pendingResourcesRevision={
             props.firstSend && 'expectedResourcesRevision' in props.firstSend
@@ -218,7 +224,7 @@ export function ChatRouteContent(props: ChatRouteContentProps) {
           {...(props.conversation ? { conversationTitle: props.conversation.title } : {})}
           headerToolsHost={props.headerToolsHost}
           connections={props.connections}
-          modelExecution={props.snapshot?.capabilities.modelExecution ?? false}
+          modelExecution={props.snapshot?.capabilities.modelExecution}
           background={props.snapshot?.capabilities.background ?? false}
           busy={props.busy}
           isPending={props.isPending}
@@ -240,7 +246,7 @@ export function ChatRouteContent(props: ChatRouteContentProps) {
         <LegacyTaskView {...props} />
       ) : (
         <div className="loading-state" role="status">
-          正在读取聊天…{' '}
+          {t('正在读取聊天…')}{' '}
         </div>
       )}
     </>

@@ -17,6 +17,9 @@ export function useAppScreen() {
 }
 
 export function restoreSettingsFocus(previous: HTMLElement | null, screen: Screen) {
+  // A keyboard or pointer action can move focus before the scheduled restoration runs.
+  const active = document.activeElement;
+  if (active !== document.body && visibleElement(active)) return;
   const targets =
     screen === 'library'
       ? '.library-search input'

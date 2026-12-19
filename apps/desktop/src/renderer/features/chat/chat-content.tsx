@@ -1,4 +1,5 @@
-import { isValidElement, memo, type ReactNode } from 'react';
+import { t } from '../../i18n.js';
+import { Fragment, isValidElement, memo, useState, type ReactNode } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkBreaks from 'remark-breaks';
@@ -10,6 +11,7 @@ import { toast } from '../../ui/toast.js';
 import { CodeBlock } from './code-block.js';
 import { ChatTable } from './chat-table.js';
 import { rehypeTableColumns } from './chat-table-columns.js';
+import { markdownBatches, rehypeStreamingTail } from './streaming-markdown.js';
 
 const components: Components = {
   a: ({ href, children }) =>
@@ -20,7 +22,9 @@ const components: Components = {
           event.preventDefault();
           void window.horae
             .browserPage({ action: 'linkMenu', url: href })
-            .catch((e) => toast({ title: '无法打开菜单', description: String(e), tone: 'error' }));
+            .catch((e) =>
+              toast({ title: t('无法打开菜单'), description: String(e), tone: 'error' }),
+            );
         }}
         onClick={(event) => {
           event.preventDefault();
@@ -32,7 +36,7 @@ const components: Components = {
     ) : (
       <span>{children}</span>
     ),
-  img: ({ alt }) => <span className="inline-image-reference">{alt || '图片引用'}</span>,
+  img: ({ alt }) => <span className="inline-image-reference">{alt || t('图片引用')}</span>,
   table: ChatTable,
   pre: ({ children }) => {
     const child = Array.isArray(children) ? children[0] : children;
@@ -41,35 +45,57 @@ const components: Components = {
       className?: string;
       children?: ReactNode;
     };
-    const language = /language-([\w-]+)/.exec(className ?? '')?.[1];
+    const language = /language-([\w+#.-]+)/.exec(className ?? '')?.[1];
     return <CodeBlock code={String(code ?? '')} {...(language ? { language } : {})} />;
   },
 };
 
-/** Stable renderers keep selections, focus and horizontal offsets during incremental replies. */
-export const ChatContent = memo(function ChatContent({ text, id }: { text: string; id?: string }) {
+const MarkdownBatch = memo(function MarkdownBatch({ text, live }: { text: string; live: boolean }) {
+  return (
+    <Markdown
+      skipHtml
+      remarkPlugins={[remarkGfm, remarkMath, remarkBreaks]}
+      rehypePlugins={[
+        ...(live ? [rehypeStreamingTail] : []),
+        [rehypeTableColumns, { streaming: live }],
+        [
+          rehypeKatex,
+          { output: 'mathml', trust: false, maxExpand: 1000, maxSize: 20, throwOnError: false },
+        ],
+      ]}
+      components={components}
+    >
+      {text}
+    </Markdown>
+  );
+});
+
+/** Keep the same block boundaries at handoff so code folds, table scroll and focus survive. */
+export const ChatContent = memo(function ChatContent({
+  text,
+  id,
+  streaming = false,
+}: {
+  text: string;
+  id?: string;
+  streaming?: boolean;
+}) {
+  const [incremental] = useState(streaming);
   if (text.length > 131072)
     return (
-      <pre id={id} className="chat-content chat-prose">
+      <div id={id} className="chat-content chat-prose">
         {text}
-      </pre>
+      </div>
     );
+  const batches = incremental ? markdownBatches(text) : [text];
   return (
     <div id={id} className="chat-content">
-      <Markdown
-        skipHtml
-        remarkPlugins={[remarkGfm, remarkMath, remarkBreaks]}
-        rehypePlugins={[
-          rehypeTableColumns,
-          [
-            rehypeKatex,
-            { output: 'mathml', trust: false, maxExpand: 1000, maxSize: 20, throwOnError: false },
-          ],
-        ]}
-        components={components}
-      >
-        {text}
-      </Markdown>
+      {batches.map((batch, index) => (
+        <Fragment key={index}>
+          {index > 0 && '\n'}
+          <MarkdownBatch text={batch} live={streaming && index === batches.length - 1} />
+        </Fragment>
+      ))}
     </div>
   );
 });

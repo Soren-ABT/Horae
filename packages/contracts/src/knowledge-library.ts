@@ -1,8 +1,10 @@
 import { Sha256HexSchema as Hash } from './protocol-primitives.js';
 import { z } from 'zod';
 import type { KnowledgeGeneration } from './knowledge.js';
+export const paperFolderId = (collectionId:string) => /^(papers-[0-9a-f]{20})-[0-9a-f]{24}(?:-pdf)?$/.exec(collectionId)?.[1] ?? null;
 export const QueryKnowledgeLibraryInputSchema = z.strictObject({
   query: z.string().trim().max(256).default(''),
+  folder: z.string().min(1).max(128).optional(),
   sort: z.enum(['recent', 'name']).default('recent'),
   mediaType: z.enum(['text/markdown', 'text/plain', 'application/pdf']).optional(),
   limit: z.number().int().min(1).max(50).default(50),

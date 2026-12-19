@@ -1,19 +1,54 @@
 .chat-table-frame {
+  --table-gap: 18px;
   position: relative;
   min-width: 0;
-  margin-block: 18px;
+  margin-block: var(--table-gap);
 }
 .chat-table-frame > .chat-table-scroll {
   margin-block: 0;
 }
+.chat-table-scroll th[data-comparison-label][data-short-label] {
+  width: 28%;
+}
+.chat-table-scroll[data-more] {
+  mask-image: linear-gradient(to right, black calc(100% - var(--space-6)), transparent);
+}
+.chat-table-scroll[data-freeze] tr > :first-child {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  background-color: var(--surface);
+}
+.chat-table-scroll[data-freeze][data-panned] tr > :first-child::after {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 100%;
+  width: var(--space-4);
+  background: linear-gradient(to right, var(--surface), transparent);
+  pointer-events: none;
+}
+@media (hover: hover) {
+  /* A diagonal path to a raised toolbar crosses the space over the header.
+     Use only the existing margin so the preceding line remains selectable. */
+  .chat-table-frame:hover:has(> .chat-table-actions[data-above])::before {
+    content: '';
+    position: absolute;
+    inset: calc(-1 * var(--table-gap)) 0 100%;
+  }
+  .chat-table-scroll > table > tbody > tr:hover > td {
+    background-color: color-mix(in srgb, var(--accent-soft) 35%, var(--surface));
+  }
+}
 .chat-table-actions {
   position: absolute;
-  z-index: 1;
+  z-index: 2;
   inset-block-start: 2px;
   inset-inline-end: 0;
   display: flex;
   gap: 2px;
   opacity: 0;
+  transition: opacity var(--motion-fast) var(--ease-out);
   pointer-events: none;
 }
 .chat-table-actions[data-above] {
@@ -45,10 +80,39 @@
 }
 .chat-table-dialog > .chat-table-scroll {
   min-height: 0;
-  margin: 0;
-  padding: var(--space-4) var(--space-5);
+  margin: 0 var(--space-5) var(--space-4);
   overflow: auto;
   overscroll-behavior: contain;
+}
+.chat-table-dialog > .hp-dialog-header {
+  gap: var(--space-2);
+  padding-block: var(--space-3);
+}
+.chat-table-dialog .hp-dialog-title {
+  margin-inline-end: auto;
+}
+.chat-table-copy-note {
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+.chat-table-dialog .chat-table-scroll > table > thead {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background-color: var(--surface);
+  box-shadow: 0 1px var(--line-strong);
+}
+.chat-table-dialog .chat-table-scroll > table > thead::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  inset-block-start: calc(100% + 1px);
+  height: var(--space-2);
+  background: linear-gradient(var(--surface), transparent);
+  pointer-events: none;
+}
+.chat-table-dialog .chat-table-scroll th {
+  padding-block: var(--space-3);
 }
 @media (hover: none), (any-pointer: coarse) {
   .chat-table-frame > .chat-table-actions {

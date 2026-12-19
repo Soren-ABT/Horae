@@ -1,7 +1,7 @@
 .app-shell {
   display: grid;
   overflow: hidden;
-  grid-template-columns: 48px var(--sidebar-width, 312px) minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-width, 312px) minmax(0, 1fr);
   grid-template-rows: 42px minmax(0, 1fr);
   width: 100%;
   height: 100%;
@@ -9,7 +9,7 @@
   transition: grid-template-columns 0.2s ease;
 }
 .app-shell.sidebar-hidden {
-  grid-template-columns: 48px 0 minmax(0, 1fr);
+  grid-template-columns: 0 minmax(0, 1fr);
 }
 .app-rail {
   grid-row: 2;
@@ -48,10 +48,6 @@
 .rail-more > summary {
   list-style: none;
   cursor: pointer;
-  font-size: 20px;
-  line-height: 1;
-  letter-spacing: 0.06em;
-  padding-bottom: 3px;
 }
 .rail-more > summary::-webkit-details-marker {
   display: none;
@@ -110,9 +106,7 @@
     margin-left 0.2s ease,
     visibility 0s linear;
 }
-/* The reference slides the whole panel out under the rail; it does not swap a
-   blank column in. Keeping the panel at its real width and pulling it left by
-   that width gives the same motion while the grid track collapses. */
+/* Keep content at its original width while the whole navigation slides away. */
 .sidebar-hidden .sidebar {
   margin-left: calc(-1 * var(--sidebar-width, 312px));
   visibility: hidden;
@@ -485,7 +479,6 @@
   height: 26px;
   display: grid;
   place-items: center;
-  font-size: 15px;
   color: #999;
   opacity: 0;
 }
@@ -1337,9 +1330,6 @@
   font-size: 12px;
 }
 @media (max-width: 1100px) {
-  .app-shell {
-    grid-template-columns: 50px var(--sidebar-width, 235px) minmax(0, 1fr);
-  }
   .settings-page {
     grid-template-columns: 115px 1fr;
   }
@@ -1371,11 +1361,7 @@
 }
 @media (max-width: 760px) {
   .app-shell {
-    grid-template-columns: 46px var(--sidebar-width, 220px) minmax(0, 1fr);
-    padding: 0 4px 4px 0;
-  }
-  .app-shell.sidebar-hidden {
-    grid-template-columns: 46px 0 minmax(0, 1fr);
+    padding: 0;
   }
   .sidebar {
     padding-top: 10px;

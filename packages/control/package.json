@@ -16,6 +16,8 @@
     "@horae/verification": "workspace:*",
     "@horae/workspaces": "workspace:*",
     "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/server": "2.4.0",
+    "@xmldom/xmldom": "0.8.15",
     "ajv": "8.20.0",
     "google-auth-library": "10.9.1",
     "node-pty": "1.1.0",

@@ -108,15 +108,7 @@ export function createAndStartUserTask(
     });
   }
   const collaboration = preset.collaboration;
-  if (collaboration.kind === 'PAIRED')
-    view = engine.userCollaborationConfigure({
-      taskId: input.taskId,
-      expectedRevision: view.task.revision,
-      reviewer: modelInput(collaboration.reviewer),
-      rounds: collaboration.rounds,
-      reason: 'User selected this immutable run preset for the new chat.',
-    });
-  else if (collaboration.kind === 'DELEGATED' || collaboration.kind === 'ULTRA')
+  if (collaboration.kind === 'DELEGATED' || collaboration.kind === 'ULTRA')
     view = engine.userClusterConfigure({
       ...collaboration.cluster,
       taskId: input.taskId,

@@ -269,20 +269,8 @@ describe('R2 bounded observable AUTO reasoning policy', () => {
       assurance: 'UNVERIFIED_ADVISORY',
       checkCoverage: 'NONE',
     });
-    expect(ready.allowedActions.check).toBe(false);
     expect(ready.allowedActions.handoff).toBe(false);
-    expect(() =>
-      e.engine.userReasoningCheck({
-        taskId: e.taskId,
-        workUnitId: frame.workUnitId,
-        expectedRevision: ready.unit.revision,
-        expectedEpoch: ready.unit.epoch,
-        candidateTurnId: ready.unit.candidate!.turnId,
-        candidateArtifactHash: ready.unit.candidate!.artifactHash,
-        status: 'PASS',
-        reason: 'Must not fabricate a human gate.',
-      }),
-    ).toThrow('no human');
+    expect(e.engine).not.toHaveProperty('userReasoningCheck');
     expect(get(e).state.frontier).toEqual(original);
     expect(e.store.listRecords('reasoning-check')).toEqual([]);
     expect(e.store.listRecords('human-review')).toEqual([]);
@@ -474,7 +462,7 @@ describe('R2 bounded observable AUTO reasoning policy', () => {
     expect(unknown.engine.userReasoningList({ taskId: unknown.taskId }).units).toHaveLength(0);
     expect(get(unknown).view.budget.unknown).toBe(10);
   });
-  it('does not bypass a manual work unit or a paired root policy', () => {
+  it('does not bypass a manual work unit', () => {
     const manual = setup();
     policy(manual, 'AUTO');
     repeated(manual);
@@ -489,23 +477,6 @@ describe('R2 bounded observable AUTO reasoning policy', () => {
     });
     expect(next(manual).turn!.reasoning!.workUnitId).toBe('manual-priority');
     expect(triggers(manual)).toEqual([]);
-    const paired = setup(300, 0);
-    paired.engine.userCollaborationConfigure({
-      taskId: paired.taskId,
-      expectedRevision: get(paired).view.task.revision,
-      reviewer: paired.model,
-      rounds: 1,
-      reason: 'Explicit paired root.',
-    });
-    paired.engine.userStart({
-      taskId: paired.taskId,
-      expectedRevision: get(paired).view.task.revision,
-      maxSteps: 16,
-    });
-    policy(paired, 'AUTO');
-    repeated(paired);
-    expect(next(paired).turn!.reasoning).toBeUndefined();
-    expect(triggers(paired)[0]!.reason).toBe('SINGLE_ONLY');
   });
   it('counts cooldown monotonically across new root input rather than resetting to the new version', () => {
     const e = setup();

@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import type { ChangeSetView } from '../../../../../../packages/contracts/src/review.js';
 import { DocumentDiff } from '../../document-reader.js';
 import { Icon } from '../../icons.js';
@@ -22,7 +23,7 @@ export function ChangesPanelView(props: ChangesPanelViewProps) {
         directory={directory}
         head={head}
         onOpenFile={onOpenFile}
-        title={task.projectSnapshot?.label?.split(/[\\/]/).at(-1) || '项目文件'}
+        title={task.projectSnapshot?.label?.split(/[\\/]/).at(-1) || t('项目文件')}
       />
     );
   }
@@ -30,10 +31,10 @@ export function ChangesPanelView(props: ChangesPanelViewProps) {
     return (
       <div className="side-empty" role="alert">
         <Icon name="alert" size={24} />
-        <h3>无法读取变更</h3>
+        <h3>{t('无法读取变更')}</h3>
         <p>{error}</p>
         <button type="button" className="side-secondary" onClick={onFiles}>
-          打开文件与修改
+          {t('打开文件与修改')}
         </button>
       </div>
     );
@@ -41,24 +42,24 @@ export function ChangesPanelView(props: ChangesPanelViewProps) {
     return (
       <div className="side-empty" role="status">
         <span className="side-spinner" />
-        <p>正在读取变更…</p>
+        <p>{t('正在读取变更…')}</p>
       </div>
     );
   if (!head || !head.files.length)
     return (
       <div className="side-empty">
         <span className="side-empty-icon">
-          <Icon name={variant === 'files' ? 'folder' : 'file-plus'} size={24} />
+          <Icon name={variant === 'files' ? 'project-files' : 'diff'} size={24} />
         </span>
-        <h3>{variant === 'files' ? '暂无项目文件' : '没有更改'}</h3>
+        <h3>{variant === 'files' ? t('暂无项目文件') : t('没有更改')}</h3>
         <p>
           {variant === 'files'
-            ? '启用项目编辑后，可以在这里浏览该项目。'
-            : '任务修改项目文件后，改动会显示在这里。'}
+            ? t('启用项目编辑后，可以在这里浏览该项目。')
+            : t('任务修改项目文件后，改动会显示在这里。')}
         </p>
         {!task.workspace && (
           <button type="button" className="side-secondary" onClick={onFiles}>
-            启用项目编辑
+            {t('启用项目编辑')}
           </button>
         )}
       </div>
@@ -91,13 +92,13 @@ function RevisionExplorer({
       leading={
         <span className="bench-pill">
           <Icon name="folder" size={15} />
-          {selected?.path ?? '版本 ' + revision.sequence}
+          {selected?.path ?? t('版本') + ' ' + revision.sequence}
         </span>
       }
       actions={
         selected && (
           <WorkbenchButton
-            label={'在标签页打开 ' + selected.path}
+            label={t('在标签页打开') + ' ' + selected.path}
             icon="external"
             onClick={() => onOpenFile(fileTabForChange(selected.path, revision))}
           />
@@ -115,22 +116,22 @@ function RevisionExplorer({
         />
       )}
     >
-      <section className="side-diff-body" aria-label="文件差异">
+      <section className="side-diff-body" aria-label={t('文件差异')}>
         {!selected ? (
-          <p className="bench-note">选择文件以查看内容</p>
+          <p className="bench-note">{t('选择文件以查看内容')}</p>
         ) : diffBusy ? (
-          <p className="bench-note">正在读取差异…</p>
+          <p className="bench-note">{t('正在读取差异…')}</p>
         ) : diffError ? (
           <p role="alert" className="bench-note">
             {diffError}
             <button type="button" onClick={() => void choose(selected)}>
-              重新读取
+              {t('重新读取')}
             </button>
           </p>
         ) : (
           diff && (
             <>
-              {diff.truncated && <p className="bench-note">文件较大，只比较前 16 KiB。</p>}
+              {diff.truncated && <p className="bench-note">{t('文件较大，只比较前 16 KiB。')}</p>}
               <DocumentDiff before={diff.before} after={diff.after} comparison="revision" />
             </>
           )

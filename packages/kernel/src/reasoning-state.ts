@@ -5,7 +5,6 @@ import {
   ListUserReasoningInputSchema,
   ControlUserReasoningInputSchema,
   reasoningAnswerReceipt,
-  CheckUserReasoningInputSchema,
   HandoffUserReasoningInputSchema,
   AdoptUserReasoningInputSchema,
   type ReasoningWorkUnit,
@@ -58,16 +57,10 @@ import { remainingReasoningSteps } from '../../contracts/src/reasoning-run-allow
 import type { ReasoningConsumer, ReasoningPolicy } from '../../contracts/src/reasoning-assist.js';
 import type { CollaborationSlot } from '../../contracts/src/collaboration.js';
 import {
-  initialReasoningState,
-  reasoningSlot,
-  remainingReasoningSlots,
-  remainingReasoningBudget,
-  reasoningStageMarker,
-  validateReasoningStage,
-  advanceReasoningStage,
   verifyReasoningPlanSources,
   localReasoningPages,
 } from './reasoning-stages.js';
+import { reasoningHistoryReads } from './reasoning-history-window.js';
 import {
   DirectedDialogueVersion,
   type BilateralDialogueMarker,
@@ -98,6 +91,7 @@ export interface ReasoningHost {
     expectedWorkUnitId?: string,
     unresolvedReason?: string,
   ): void;
+  reasoningPool?(taskId: string): import('../../contracts/src/model-resources.js').FrozenRolePool | undefined;
   poolSlot?(
     taskId: string,
     scopeId: string,
@@ -203,7 +197,7 @@ export class ReasoningAuthority {
       const round = dialogueRound(u.dialogue);
       return u.dialogue.slots[issuedSeat ?? (round.replies.A ? 'B' : 'A')];
     }
-    return reasoningSlot(u);
+    return u.slot;
   }
   futureReservation(taskId: string): number {
     return this.selectedScopes(taskId).reduce((sum, u) => sum + this.unitReservation(u), 0);
@@ -212,7 +206,7 @@ export class ReasoningAuthority {
     if (closed(u) || u.state === 'RETURNED') return 0;
     let required = u.dialogue
       ? dialogueCost(this.dialogues().dialogueSlots(u))
-      : remainingReasoningBudget(u);
+      : dialogueCost([u.slot]);
     const current = reasoningTurns(this.store, u.taskId, u.workUnitId).filter((turn) => {
       if (turn.reasoning?.epoch !== u.epoch) return false;
       const op = this.store.getRecord<Operation>('operation', turn.operationId);
@@ -268,6 +262,38 @@ export class ReasoningAuthority {
       workUnitId: selected ? u.workUnitId : null,
     });
   }
+  retireReviews(): void {
+    const rows = this.store.db.prepare<[], { json: string }>(
+      `SELECT u.json FROM records u JOIN records t ON t.kind='task' AND t.id=json_extract(u.json,'$.taskId')
+       WHERE u.kind='reasoning-work-unit' AND (json_extract(u.json,'$.executionPlan') IS NOT NULL
+         OR (json_extract(u.json,'$.state')='WAITING' AND json_extract(u.json,'$.waitReason')='CHECK'
+           AND json_extract(u.json,'$.candidate') IS NOT NULL))
+       AND json_extract(u.json,'$.state') IN ('QUEUED','ACTIVE','PAUSED','WAITING')
+       AND json_extract(t.json,'$.status') NOT IN ('ACCEPTED','CANCELLED')`,
+    ).all();
+    for (const { json } of rows) {
+      const unit = JSON.parse(json) as ReasoningWorkUnit;
+      if (unit.state === 'WAITING' && unit.waitReason === 'CHECK' && unit.candidate) {
+        unit.state = 'RETURNED';
+        unit.waitReason = null;
+        unit.reason = null;
+        unit.revision++;
+        this.finishOwnRun(unit, 'REASONING_RETURNED');
+        this.put(unit);
+        this.host.save(this.host.task(unit.taskId), 'ReviewGateRemoved', { workUnitId: unit.workUnitId });
+        continue;
+      }
+      unit.state = 'CANCELLED';
+      unit.reason = 'REVIEW_REMOVED';
+      unit.epoch++;
+      unit.revision++;
+      this.cancelAdmitted(unit);
+      this.finishOwnRun(unit, unit.reason);
+      this.put(unit);
+      this.host.save(this.host.task(unit.taskId), 'ReasoningCancelled', { workUnitId: unit.workUnitId });
+    }
+  }
+
   selectedScopes(taskId: string) {
     return selectedReasoningPointers(this.store, taskId).flatMap((pointer) => {
       const unit = this.store.getRecord<ReasoningWorkUnit>(
@@ -329,7 +355,7 @@ export class ReasoningAuthority {
   private finishOwnRun(u: ReasoningWorkUnit, reason: string) {
     const run = this.host.run(u.sourceRunId, u.taskId);
     if (run.reasoningOnlyWorkUnitId === u.workUnitId && run.state !== 'STOPPED') {
-      if (u.dialogue?.directed && u.state === 'RETURNED') {
+      if ((u.dialogue?.directed || u.singlePass) && u.state === 'RETURNED') {
         delete run.reasoningOnlyWorkUnitId;
         this.store.putRecord('user-run', run.id, run);
         return;
@@ -411,8 +437,10 @@ export class ReasoningAuthority {
       i.consumer = consumer.consumer;
     }
     const policy = this.auto().policy(t.id);
-    if (policy.dialogue && i.execution?.kind !== 'BILATERAL_DIALOGUE')
-      fail('REASONING_DIALOGUE_REQUIRED', 'Deep reasoning requires two discussion seats');
+    const singlePass = !automatic && resourceTask && i.execution?.kind === 'SINGLE' &&
+      (policy.dialogue !== undefined || i.execution.returnToConsumer);
+    if (policy.dialogue && !singlePass && i.execution?.kind !== 'BILATERAL_DIALOGUE')
+      fail('REASONING_DIALOGUE_REQUIRED', 'Choose an explicit single pass or a bilateral discussion');
     if (!automatic && policy.mode === 'OFF')
       fail('REASONING_DISABLED', 'Enable manual reasoning explicitly before starting a work unit');
     if (!automatic && this.auto().pending(t.id, i.consumer?.scopeId))
@@ -439,7 +467,7 @@ export class ReasoningAuthority {
     const previous = this.selected(t.id, i.consumer?.scopeId);
     if (previous && !closed(previous))
       fail('REASONING_ACTIVE', 'Dispose the current work unit before starting another');
-    const { targetContent, bilateral, plan, slot, freeze } = prepareReasoningStart(
+    const { targetContent, bilateral, slot, freeze } = prepareReasoningStart(
       this.store,
       this.artifacts,
       this.host,
@@ -451,6 +479,14 @@ export class ReasoningAuthority {
       automatic,
     );
     const run = this.host.authorize(t, i);
+    if (singlePass) {
+      const reserved = dialogueCost([slot]);
+      if (
+        remainingReasoningSteps(run) < 1 + this.host.tailCalls(t) ||
+        reserved > (i.budgetMicroUsd ?? Infinity) ||
+        this.host.view(t.id).budget.available < reserved + this.futureReservation(t.id) + this.host.tailBudget(t)
+      ) fail('REASONING_BUDGET_OR_STEPS_PROTECTED', 'Reserve one solver call and the consumer response');
+    }
     const configuredMaximum =
       policy.dialogue?.maxDiscussionRounds ?? policy.dialogue?.minDiscussionRounds;
     const requestedMaximum = bilateral?.maxDiscussionRounds ?? bilateral?.minDiscussionRounds;
@@ -484,6 +520,7 @@ export class ReasoningAuthority {
         targetContent,
         root,
         slot,
+        ...(singlePass ? { singlePass: true } : {}),
         ...(dialogue
           ? {
               dialogueSlots: dialogue.slots,
@@ -508,13 +545,8 @@ export class ReasoningAuthority {
     const u: ReasoningWorkUnit = {
       ...(i.consumer ? { consumer: i.consumer } : {}),
       origin: automatic ? 'AUTO' : 'MANUAL',
+      ...(singlePass ? { singlePass: true } : {}),
       ...(dialogue ? { dialogue } : {}),
-      ...(plan
-        ? {
-            executionPlan: plan,
-            executionState: initialReasoningState(plan, state.nextTurnOrdinal),
-          }
-        : {}),
       ...(automatic
         ? {
             autoPolicyRevision: automatic.policy.revision,
@@ -542,7 +574,7 @@ export class ReasoningAuthority {
       state: 'QUEUED',
       waitReason: null,
       reason: null,
-      maxCalls: i.maxCalls,
+      maxCalls: singlePass ? 1 : i.maxCalls,
       callsAllocated: 0,
       budgetMicroUsd: i.budgetMicroUsd ?? this.host.view(t.id).budget.available,
       frontier: null,
@@ -551,7 +583,6 @@ export class ReasoningAuthority {
       createdSequence: this.store.lastTaskEventSequence(t.id) + 1,
     };
     this.put(u);
-    if (plan) this.store.putRecord('reasoning-execution-plan', plan.id, plan);
     this.select(u, true);
     if (u.consumer && (!dialogue || dialogue.dependsOnResult))
       this.host.consumerWait?.(t.id, u.consumer, u.workUnitId);
@@ -758,15 +789,6 @@ export class ReasoningAuthority {
           this.cancelAdmitted(u);
           this.auto().dialogueTransition(u, 'STARTED', 'USER_UPDATED_PREMISE');
         }
-        if (u.executionPlan) {
-          const generation = (u.executionState?.phaseGeneration ?? 0) + 1;
-          u.executionState = initialReasoningState(
-            u.executionPlan,
-            this.host.state(u.taskId).nextTurnOrdinal,
-          );
-          u.executionState.phaseGeneration = generation;
-          u.executionState.lineageStartPhaseGeneration = generation;
-        }
         u.state = 'ACTIVE';
         u.waitReason = null;
         u.reason = null;
@@ -796,7 +818,7 @@ export class ReasoningAuthority {
   }
   admit(task: Task, run: UserRunRecord, scopeId = 'root'): ReasoningWorkUnit | null {
     const u = this.selected(task.id, scopeId);
-    if (!u || closed(u)) return null;
+    if (!u || closed(u) || u.executionPlan) return null;
     this.assertFresh(u);
     if (!['QUEUED', 'ACTIVE'].includes(u.state)) return null;
     if (this.ops(u).some((o) => ['ADMITTED', 'DISPATCHED', 'UNKNOWN'].includes(o.status)))
@@ -808,13 +830,13 @@ export class ReasoningAuthority {
     )
       return null;
     const usage = this.get({ taskId: u.taskId, workUnitId: u.workUnitId }).usage,
-      slots = u.dialogue ? this.dialogues().dialogueSlots(u) : remainingReasoningSlots(u),
-      reserve = u.dialogue ? dialogueCost(slots) : remainingReasoningBudget(u);
+      slots = u.dialogue ? this.dialogues().dialogueSlots(u) : [u.slot],
+      reserve = dialogueCost(slots);
     if (
       u.maxCalls - u.callsAllocated < slots.length ||
       remainingReasoningSteps(run) <
         slots.length +
-          (run.reasoningOnlyWorkUnitId && !u.dialogue?.directed ? 0 : this.host.tailCalls(task)) ||
+          (run.reasoningOnlyWorkUnitId && !u.dialogue?.directed && !u.singlePass ? 0 : this.host.tailCalls(task)) ||
       this.host.view(task.id).budget.available <
         reserve +
           (u.dialogue && run.reasoningOnlyWorkUnitId && !u.dialogue.directed
@@ -844,7 +866,6 @@ export class ReasoningAuthority {
     return {
       ...(dialogue ? { dialogue } : {}),
       ...(u.consumer ? { consumer: u.consumer } : {}),
-      ...(reasoningStageMarker(u) ? { execution: reasoningStageMarker(u)! } : {}),
       workUnitId: u.workUnitId,
       epoch: u.epoch,
       inputVersion: u.inputVersion,
@@ -866,35 +887,28 @@ export class ReasoningAuthority {
           'Automatic release requires its unchanged authorized policy',
         );
     }
-    const { execution: _expectedExecution, ...expectedBase } = this.marker(u, m.dialogue),
-      { execution: _actualExecution, ...actualBase } = m;
     if (
       u.epoch !== m.epoch ||
       u.state !== 'ACTIVE' ||
       u.sourceRunId !== turn.runId ||
-      canonicalJson(expectedBase) !== canonicalJson(actualBase)
+      !!u.executionPlan ||
+      canonicalJson(this.marker(u, m.dialogue)) !== canonicalJson(m)
     )
       fail('REASONING_STALE', 'The issued reasoning frame was paused, cancelled or replaced');
     if (u.dialogue && (!m.dialogue || !this.dialogues().dialogueMarkerCurrent(u, m.dialogue)))
       fail('REASONING_STALE', 'The bilateral seat or frozen round has changed');
     if (u.dialogue) this.dialogues().assertSourcesCurrent(task, u);
-    validateReasoningStage(u, turn, this.store, this.artifacts);
     return u;
   }
   canObserve(task: Task, turn: UserTurnRecord) {
     const u = this.unit(task.id, turn.reasoning!.workUnitId);
-    try {
-      validateReasoningStage(u, turn, this.store, this.artifacts);
-    } catch {
-      return false;
-    }
+    if (u.executionPlan || turn.reasoning?.execution) return false;
     return (
       this.fresh(u, task) && u.epoch === turn.reasoning!.epoch && !closed(u) && u.state !== 'PAUSED'
     );
   }
   issued(u: ReasoningWorkUnit) {
     u.callsAllocated++;
-    if (u.executionState) u.executionState.phaseCallsAllocated++;
     u.revision++;
     delete u.recallMessageIds;
     delete u.recallSources;
@@ -941,11 +955,7 @@ export class ReasoningAuthority {
       kind: proposal?.kind ?? null,
     };
     this.store.putRecord('reasoning-stage', stage.id, stage);
-    try {
-      validateReasoningStage(u, turn, this.store, this.artifacts);
-    } catch {
-      return;
-    }
+    if (u.executionPlan || turn.reasoning?.execution) return;
     if (
       !this.fresh(u, task) ||
       u.epoch !== turn.reasoning!.epoch ||
@@ -976,41 +986,18 @@ export class ReasoningAuthority {
       !recallValid ||
       proposal.kind === 'cluster' ||
       proposal.kind === 'request_reasoning' ||
-      (proposal.kind === 'review' && !u.executionPlan) ||
-      (u.origin === 'AUTO' && ['tool', 'recall'].includes(proposal.kind)) ||
-      (u.origin !== 'AUTO' && proposal.kind === 'candidate' && !proposal.reasoningReport)
+      proposal.kind === 'review' ||
+      ((u.origin === 'AUTO' || u.singlePass) && ['tool', 'recall'].includes(proposal.kind)) ||
+      (u.origin !== 'AUTO' && !u.singlePass && proposal.kind === 'candidate' && !proposal.reasoningReport)
     ) {
       u.state = 'FAILED';
       u.reason = 'REASONING_PROTOCOL_ERROR';
       this.finishOwnRun(u, u.reason);
     } else {
       u.frontier = proposal.frontier;
-      let intermediate = false;
-      if (u.executionPlan) {
-        try {
-          intermediate = advanceReasoningStage(
-            u,
-            turn,
-            proposal,
-            facts.candidateArtifactHash!,
-            this.artifacts,
-          );
-        } catch (error) {
-          u.state = 'FAILED';
-          u.reason = error instanceof HoraeError ? error.code : 'REASONING_STAGE_INVALID';
-          u.revision++;
-          this.put(u);
-          this.finishOwnRun(u, u.reason);
-          return;
-        }
-      }
       stage.accepted = true;
       this.store.putRecord('reasoning-stage', stage.id, stage);
-      if (intermediate) {
-        u.state = 'ACTIVE';
-        u.waitReason = null;
-        u.reason = null;
-      } else if (u.origin === 'AUTO') {
+      if (u.origin === 'AUTO') {
         const advice = this.auto().publish(u, turn, proposal, facts.candidateArtifactHash!);
         u.candidate = {
           turnId: turn.id,
@@ -1022,18 +1009,29 @@ export class ReasoningAuthority {
         u.reason = 'UNVERIFIED_ADVISORY';
         u.checks = [];
         this.select(u, false);
-      } else if (proposal.kind === 'candidate') {
+      } else if (proposal.kind === 'candidate' || u.singlePass) {
         const reportArtifactHash = this.artifacts.put(
-          canonicalJson(proposal.reasoningReport!),
+          canonicalJson(proposal.reasoningReport ?? {
+            result: proposal.kind === 'needs_input' ? 'NEEDS_DATA' : 'PARTIAL',
+            claims: [{ id: 'observation', text: proposal.message }],
+            assumptions: [],
+            unresolved: proposal.frontier.unresolved,
+          }),
         ).hash;
         u.candidate = {
           turnId: turn.id,
           artifactHash: facts.candidateArtifactHash!,
           reportArtifactHash,
         };
-        u.state = 'WAITING';
-        u.waitReason = 'CHECK';
-        u.reason = 'INDEPENDENT_CHECK_REQUIRED';
+        u.state = 'RETURNED';
+        u.waitReason = null;
+        u.reason = null;
+        if (u.singlePass) {
+          const reason = 'User requested a single unverified report for the original consumer.';
+          const handoff = this.recordHandoff(task, u, u.candidate, reason);
+          this.recordAdoption(task, u, handoff, { decision: 'INCLUDE', reason });
+        }
+        this.finishOwnRun(u, 'REASONING_RETURNED');
       } else if (proposal.kind === 'needs_input') {
         u.state = 'WAITING';
         u.waitReason = 'INPUT';
@@ -1069,64 +1067,13 @@ export class ReasoningAuthority {
       task.stopReason = run.reason;
     }
   }
-  check(raw: unknown): UserReasoningView {
-    const i = CheckUserReasoningInputSchema.parse(raw),
-      u = this.unit(i.taskId, i.workUnitId);
-    this.fence(u, i.expectedRevision, i.expectedEpoch);
-    const t = this.assertFresh(u);
-    verifyReasoningPlanSources(u, this.artifacts, this.store);
-    if (u.origin === 'AUTO')
-      fail(
-        'AUTO_ADVISORY_ONLY',
-        'Automatic advice has no human or independent checker receipt; use its root disposition protocol',
-      );
-    if (this.store.getRecord('reasoning-consumed', u.workUnitId))
-      fail(
-        'REASONING_CONSUMED',
-        'A consumed check history is immutable; start a new scoped work unit to recheck',
-      );
-    if (u.checks.length >= 128) fail('REASONING_LIMIT', 'Check receipt limit reached');
-    if (
-      !u.candidate ||
-      u.candidate.turnId !== i.candidateTurnId ||
-      u.candidate.artifactHash !== i.candidateArtifactHash
-    )
-      fail('REASONING_TARGET_INVALID', 'Check the current exact work-unit candidate');
-    this.artifacts.read(u.candidate.artifactHash);
-    this.artifacts.read(u.candidate.reportArtifactHash);
-    const receipt = {
-      workUnitEpoch: u.epoch,
-      id: randomUUID(),
-      candidateTurnId: i.candidateTurnId,
-      candidateArtifactHash: i.candidateArtifactHash,
-      status: i.status,
-      reason: i.reason,
-      source: 'desktop-user' as const,
-      assurance: 'human-judgment-not-automated-proof' as const,
-    };
-    const check = { ...receipt, artifactHash: this.artifacts.put(canonicalJson(receipt)).hash };
-    u.checks.push(check);
-    this.store.putRecord('reasoning-check', check.id, {
-      ...check,
-      taskId: u.taskId,
-      workUnitId: u.workUnitId,
-    });
-    u.state = 'RETURNED';
-    u.waitReason = null;
-    u.reason = null;
-    u.revision++;
-    this.put(u);
-    this.finishOwnRun(u, 'REASONING_RETURNED');
-    this.host.save(t, 'ReasoningCheckRecorded', { workUnitId: u.workUnitId, checkId: receipt.id });
-    return this.get({ taskId: u.taskId, workUnitId: u.workUnitId });
-  }
   handoff(raw: unknown): UserReasoningView {
     const i = HandoffUserReasoningInputSchema.parse(raw),
       u = this.unit(i.taskId, i.workUnitId);
     this.fence(u, i.expectedRevision, i.expectedEpoch);
     const t = this.assertFresh(u);
-    if (u.origin === 'AUTO')
-      fail('AUTO_ADVISORY_ONLY', 'Automatic advice cannot use the manual human-check handoff gate');
+    if (u.origin === 'AUTO' || u.dialogue)
+      fail('AUTO_ADVISORY_ONLY', 'This report uses its original discussion or advisory delivery path');
     if (this.store.getRecord('reasoning-consumed', u.workUnitId))
       fail('REASONING_CONSUMED', 'The manual result was already consumed');
     if (i.consumerTaskId !== u.taskId || i.consumerScopeId !== (u.consumer?.scopeId ?? 'root'))
@@ -1134,22 +1081,19 @@ export class ReasoningAuthority {
         'HANDOFF_SCOPE_NOT_SUPPORTED',
         'A reasoning result returns only to its original consumer',
       );
-    if (
-      !u.candidate ||
-      u.state !== 'RETURNED' ||
-      !u.checks.some(
-        (c) =>
-          c.workUnitEpoch === u.epoch &&
-          c.candidateTurnId === u.candidate!.turnId &&
-          c.candidateArtifactHash === u.candidate!.artifactHash,
-      )
-    )
-      fail(
-        'REASONING_CHECK_REQUIRED',
-        'Record an independent current-candidate check before handoff',
-      );
+    if (!u.candidate || u.state !== 'RETURNED')
+      fail('REASONING_REPORT_REQUIRED', 'Return the current local report before handoff');
+    const { id } = this.recordHandoff(t, u, u.candidate, i.reason);
+    u.revision++;
+    this.put(u);
+    this.host.save(t, 'ReasoningHandoffPublished', { workUnitId: u.workUnitId, handoffId: id });
+    return this.get({ taskId: u.taskId, workUnitId: u.workUnitId });
+  }
+  private recordHandoff(
+    t: Task, u: ReasoningWorkUnit, candidate: NonNullable<ReasoningWorkUnit['candidate']>, reason: string,
+  ) {
     this.context(u);
-    this.artifacts.read(u.candidate.reportArtifactHash);
+    this.artifacts.read(candidate.reportArtifactHash);
     const id = randomUUID(),
       body = {
         createdSequence: this.store.lastTaskEventSequence(t.id) + 1,
@@ -1157,18 +1101,18 @@ export class ReasoningAuthority {
         taskId: u.taskId,
         workUnitId: u.workUnitId,
         producerEpoch: u.epoch,
-        reportArtifactHash: u.candidate.reportArtifactHash,
-        candidateArtifactHash: u.candidate.artifactHash,
-        candidateTurnId: u.candidate.turnId,
-        consumerTaskId: i.consumerTaskId,
-        consumerScopeId: i.consumerScopeId,
+        reportArtifactHash: candidate.reportArtifactHash,
+        candidateArtifactHash: candidate.artifactHash,
+        candidateTurnId: candidate.turnId,
+        consumerTaskId: u.taskId,
+        consumerScopeId: u.consumer?.scopeId ?? 'root',
         ...(u.consumer ? { consumer: u.consumer } : {}),
         inputVersion: t.inputVersion,
         contractVersion: t.contractVersion,
         authorizationVersion: t.authorizationVersion,
         sourceRevisionHash: u.sourceRevisionHash,
         freshness: 'CURRENT' as const,
-        reason: i.reason,
+        reason,
         checks: u.checks,
       };
     const h: ReasoningResultHandoff = {
@@ -1176,10 +1120,7 @@ export class ReasoningAuthority {
       artifactHash: this.artifacts.put(canonicalJson(body)).hash,
     };
     this.store.putRecord('reasoning-handoff', id, h);
-    u.revision++;
-    this.put(u);
-    this.host.save(t, 'ReasoningHandoffPublished', { workUnitId: u.workUnitId, handoffId: id });
-    return this.get({ taskId: u.taskId, workUnitId: u.workUnitId });
+    return h;
   }
   adopt(raw: unknown): UserReasoningView {
     const i = AdoptUserReasoningInputSchema.parse(raw),
@@ -1206,6 +1147,19 @@ export class ReasoningAuthority {
     const current = this.selected(t.id, u.consumer?.scopeId);
     if (current && current.workUnitId !== u.workUnitId && !closed(current))
       fail('REASONING_ACTIVE', 'Dispose the current work unit before revising this older adoption');
+    this.recordAdoption(t, u, h, i);
+    this.host.save(t, 'ReasoningResultAdopted', {
+      workUnitId: u.workUnitId,
+      handoffId: h.id,
+      decision: i.decision,
+      dependencyDisposition: 'RETURNED_UNRESOLVED',
+    });
+    return this.get({ taskId: u.taskId, workUnitId: u.workUnitId });
+  }
+  private recordAdoption(
+    t: Task, u: ReasoningWorkUnit, h: ReasoningResultHandoff,
+    i: Pick<ReasoningConsumerAdoption, 'decision' | 'reason'>,
+  ) {
     const body = {
       id: randomUUID(),
       createdSequence: this.store.lastTaskEventSequence(t.id) + 1,
@@ -1224,29 +1178,13 @@ export class ReasoningAuthority {
     };
     this.store.putRecord('reasoning-adoption', a.id, a);
     const report = JSON.parse(this.artifacts.read(h.reportArtifactHash).toString('utf8'));
-    const latestCheck = u.checks
-      .filter(
-        (c) =>
-          c.workUnitEpoch === u.epoch &&
-          c.candidateTurnId === h.candidateTurnId &&
-          c.candidateArtifactHash === h.candidateArtifactHash,
-      )
-      .at(-1);
     const disposed =
+      u.singlePass ||
       ['RETAIN', 'REJECT'].includes(i.decision) ||
-      (i.decision === 'INCLUDE' &&
-        report.result === 'RESOLVED_IN_SCOPE' &&
-        latestCheck?.status === 'PASS');
+      (i.decision === 'INCLUDE' && report.result === 'RESOLVED_IN_SCOPE');
     this.select(u, !disposed);
     if (disposed && u.consumer) this.host.consumerWait?.(t.id, u.consumer, null, u.workUnitId);
     if (disposed) this.store.putRecord('reasoning-consumed', u.workUnitId, { taskId: t.id });
-    this.host.save(t, 'ReasoningResultAdopted', {
-      workUnitId: u.workUnitId,
-      handoffId: h.id,
-      decision: i.decision,
-      dependencyDisposition: 'RETURNED_UNRESOLVED',
-    });
-    return this.get({ taskId: u.taskId, workUnitId: u.workUnitId });
   }
   handoffsContext(task: Task, scopeId = 'root') {
     return reasoningHandoffsContext(
@@ -1330,7 +1268,8 @@ export class ReasoningAuthority {
       const u = this.unit(taskId, workUnitId);
       if (u.origin === 'AUTO') return !requests?.length;
       this.assertFresh(u);
-      localReasoningPages(u, this.store, this.artifacts, requests ?? []);
+      const reads = reasoningHistoryReads(u, this.artifacts, requests ?? []);
+      localReasoningPages(u, this.store, this.artifacts, reads.stages);
       return true;
     } catch {
       return false;

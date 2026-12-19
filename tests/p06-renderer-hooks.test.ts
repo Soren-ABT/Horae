@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-type Effect = { deps?: readonly unknown[]; cleanup?: () => void };
+type Effect = { deps: readonly unknown[] | undefined; cleanup: (() => void) | undefined };
 const hooks = vi.hoisted(() => ({
   slots: [] as unknown[],
   effects: [] as Effect[],
@@ -9,7 +9,7 @@ const hooks = vi.hoisted(() => ({
   cursor: 0,
   effectCursor: 0,
 }));
-vi.mock('react', () => {
+vi.mock('react', async (importOriginal) => {
   const same = (a?: readonly unknown[], b?: readonly unknown[]) =>
     !!a && !!b && a.length === b.length && a.every((value, index) => Object.is(value, b[index]));
   const effect = (setup: () => (() => void) | void, deps?: readonly unknown[]) => {
@@ -31,9 +31,11 @@ vi.mock('react', () => {
     return value;
   };
   return {
+    ...(await importOriginal<typeof import('react')>()),
     createContext: (value: unknown) => ({ value }),
     useContext: (context: { value: unknown }) => context.value,
     useEffect: effect,
+    useEffectEvent: (callback: unknown) => callback,
     useLayoutEffect: effect,
     useMemo: memo,
     useCallback: (value: unknown, deps?: readonly unknown[]) => memo(() => value, deps),
@@ -72,6 +74,11 @@ import { taskReadIdentity } from '../apps/desktop/src/renderer/task-read-identit
 import { useSearchPaletteInteraction } from '../apps/desktop/src/renderer/search-palette-interaction.js';
 import { useChangesPanelController } from '../apps/desktop/src/renderer/features/workbench/changes-panel-controller.js';
 import { useWorkspaceDockState } from '../apps/desktop/src/renderer/workspace-dock-state.js';
+import { useAttachmentDraft } from '../apps/desktop/src/renderer/attachments-ui.js';
+import {
+  readAttachmentDraft,
+  saveAttachmentDraft,
+} from '../apps/desktop/src/renderer/attachment-draft.js';
 import {
   describeWorkspaceTabs,
   workspaceTabId,
@@ -112,6 +119,36 @@ afterEach(async () => {
 });
 
 type Kind = 'reasoning' | 'research' | 'sources';
+it('settles a cancelled picker and restores browser attachments after a hidden chat resumes', async () => {
+  vi.useFakeTimers();
+  let cancel!: (value: null) => void;
+  const picker = new Promise<null>((resolve) => {
+    cancel = resolve;
+  });
+  browser({ prepareAttachments: () => picker, getAttachmentPreparation: async () => null });
+  const saved = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => saved.get(key) ?? null,
+    setItem: (key: string, value: string) => saved.set(key, value),
+  });
+  const scope = 'task:one';
+  const update = () => render(() => useAttachmentDraft(scope));
+  update().addFiles();
+  expect(update().pending).toBe(true);
+  // React Activity disconnects effects but keeps state and refs while hidden.
+  for (const effect of hooks.effects.splice(0)) effect.cleanup?.();
+  const browserFile = { requestId: 'browser-file', selectedItemIds: null, manifestHash: null };
+  expect(saveAttachmentDraft(scope, [...readAttachmentDraft(scope).entries, browserFile])).toBe('');
+  cancel(null);
+  await picker;
+  expect(readAttachmentDraft(scope).entries).toEqual([browserFile]);
+  update();
+  const resumed = update();
+  expect(resumed.pending).toBe(false);
+  expect(resumed.entries).toEqual([browserFile]);
+  resumed.remove(browserFile.requestId);
+  expect(update().ready).toBe(true);
+});
 it('keeps same-name paths and immutable revisions distinct across batched tab actions', () => {
   vi.useFakeTimers();
   browser({});
@@ -170,8 +207,9 @@ it('restores recent file revisions only inside the same conversation authority a
   const file = {
     path: 'docs/说明.md',
     revisionHash: 'a'.repeat(64),
-    parentRevisionHash: null,
+    parentRevisionHash: 'b'.repeat(64),
     sequence: 2,
+    revisionCount: 2,
   };
   mount('task-a-grant-1').openWorkbenchFile(file);
   expect(mount('task-a-grant-1').recentFiles[0]?.openedAt).toBe(Date.now());

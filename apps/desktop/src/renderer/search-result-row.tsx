@@ -19,7 +19,9 @@ export function SearchResultRow({ row, selectedKey, setSelectedKey, dismiss }: R
       }
       data-search-result={row.key}
       disabled={row.disabled}
-      title={row.disabled ? row.detail : undefined}
+      title={
+        row.disabled ? row.detail : [row.label, !row.chip && row.detail].filter(Boolean).join('\n')
+      }
       onFocus={() => setSelectedKey(row.key)}
       onClick={() => {
         if (!row.disabled) dismiss(row.invoke);

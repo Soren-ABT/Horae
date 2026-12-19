@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { t } from './i18n.js';
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import type { NavigationProject } from '../../../../packages/contracts/src/navigation.js';
 import { Icon } from './icons.js';
 import './project-picker.css';
@@ -43,8 +44,8 @@ export function ProjectPicker({
       .includes(normalized);
   });
   const label = unresolved
-    ? '原提交项目待核对'
-    : (selected?.name ?? (pending ? '原提交不关联项目' : '选择项目'));
+    ? t('原提交项目待核对')
+    : (selected?.name ?? (pending ? t('原提交不关联项目') : t('选择项目')));
   useEffect(() => {
     if (locked) setOpen(false);
   }, [locked]);
@@ -74,45 +75,43 @@ export function ProjectPicker({
         if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
       }}
       onKeyDown={(event) => {
-        if (!open) return;
+        if (event.nativeEvent.isComposing || event.keyCode === 229 || locked) return;
+        if (!open) {
+          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            event.stopPropagation();
+            setQuery('');
+            setOpen(true);
+          }
+          return;
+        }
+        if (event.key === 'Enter' && event.target === search.current) {
+          event.preventDefault();
+          event.stopPropagation();
+          const first = matches[0];
+          if (!event.repeat && normalized && first) {
+            if (matches.length === 1) act(() => onSelect(first.id));
+            else
+              root.current
+                ?.querySelector<HTMLButtonElement>('.project-picker-list button')
+                ?.focus();
+          }
+          return;
+        }
         if (event.key === 'Escape') {
           event.preventDefault();
           event.stopPropagation();
           close();
           return;
         }
-        const inSearch = event.target === search.current;
-        if (
-          !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) ||
-          (inSearch && ['Home', 'End'].includes(event.key))
-        )
-          return;
-        event.preventDefault();
-        event.stopPropagation();
-        const items = Array.from(
-          root.current?.querySelectorAll<HTMLButtonElement>(
-            '[data-project-picker-action]:not(:disabled)',
-          ) ?? [],
-        );
-        const current = items.indexOf(document.activeElement as HTMLButtonElement);
-        const next =
-          event.key === 'Home'
-            ? 0
-            : event.key === 'End'
-              ? items.length - 1
-              : current === -1
-                ? event.key === 'ArrowDown'
-                  ? 0
-                  : items.length - 1
-                : (current + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
-        items[next]?.focus();
+        focusPickerAction(event, event.target === search.current);
       }}
     >
       <button
         ref={trigger}
         type="button"
         className="project-picker-trigger has-tip"
-        aria-label={pending ? label : '选择项目'}
+        aria-label={pending ? label : t('选择项目')}
         aria-haspopup="dialog"
         aria-expanded={open && !locked}
         aria-controls={open && !locked ? id : undefined}
@@ -125,14 +124,16 @@ export function ProjectPicker({
         <Icon name="folder" size={17.5} />
         <span>{label}</span>
         {pending && (
-          <small>{pendingRevision !== undefined ? `原提交 v${pendingRevision}` : '原提交'}</small>
+          <small>
+            {pendingRevision !== undefined ? `原提交 v${pendingRevision}` : t('原提交')}
+          </small>
         )}
         <span className="composer-tip" role="tooltip" aria-hidden="true">
-          更改此聊天的项目
+          {t('更改此聊天的项目')}
         </span>
       </button>
       {open && !locked && (
-        <div id={id} className="project-picker-panel" role="dialog" aria-label="选择项目">
+        <div id={id} className="project-picker-panel" role="dialog" aria-label={t('选择项目')}>
           <div className="project-picker-search">
             <Icon name="search" size={15} />
             <input
@@ -140,85 +141,152 @@ export function ProjectPicker({
               type="search"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="搜索项目"
-              aria-label="搜索项目"
+              placeholder={t('搜索项目')}
+              aria-label={t('搜索项目')}
             />
             {query && (
               <button
                 type="button"
-                aria-label="清除项目搜索"
+                aria-label={t('清除项目搜索')}
                 onClick={() => {
                   setQuery('');
                   search.current?.focus();
                 }}
               >
-                ×
+                <Icon name="close" size={14} />
               </button>
             )}
           </div>
-          <div className="project-picker-list" role="listbox" aria-label="可选项目">
-            {matches.map((project) => {
-              const primary = project.roots.find((source) => source.id === project.primaryRootId);
-              return (
-                <button
-                  type="button"
-                  key={project.id}
-                  role="option"
-                  aria-selected={selectedId === project.id}
-                  data-project-picker-action
-                  onClick={() => act(() => onSelect(project.id))}
-                >
-                  <Icon name="folder" size={16} />
-                  <span title={primary ? `${primary.label} · ${primary.path}` : '无主要源'}>
-                    <strong>{project.name}</strong>
-                  </span>
-                  {selectedId === project.id && (
-                    <span className="project-picker-check" aria-hidden="true">
-                      ✓
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-          {!matches.length && (
-            <p className="project-picker-empty" role="status">
-              {normalized ? '没有匹配的项目' : '还没有项目，创建后可选择主要源文件夹。'}
-            </p>
-          )}
-          <div className="project-picker-footer">
-            <button type="button" data-project-picker-action onClick={() => act(onCreate)}>
-              <Icon name="plus" size={16} />
-              新建项目
-            </button>
-            <button
-              type="button"
-              role="option"
-              aria-selected={!selectedId}
-              data-project-picker-action
-              onClick={() => act(() => onSelect(null))}
-            >
-              <Icon name="close" size={15} />
-              不在项目中工作
-              {!selectedId && (
-                <span className="project-picker-check" aria-hidden="true">
-                  ✓
-                </span>
-              )}
-            </button>
-            {selected && (
-              <button
-                type="button"
-                data-project-picker-action
-                onClick={() => act(() => onManage(selected))}
-              >
-                <Icon name="settings" size={16} />
-                管理当前项目
-              </button>
-            )}
-          </div>
+          <ProjectOptions
+            matches={matches}
+            selected={selected}
+            selectedId={selectedId}
+            filtered={!!normalized}
+            act={act}
+            onSelect={onSelect}
+            onCreate={onCreate}
+            onManage={onManage}
+          />
         </div>
       )}
     </div>
   );
+}
+
+function ProjectOptions({
+  matches,
+  selected,
+  selectedId,
+  filtered,
+  act,
+  onSelect,
+  onCreate,
+  onManage,
+}: {
+  matches: NavigationProject[];
+  selected: NavigationProject | undefined;
+  selectedId: string | null;
+  filtered: boolean;
+  act: (action: () => void) => void;
+  onSelect: (id: string | null) => void;
+  onCreate: () => void;
+  onManage: (project: NavigationProject) => void;
+}) {
+  return (
+    <>
+      <div className="project-picker-list" role="listbox" aria-label={t('可选项目')}>
+        {matches.map((project) => {
+          const primary = project.roots.find((source) => source.id === project.primaryRootId);
+          return (
+            <button
+              type="button"
+              key={project.id}
+              role="option"
+              aria-selected={selectedId === project.id}
+              data-project-picker-action
+              onClick={() => act(() => onSelect(project.id))}
+            >
+              <Icon name="folder" size={16} />
+              <span title={primary ? `${primary.label} · ${primary.path}` : t('无主要源')}>
+                <strong>{project.name}</strong>
+                {primary && (
+                  <small dir="auto" aria-hidden="true">
+                    {primary.path}
+                  </small>
+                )}
+              </span>
+              {selectedId === project.id && (
+                <span className="project-picker-check" aria-hidden="true">
+                  <Icon name="check" size={15} />
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+      {!matches.length && (
+        <p className="project-picker-empty" role="status">
+          {filtered ? t('没有匹配的项目') : t('还没有项目')}
+        </p>
+      )}
+      <div className="project-picker-footer">
+        <button type="button" data-project-picker-action onClick={() => act(onCreate)}>
+          <Icon name="plus" size={16} />
+          {t('新建项目')}
+        </button>
+        <button
+          type="button"
+          role="option"
+          aria-selected={!selectedId}
+          data-project-picker-action
+          onClick={() => act(() => onSelect(null))}
+        >
+          <Icon name="close" size={15} />
+          {t('不在项目中工作')}
+          {!selectedId && (
+            <span className="project-picker-check" aria-hidden="true">
+              <Icon name="check" size={15} />
+            </span>
+          )}
+        </button>
+        {selected && (
+          <button
+            type="button"
+            data-project-picker-action
+            onClick={() => act(() => onManage(selected))}
+          >
+            <Icon name="project-files" size={16} />
+            {t('管理当前项目')}
+          </button>
+        )}
+      </div>
+    </>
+  );
+}
+
+function focusPickerAction(event: KeyboardEvent<HTMLDivElement>, inSearch: boolean) {
+  if (
+    !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) ||
+    (inSearch && ['Home', 'End'].includes(event.key))
+  )
+    return;
+  event.preventDefault();
+  event.stopPropagation();
+  const items = Array.from(
+    event.currentTarget.querySelectorAll<HTMLButtonElement>(
+      '[data-project-picker-action]:not(:disabled)',
+    ) ?? [],
+  );
+  const current = items.indexOf(document.activeElement as HTMLButtonElement);
+  const next =
+    event.key === 'Home'
+      ? 0
+      : event.key === 'End'
+        ? items.length - 1
+        : current === -1
+          ? event.key === 'ArrowDown'
+            ? 0
+            : items.length - 1
+          : (current + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+  items[next]?.focus();
 }

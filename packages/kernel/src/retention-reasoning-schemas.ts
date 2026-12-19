@@ -89,6 +89,7 @@ const StageRecall = z.strictObject({
   maxBytes: Count,
 });
 export const WorkUnit = z.strictObject({
+  singlePass: z.literal(true).optional(),
   rootModelBinding: RealModelBindingSchema.optional(),
   recallReasoningStages: z.array(StageRecall).optional(),
   executionPlan: ExecutionPlan.optional(),
@@ -145,6 +146,7 @@ export const WorkUnit = z.strictObject({
   createdSequence: Count,
 });
 export const Config = z.strictObject({
+  singlePass: z.literal(true).optional(),
   version: z.literal(1),
   consumer: ReasoningConsumerSchema.optional(),
   taskId: Id,

@@ -1,19 +1,27 @@
+import { t } from '../../i18n.js';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { AssistantPreviewPage } from '../../../../../../packages/contracts/src/assistant-preview.js';
 import type { UserTaskView } from '../../../../../../packages/contracts/src/user-task.js';
-import { ChatContent } from './chat-content.js';
+import { SelectableReply } from './selectable-reply.js';
+import { SummaryDisclosure } from './summary-disclosure.js';
 
 export type StoredText = Pick<
   UserTaskView['messages'][number],
   'artifactHash' | 'excerpt' | 'truncated'
->;
+> & { reasoningSummary?: string; reasoningSummaryTruncated?: true; operationId?: string | null };
 
 export async function readStoredText(message: StoredText): Promise<string> {
   if (!message.truncated) return message.excerpt;
   return (await window.horae.getArtifact(message.artifactHash)).content;
 }
 
-export function StoredMessageContent({ message }: { message: StoredText | AssistantPreviewPage }) {
+export function StoredMessageContent({
+  message,
+  formatText,
+}: {
+  message: StoredText | AssistantPreviewPage;
+  formatText?: (text: string) => string;
+}) {
   const id = useId();
   const saved = 'artifactHash' in message ? message : null;
   const streaming = 'text' in message ? message.text : null;
@@ -48,7 +56,7 @@ export function StoredMessageContent({ message }: { message: StoredText | Assist
       },
       () => {
         if (!current) return;
-        setError('未能读取完整消息。可以重试。');
+        setError(t('未能读取完整消息。可以重试。'));
         setLoading(false);
       },
     );
@@ -69,7 +77,7 @@ export function StoredMessageContent({ message }: { message: StoredText | Assist
       setFull(await readStoredText(saved));
       setExpanded(true);
     } catch {
-      setError('未能读取完整消息。可以重试。');
+      setError(t('未能读取完整消息。可以重试。'));
     } finally {
       setLoading(false);
     }
@@ -82,7 +90,21 @@ export function StoredMessageContent({ message }: { message: StoredText | Assist
     '';
   return (
     <>
-      <ChatContent id={id} text={text} />
+      {message.reasoningSummary && (
+        <SummaryDisclosure
+          text={message.reasoningSummary}
+          operationId={message.operationId}
+          truncated={message.reasoningSummaryTruncated}
+          thinking={streaming === '' && !('preparingTools' in message && message.preparingTools)}
+        />
+      )}
+      {(saved || text) && (
+        <SelectableReply
+          id={id}
+          text={formatText ? formatText(text) : text}
+          streaming={streaming !== null}
+        />
+      )}
       {saved?.truncated ? (
         <button
           type="button"
@@ -92,10 +114,10 @@ export function StoredMessageContent({ message }: { message: StoredText | Assist
           aria-controls={id}
           onClick={() => void toggle()}
         >
-          {expanded ? '收起全文' : loading ? '正在读取全文…' : '展开完整消息'}
+          {expanded ? t('收起全文') : loading ? t('正在读取全文…') : t('展开完整消息')}
         </button>
       ) : streaming !== null && message.truncated ? (
-        <p className="model-reason">其余内容将在回复完成后显示。</p>
+        <p className="model-reason">{t('其余内容将在回复完成后显示。')}</p>
       ) : null}
       {error && (
         <p role="alert" className="model-reason">

@@ -7,11 +7,16 @@ import {
   type KnowledgePdfImportsPage,
 } from '../../../../../../packages/contracts/src/pdf-api.js';
 import { failureText } from './knowledge-reader-types.js';
-export function usePdfImportHistory(historyOffset: number, historyRetry: number) {
+export function usePdfImportHistory(
+  historyOffset: number,
+  historyRetry: number,
+  expanded: boolean,
+) {
   const [history, setHistory] = useState<KnowledgePdfImportsPage | null>(null);
   const [historyError, setHistoryError] = useState('');
   const [historyLoading, setHistoryLoading] = useState(false);
   useEffect(() => {
+    if (!expanded) return;
     let active = true;
     setHistoryLoading(true);
     setHistoryError('');
@@ -30,7 +35,7 @@ export function usePdfImportHistory(historyOffset: number, historyRetry: number)
     return () => {
       active = false;
     };
-  }, [historyOffset, historyRetry]);
+  }, [historyOffset, historyRetry, expanded]);
   return { history, historyError, historyLoading };
 }
 export function usePendingPdfImport(

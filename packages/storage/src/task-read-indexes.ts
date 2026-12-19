@@ -38,6 +38,8 @@ export function installTaskReadIndexes(db: Database.Database): void {
       ON records(json_extract(json,'$.taskId'),json_extract(json,'$.reasoningAdvisory.triggerId'),id)
       WHERE kind='user-turn' AND json_extract(json,'$.reasoningAdvisory.triggerId') IS NOT NULL;
     CREATE INDEX IF NOT EXISTS events_task_type_seq ON events(task_id,type,seq);
+    CREATE INDEX IF NOT EXISTS records_paper_search_task ON records(json_extract(json,'$.taskId'),json_extract(json,'$.createdAt') DESC) WHERE kind='paper-search';
+    CREATE INDEX IF NOT EXISTS records_saved_paper_task ON records(json_extract(json,'$.taskId'),json_extract(json,'$.paper.id')) WHERE kind='paper-library-entry';
     CREATE INDEX IF NOT EXISTS records_experiment_identity
       ON records(kind,json_extract(json,'$.experimentId'),id)
       WHERE json_type(json,'$.experimentId')='text';
@@ -47,6 +49,9 @@ export function installTaskReadIndexes(db: Database.Database): void {
     CREATE INDEX IF NOT EXISTS records_user_turn_run
       ON records(json_extract(json,'$.taskId'),json_extract(json,'$.runId'),
         json_extract(json,'$.ordinal'),id) WHERE kind='user-turn';
+    CREATE INDEX IF NOT EXISTS records_tool_request_turn
+      ON records(json_extract(json,'$.taskId'),json_extract(json,'$.sourceTurnId'))
+      WHERE kind='user-tool-request';
     CREATE INDEX IF NOT EXISTS records_human_review_page
       ON records(json_extract(json,'$.taskId'),json_extract(json,'$.createdAt'),id)
       WHERE kind='human-review';

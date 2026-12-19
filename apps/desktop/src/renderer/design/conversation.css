@@ -1,0 +1,346 @@
+/* Conversation chrome follows the available pane, including after a dock resize. */
+.workspace[data-screen='chat'] > .topbar {
+  container: conversation-header / inline-size;
+  border-bottom: 1px solid var(--line);
+  padding-inline-start: clamp(14px, 1.7vw, 24px);
+  gap: var(--space-2);
+}
+.workspace[data-screen='chat'] > .topbar:not(:has(#task-header-tools)) {
+  border-color: transparent;
+}
+.topbar .breadcrumb > svg,
+.workspace-project-name {
+  color: var(--text-secondary);
+}
+.workspace-project-name {
+  max-width: 30%;
+  flex: none;
+  font-weight: 400;
+}
+.workspace-project-name + .conversation-label::before {
+  content: '/';
+  margin-right: 10px;
+  color: var(--text-faint);
+  font-weight: 400;
+}
+.topbar .topbar-actions,
+.task-header-controls,
+.workspace-quick-tools {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.task-header-controls > .icon-button,
+.task-header-controls .workspace-picker > .icon-button,
+.workspace-quick-tools .icon-button,
+.title-conversation-menu > summary {
+  width: 31px;
+  height: 31px;
+  color: var(--text-secondary);
+  border-radius: var(--radius-md);
+}
+.task-header-controls > .icon-button:is([aria-pressed='true'], [aria-expanded='true']),
+.workspace-picker > .icon-button[aria-expanded='true'],
+.workspace-quick-tools .icon-button[aria-pressed='true'] {
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+}
+.workspace-run-indicator {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding-inline: var(--space-2);
+  height: 30px;
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.workspace-run-indicator[data-tone='active'] {
+  color: var(--accent-strong);
+}
+.workspace-run-indicator[data-tone='success'] svg {
+  color: var(--positive);
+}
+.workspace-run-indicator[data-tone='attention'] svg {
+  color: var(--warning);
+}
+.workspace-run-indicator[aria-pressed='true'] {
+  background: var(--surface-soft);
+}
+.workspace-run-steps {
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+.workspace-quick-tools::before {
+  content: '';
+  height: 16px;
+  width: 1px;
+  margin-inline: 3px 7px;
+  background: var(--line-strong);
+}
+.workspace-picker {
+  position: relative;
+  display: flex;
+}
+.workspace-picker .workspace-tab-picker {
+  color: var(--text);
+  border-color: var(--line);
+  background: var(--surface);
+  box-shadow: var(--shadow-menu);
+}
+.workspace-picker .task-overview-row:is(:hover, :focus-visible, [aria-checked='true']) {
+  background: var(--surface-soft);
+}
+.workspace-picker .task-overview-row,
+.workspace-picker .workspace-tab-picker h2 {
+  font-size: var(--text-sm);
+}
+.workspace-picker .workspace-tab-picker h2,
+.workspace-picker .task-overview-row svg {
+  color: var(--text-secondary);
+}
+.dock-panel-actions {
+  position: relative;
+}
+.dock-panel-actions .workspace-picker {
+  position: static;
+}
+.dock-panel-actions .workspace-tab-picker {
+  max-width: calc(100cqw - 8px);
+}
+.dock-panel > .dock-panel-header {
+  z-index: var(--z-sticky);
+  border-color: var(--line);
+}
+.dock-panel .dock-tab {
+  min-width: 104px;
+  max-width: 196px;
+  gap: 0;
+  color: var(--text-secondary);
+  border-radius: var(--radius-md);
+}
+.dock-panel .dock-tab.is-active {
+  background: var(--surface-soft);
+  border-color: var(--line);
+  color: var(--text);
+  box-shadow: none;
+}
+.dock-panel .dock-tab.is-active > [role='tab'] > svg {
+  color: var(--accent-strong);
+}
+.dock-panel .dock-tab > [role='tab'] {
+  padding-inline: 10px 4px;
+  gap: 6px;
+}
+.dock-panel .dock-tab-close {
+  color: var(--text-secondary);
+  margin-right: 5px;
+}
+.dock-panel :is(.dock-tab:not(.is-active):hover, .dock-conversation-tab) {
+  background: var(--surface-soft);
+  color: var(--text);
+}
+.dock-panel .dock-tab-close:hover {
+  background: var(--surface-sunken);
+}
+@container dock-header (max-width: 660px) {
+  .dock-panel .dock-tabs:has(> :nth-child(3)) .dock-tab {
+    min-width: 86px;
+    max-width: 168px;
+  }
+  .dock-panel .dock-tabs:has(> :nth-child(3)) .dock-tab.is-active {
+    min-width: 108px;
+  }
+}
+@container conversation-header (width < 710px) {
+  .workspace-quick-tools,
+  .workspace-project-name {
+    display: none;
+  }
+  .workspace-project-name + .conversation-label::before {
+    content: none;
+  }
+}
+@container conversation-header (width < 540px) {
+  .workspace-run-steps,
+  .workspace-run-indicator span {
+    display: none;
+  }
+  .topbar-actions,
+  .task-header-controls {
+    gap: 0;
+  }
+}
+@container conversation-header (width < 340px) {
+  .breadcrumb > svg,
+  .workspace-run-indicator {
+    display: none;
+  }
+  .workspace-tab-picker {
+    max-width: calc(100cqw - 32px);
+  }
+}
+
+/* Keep the rail, title and thread distinguishable on all four palettes. */
+.app-rail > button.active {
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+}
+.sidebar-nav {
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--line);
+}
+.sidebar .conversation-name:not(:focus-visible),
+.sidebar .project-name {
+  height: 35px;
+  line-height: 35px;
+}
+.project-conversations {
+  position: relative;
+}
+
+.chat-column .chat-message.from-user,
+.side-chat-thread .side-chat-entry.from-user {
+  background: var(--user-bubble);
+  border-radius: 18px 18px 6px 18px;
+  padding: 10px 16px;
+}
+.chat-column .chat-message.from-user {
+  margin-bottom: var(--space-7);
+}
+.chat-column .chat-message.from-assistant {
+  margin-bottom: var(--space-6);
+}
+.chat-column .chat-message:last-child {
+  margin-bottom: 0;
+}
+.chat-column .chat-message[data-streaming] {
+  margin-bottom: var(--space-2);
+}
+.chat-column .chat-message-actions {
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+}
+.chat-column .chat-message-meta {
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  margin-inline-start: 6px;
+}
+.chat-column .chat-message-actions .message-more {
+  flex: none;
+}
+.chat-message.from-user:has(.message-more > button[aria-expanded='true']) {
+  z-index: var(--z-popover);
+}
+:is(.chat-column, .side-chat-thread) :is(.transcript-failure, .transcript-recovery) {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+.transcript-recovery {
+  color: var(--text-secondary);
+}
+.chat-column .transcript-recovery {
+  margin: 0 8px var(--space-3);
+}
+:is(.chat-column, .side-chat-thread) .transcript-failure {
+  margin: 0 8px var(--space-6);
+  padding: 10px 14px;
+  border-inline-start: 2px solid var(--danger);
+  background: color-mix(in srgb, var(--danger-soft) 50%, transparent);
+  color: var(--text);
+  border-radius: 2px var(--radius-md) var(--radius-md) 2px;
+}
+.transcript-notice-body {
+  flex: 1;
+  min-width: 0;
+}
+.transcript-failure :is(.failure-count, .failure-hint) {
+  color: var(--text-secondary);
+  font: var(--text-sm)/1.55 var(--font-sans);
+}
+.transcript-failure .failure-hint {
+  display: block;
+  margin-block-start: 3px;
+  overflow-wrap: anywhere;
+}
+.transcript-failure .failure-count {
+  max-width: 32%;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.transcript-notice-body .chat-content {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--chat-detail-size);
+}
+.side-chat-thread .transcript-failure {
+  margin: 0;
+}
+:is(.transcript-failure, .transcript-recovery) > svg {
+  flex: none;
+  translate: 0 2px;
+}
+.transcript-failure > svg {
+  color: var(--danger);
+}
+.transcript-notice-body .chat-content > :last-child {
+  margin-bottom: 0;
+}
+.chat-scroll .load-earlier,
+.chat-scroll .load-latest {
+  gap: 6px;
+  border-radius: var(--radius-md);
+  padding: 6px 10px;
+  font: var(--text-sm) var(--font-sans);
+}
+.chat-scroll .load-earlier {
+  display: flex;
+  margin: 0 auto var(--space-5);
+}
+.chat-scroll .history-actions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.chat-scroll .load-latest:last-child {
+  color: var(--accent-strong);
+}
+.chat-main .scroll-to-bottom,
+.side-chat-stage .side-chat-latest {
+  background: var(--surface);
+  border-color: var(--line);
+  color: var(--text);
+  box-shadow: var(--shadow-menu);
+  bottom: var(--space-3);
+}
+.chat-main:has([data-streaming]) .scroll-to-bottom > svg,
+.side-chat-stage:has([data-streaming]) .side-chat-latest > svg {
+  color: var(--accent-strong);
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  :root:not([data-motion='reduced']) .chat-content ::highlight(horae-stream-fresh) {
+    color: color-mix(in srgb, var(--text) 58%, transparent);
+  }
+  :root:not([data-motion='reduced']) .chat-content ::highlight(horae-stream-settling) {
+    color: color-mix(in srgb, var(--text) 80%, transparent);
+  }
+}
+@media (hover: none), (any-pointer: coarse) {
+  .chat-column .chat-message.from-user {
+    margin-bottom: 56px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .conversation-state.is-running {
+    animation: none !important;
+  }
+}

@@ -1,11 +1,21 @@
 .runtime-learning {
   display: grid;
-  gap: 20px;
-  padding: 16px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  width: min(100%, 760px);
+  margin-inline: auto;
+  padding: 16px clamp(16px, 5%, 36px) 32px;
+  color: var(--text);
+  font-size: var(--text-sm);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
 }
 .runtime-learning section {
   display: grid;
-  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding-block-start: 16px;
+  border-block-start: 1px solid var(--line);
 }
 .runtime-learning h2,
 .runtime-learning h3,
@@ -13,9 +23,28 @@
 .runtime-learning p {
   margin: 0;
 }
+.runtime-learning :is(h2, h3, h4) {
+  font-weight: 550;
+}
+.runtime-learning h2 {
+  font-size: var(--text-lg);
+}
+.runtime-learning h3 {
+  font-size: var(--text-base);
+}
+.runtime-learning h4 {
+  font-size: var(--text-sm);
+}
+.runtime-learning p,
+.runtime-learning label {
+  color: var(--text-secondary);
+}
+.runtime-learning [role='alert'] {
+  color: var(--danger);
+}
 .runtime-learning article {
   padding: 12px 0;
-  border-bottom: 1px solid var(--border, #ddd);
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: 8px;
 }
@@ -30,31 +59,62 @@
   align-items: center;
 }
 .runtime-learning input[type='checkbox'] {
-  width: auto;
+  width: 16px;
+  accent-color: var(--accent);
   margin: 0;
 }
-.runtime-learning textarea,
-.runtime-learning select {
+.runtime-learning :is(input:not([type='checkbox']), textarea, select) {
+  min-width: 0;
+  background: var(--surface);
+  color: var(--text);
+  padding: 6px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  font: inherit;
   width: 100%;
   box-sizing: border-box;
 }
 .runtime-learning textarea {
-  font: 12px/1.5 monospace;
+  font: var(--text-sm)/1.65 var(--font-mono);
   resize: vertical;
   padding: 10px;
 }
 .runtime-learning pre {
   max-width: 100%;
   overflow: auto;
-  font-size: 11px;
+  max-height: min(42vh, 360px);
+  margin: 0;
+  padding: 10px 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--surface-soft);
+  font: var(--text-xs)/1.65 var(--font-mono);
+  user-select: text;
 }
 .runtime-learning button {
   justify-self: start;
+  padding: 5px 10px;
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+  border-radius: var(--radius-sm);
+  font: inherit;
 }
-.runtime-learning details {
-  display: grid;
-  gap: 10px;
+.runtime-learning button:hover:enabled {
+  color: var(--text);
+}
+.runtime-learning button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.runtime-learning details[open] > :not(summary) {
+  margin-top: 10px;
 }
 .runtime-learning summary {
+  padding: 4px 0;
+  color: var(--text-secondary);
   cursor: pointer;
+}
+.runtime-learning summary:hover,
+.runtime-learning details[open] > summary {
+  color: var(--text);
 }

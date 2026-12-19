@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { canonicalJson } from '../../../../packages/contracts/src/index.js';
 import {
   RESEARCH_LIMITS,
@@ -6,6 +7,7 @@ import {
 } from '../../../../packages/contracts/src/research.js';
 import type { ResearchViewModel } from './research-controller.js';
 import { claimTypes, errorMessage, relationLabels, sourceLabel } from './research-labels.js';
+import { ComparisonEditor } from './research-comparison.js';
 type ResearchClaimEditorProps = Pick<ResearchViewModel, 'mutateDraft'> & {
   claim: ResearchDraft['claims'][number];
   index: number;
@@ -17,7 +19,9 @@ export function ResearchClaimEditor(props: ResearchClaimEditorProps) {
     <>
       <div className="research-claim-editor" key={claim.id}>
         <div className="research-section-heading">
-          <h4>主张 {index + 1}</h4>
+          <h4>
+            {t('主张')} {index + 1}
+          </h4>
           <button
             type="button"
             className="research-action"
@@ -34,11 +38,11 @@ export function ResearchClaimEditor(props: ResearchClaimEditorProps) {
               }))
             }
           >
-            移除主张 {index + 1}
+            {t('移除主张')} {index + 1}
           </button>
         </div>
         <label>
-          类型
+          {t('类型')}
           <select
             value={claim.type}
             onChange={(event) =>
@@ -54,13 +58,13 @@ export function ResearchClaimEditor(props: ResearchClaimEditorProps) {
           >
             {Object.entries(claimTypes).map(([value, label]) => (
               <option key={value} value={value}>
-                {label}
+                {t(label)}
               </option>
             ))}
           </select>
         </label>
         <label>
-          主张正文
+          {t('主张正文')}
           <textarea
             value={claim.text}
             maxLength={8192}
@@ -75,7 +79,7 @@ export function ResearchClaimEditor(props: ResearchClaimEditorProps) {
           />
         </label>
         <label>
-          适用条件
+          {t('适用条件')}
           <textarea
             value={claim.scope}
             maxLength={4096}
@@ -102,9 +106,13 @@ export function ResearchClaimEditor(props: ResearchClaimEditorProps) {
               }))
             }
           />
-          此主张是交付中的必需义务
+          {t('此主张是交付中的必需义务')}
         </label>
-        <small>稳定 ID：{claim.id} · 假设与依赖可在高级 JSON 中编辑。</small>
+        <ComparisonEditor claim={claim} mutateDraft={mutateDraft} />
+        <small>
+          {t('稳定 ID：')}
+          {claim.id} {t('· 假设与依赖可在高级 JSON 中编辑。')}
+        </small>
       </div>
     </>
   );
@@ -128,10 +136,6 @@ type ResearchSourceRosterProps = Pick<
 export function ResearchSourceRoster(props: ResearchSourceRosterProps) {
   const {
     sourceQuery,
-    rosterGeneration,
-    rosterBusy,
-    setRoster,
-    setSourceQuery,
     rosterError,
     roster,
     draft,
@@ -144,20 +148,22 @@ export function ResearchSourceRoster(props: ResearchSourceRosterProps) {
   return (
     <>
       <details>
-        <summary>从真实读取记录选择来源</summary>
+        <summary>{t('从真实读取记录选择来源')}</summary>
         <p className="research-note">
-          这里只列出当前根任务已经成功读取的来源。加入草稿不会新增权限；保存和检查时会重新核对读取回执与当前授权。
+          {t(
+            '这里只列出当前根任务已经成功读取的来源。加入草稿不会新增权限；保存和检查时会重新核对读取回执与当前授权。',
+          )}
         </p>
         <label>
-          筛选已读取来源
+          {t('筛选已读取来源')}
           <input
             value={sourceQuery}
             maxLength={256}
             onChange={(event) => {
-              rosterGeneration.current++;
-              rosterBusy.current = false;
-              setRoster(null);
-              setSourceQuery(event.target.value);
+              props.rosterGeneration.current++;
+              props.rosterBusy.current = false;
+              props.setRoster(null);
+              props.setSourceQuery(event.target.value);
             }}
           />
         </label>
@@ -169,15 +175,24 @@ export function ResearchSourceRoster(props: ResearchSourceRosterProps) {
         {roster && (
           <p className="research-note">
             {roster.complete
-              ? `已显示 ${roster.items.length} / ${roster.total} 项真实来源`
-              : `已找到 ${roster.items.length} 项来源，扫描尚未完成`}{' '}
-            · 已核对 {roster.scannedBytes.toLocaleString()} 字节
+              ? t('已显示 {length} / {total} 项真实来源', {
+                  length: String(roster.items.length),
+                  total: String(roster.total),
+                })
+              : t('已找到 {length} 项来源，扫描尚未完成', {
+                  length: String(roster.items.length),
+                })}{' '}
+            {t('· 已核对')} {roster.scannedBytes.toLocaleString()} {t('字节')}
           </p>
         )}
         {!!roster?.unavailableCount && (
           <details>
-            <summary>本批 {roster.unavailableCount} 条读取记录不可列入核验</summary>
-            <p className="research-note">这些是读取身份或原件核验问题，不是科研结论的反证。</p>
+            <summary>
+              {t('本批')} {roster.unavailableCount} {t('条读取记录不可列入核验')}
+            </summary>
+            <p className="research-note">
+              {t('这些是读取身份或原件核验问题，不是科研结论的反证。')}
+            </p>
             <ul className="research-source-list">
               {roster.unavailable.map((item) => (
                 <li key={item.toolRequestId}>
@@ -196,7 +211,7 @@ export function ResearchSourceRoster(props: ResearchSourceRosterProps) {
               <strong>{item.label}</strong>
               <p>
                 {item.readSpan.startBytes}–{item.readSpan.endBytes} / {item.readSpan.totalBytes}{' '}
-                字节 · {item.readSpan.wholeFile ? '完整文件已读取' : '已读取片段'}
+                {t('字节 ·')} {item.readSpan.wholeFile ? t('完整文件已读取') : t('已读取片段')}
               </p>
               <small>{item.source.id}</small>
               <div className="research-actions">
@@ -215,15 +230,15 @@ export function ResearchSourceRoster(props: ResearchSourceRosterProps) {
                   }
                 >
                   {draft!.sources.some((source) => source.id === item.source.id)
-                    ? '已加入草稿'
-                    : '加入草稿'}
+                    ? t('已加入草稿')
+                    : t('加入草稿')}
                 </button>
                 <button
                   type="button"
                   className="research-action"
                   onClick={() => openSource(item.source)}
                 >
-                  查看已保存原件
+                  {t('查看已保存原件')}
                 </button>
               </div>
             </li>
@@ -231,12 +246,14 @@ export function ResearchSourceRoster(props: ResearchSourceRosterProps) {
         </ul>
         {rosterLoading && (
           <p className="research-note" role="status">
-            正在读取来源目录…
+            {t('正在读取来源目录…')}
           </p>
         )}
         {roster?.complete && roster.total === 0 && !rosterLoading && (
           <p className="research-note">
-            当前没有可选择的成功读取来源。先在已授权的任务推进中实际读取资料或项目文本，再刷新列表。
+            {t(
+              '当前没有可选择的成功读取来源。先在已授权的任务推进中实际读取资料或项目文本，再刷新列表。',
+            )}
           </p>
         )}
         <div className="research-actions">
@@ -246,7 +263,7 @@ export function ResearchSourceRoster(props: ResearchSourceRosterProps) {
             disabled={rosterLoading}
             onClick={() => void loadSources()}
           >
-            刷新读取来源
+            {t('刷新读取来源')}
           </button>
           {roster?.nextCursor && (
             <button
@@ -255,7 +272,7 @@ export function ResearchSourceRoster(props: ResearchSourceRosterProps) {
               disabled={rosterLoading}
               onClick={() => void loadSources(roster.nextCursor!)}
             >
-              {roster.complete ? '更多读取来源' : '继续扫描已读来源'}
+              {roster.complete ? t('更多读取来源') : t('继续扫描已读来源')}
             </button>
           )}
         </div>
@@ -296,16 +313,17 @@ export function ResearchSourceRelations(props: ResearchSourceRelationsProps) {
   return (
     <>
       <details>
-        <summary>已选择来源与证据关系</summary>
+        <summary>{t('已选择来源与证据关系')}</summary>
         <ul className="research-source-list">
           {draft!.sources.map((source) => (
             <li key={source.id}>
               <strong>{sourceLabel(source)}</strong>
               <p>
-                {source.offsetBytes}–{source.offsetBytes + source.bytesLength} 字节 · {source.id}
+                {source.offsetBytes}–{source.offsetBytes + source.bytesLength} {t('字节 ·')}{' '}
+                {source.id}
               </p>
               <button type="button" className="research-action" onClick={() => openSource(source)}>
-                查看来源原件
+                {t('查看来源原件')}
               </button>
             </li>
           ))}
@@ -313,26 +331,26 @@ export function ResearchSourceRelations(props: ResearchSourceRelationsProps) {
         {draft!.sources.length > 0 && draft!.claims.length > 0 && (
           <>
             <label>
-              关联主张
+              {t('关联主张')}
               <select
                 value={selectedClaim}
                 onChange={(event) => setSelectedClaim(event.target.value)}
               >
-                <option value="">选择主张</option>
+                <option value="">{t('选择主张')}</option>
                 {draft!.claims.map((claim, index) => (
                   <option key={claim.id} value={claim.id}>
-                    主张 {index + 1} · {claim.text.slice(0, 30) || '待填写'}
+                    {t('主张')} {index + 1} · {claim.text.slice(0, 30) || t('待填写')}
                   </option>
                 ))}
               </select>
             </label>
             <label>
-              关联来源
+              {t('关联来源')}
               <select
                 value={selectedSource}
                 onChange={(event) => setSelectedSource(event.target.value)}
               >
-                <option value="">选择来源</option>
+                <option value="">{t('选择来源')}</option>
                 {draft!.sources.map((source) => (
                   <option key={source.id} value={source.id}>
                     {sourceLabel(source)}
@@ -341,20 +359,20 @@ export function ResearchSourceRelations(props: ResearchSourceRelationsProps) {
               </select>
             </label>
             <label>
-              关系
+              {t('关系')}
               <select
                 value={relation}
                 onChange={(event) => setRelation(event.target.value as typeof relation)}
               >
                 {Object.entries(relationLabels).map(([value, label]) => (
                   <option key={value} value={value}>
-                    {label}
+                    {t(label)}
                   </option>
                 ))}
               </select>
             </label>
             <label>
-              解释理由
+              {t('解释理由')}
               <textarea
                 value={rationale}
                 maxLength={2048}
@@ -387,13 +405,13 @@ export function ResearchSourceRelations(props: ResearchSourceRelationsProps) {
                 setRationale('');
               }}
             >
-              登记这条解释关系
+              {t('登记这条解释关系')}
             </button>
           </>
         )}
         {draft!.links.map((link, index) => (
           <p key={index}>
-            {link.claimId} · {relationLabels[link.relation]} ·{' '}
+            {link.claimId} · {t(relationLabels[link.relation]!)} ·{' '}
             {link.evidence.kind === 'SOURCE' ? link.evidence.sourceId : link.evidence.analysisId}
             <br />
             {link.rationale}
@@ -415,17 +433,21 @@ export function ResearchAdvancedDraft(props: ResearchAdvancedDraftProps) {
   return (
     <>
       <details>
-        <summary>高级 JSON：数据重算、依赖与未知项</summary>
+        <summary>{t('高级 JSON：数据重算、依赖与未知项')}</summary>
         <p className="research-note">
-          可编辑 analyses、links、assumptions、dependsOn 和 unresolved。数据重算仅支持
-          paired-metrics-v1，协议为平均配对差、缺失值拒绝；reported 必须填写
-          n、baselineMean、candidateMean、meanDifference。来源必须来自实际读取记录。
+          {t(
+            '可编辑 analyses、links、assumptions、dependsOn 和 unresolved。配对差使用 paired-metrics-v1，缺失值拒绝。reported 必须填写 n、baselineMean、candidateMean、meanDifference。来源必须来自实际读取记录。',
+          )}
         </p>
         <p className="research-note">
-          数据须为完整 UTF-8 JSON：version 为 1，kind 为 paired-observations，rows 为含唯一
-          id、baseline、candidate 的记录数组（1–1024 行）。数值须有限且绝对值不超过
-          10¹²，不允许缺失值、额外字段或重复 JSON 键。数据来源必须覆盖完整文件（≤64 KiB），
-          单个未完整读取的片段不能用来重算整份数据。
+          {t(
+            '配对数据须为完整 UTF-8 JSON，version 为 1，kind 为 paired-observations，rows 为含唯一 id、baseline、candidate 的记录数组（1–1024 行）。数值须有限且绝对值不超过 10¹²，不允许缺失值、额外字段或重复 JSON 键。数据来源必须覆盖完整文件（≤64 KiB）， 单个未完整读取的片段不能用来重算整份数据。',
+          )}
+        </p>
+        <p className="research-note">
+          {t(
+            '分组准确率使用 grouped-accuracy-v1，数据 kind 为 grouped-accuracy，version 为 1。 每行提供唯一 id、样本量 n、baselineCorrect 和 candidateCorrect。 protocol.metric 选 EQUAL_GROUP_ACCURACY 或 POOLED_ACCURACY，missing 为 REJECT。 reported.n 填分组数，准确率用百分数，差值用百分点。检查会同时给出两种口径。',
+          )}
         </p>
         <button
           type="button"
@@ -442,13 +464,13 @@ export function ResearchAdvancedDraft(props: ResearchAdvancedDraftProps) {
             )
           }
         >
-          载入当前草稿到 JSON
+          {t('载入当前草稿到 JSON')}
         </button>
         <label>
-          科研证据草稿 JSON
+          {t('科研证据草稿 JSON')}
           <textarea
             className="research-json"
-            aria-label="科研证据草稿 JSON"
+            aria-label={t('科研证据草稿 JSON')}
             value={local.advanced}
             maxLength={524288}
             onChange={(event) =>
@@ -475,7 +497,7 @@ export function ResearchAdvancedDraft(props: ResearchAdvancedDraftProps) {
                 draft!.sources.map((source) => [source.id, canonicalJson(source)]),
               );
               if (imported.sources.some((source) => known.get(source.id) !== canonicalJson(source)))
-                throw new Error('JSON 不能创建或改写来源身份；请先从真实读取来源中选择。');
+                throw new Error(t('JSON 不能创建或改写来源身份；请先从真实读取来源中选择。'));
               mutateDraft(() => imported);
               setLocal((old) => (old ? { ...old, advancedEdited: false } : old));
               setImportError('');
@@ -484,7 +506,7 @@ export function ResearchAdvancedDraft(props: ResearchAdvancedDraftProps) {
             }
           }}
         >
-          校验并应用 JSON 到本机草稿
+          {t('校验并应用 JSON 到本机草稿')}
         </button>
       </details>
     </>

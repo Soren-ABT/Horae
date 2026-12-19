@@ -1,0 +1,111 @@
+.gm-draft {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.gm-draft input[type='checkbox'] {
+  width: auto;
+  accent-color: var(--accent);
+}
+.gm-page .st-actions,
+.gm-editor-foot,
+.gm-options,
+.gm-item,
+.gm-notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.gm-page .gm-primary {
+  background: var(--text);
+  color: var(--surface);
+}
+.gm-page .gm-primary:hover:not(:disabled) {
+  opacity: 0.85;
+  background: var(--text);
+}
+.gm-page button:disabled {
+  opacity: 0.48;
+}
+.gm-page .gm-danger,
+.gm-page [role='alert'] {
+  color: var(--danger, #bf4b3b);
+}
+.gm-page .gm-notice,
+.gm-editor-foot span,
+.gm-suggestions,
+.gm-item small,
+.gm-empty {
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+.gm-page .gm-item {
+  padding: 14px 16px;
+  gap: 12px;
+}
+.gm-page .gm-item + .gm-item {
+  border-top: 1px solid var(--line);
+}
+.gm-item > div:first-child {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.gm-item p {
+  margin: 4px 0 0;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.gm-editor,
+.gm-suggestions {
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+.gm-editor {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+}
+.gm-suggestions > span,
+.gm-empty {
+  display: block;
+  margin: 0;
+  padding: 16px;
+}
+.gm-options label {
+  flex: 1 1 170px;
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+  gap: 10px;
+}
+.gm-editor select,
+.gm-editor textarea {
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font: inherit;
+  padding: 8px 10px;
+  border-radius: 8px;
+  min-width: 0;
+}
+.gm-editor select {
+  flex: 1;
+}
+.gm-editor textarea {
+  width: 100%;
+  line-height: 1.6;
+  resize: vertical;
+  font-size: 14px;
+}
+.gm-editor-foot span {
+  margin-right: auto;
+  font-variant-numeric: tabular-nums;
+}
+.gm-page :is(select, textarea):focus-visible {
+  outline: 2px solid var(--accent, currentColor);
+  outline-offset: 2px;
+}

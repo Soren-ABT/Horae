@@ -35,12 +35,14 @@ export function createWorkspaceRunAction({
 }: Ports): (identity: SubmissionActionIdentity) => void {
   const continueTask = (identity: SubmissionActionIdentity) => {
     if (!sameSubmissionAction(identity, currentSubmissionAction())) return;
-    if (identity.pendingSubmissionId !== null) {
-      submitMessage(identity);
+    if (reasoningDraft) {
+      // Enter can submit a form without clicking its disabled submit button.
+      // A reasoning draft must never retry an outstanding ordinary message.
+      if (identity.pendingSubmissionId === null) startReasoning();
       return;
     }
-    if (reasoningDraft) {
-      startReasoning();
+    if (identity.pendingSubmissionId !== null) {
+      submitMessage(identity);
       return;
     }
     if (reasoning.selectionError || reasoning.pendingRecordInvalid) return;

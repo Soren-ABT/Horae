@@ -6,6 +6,9 @@ import type { extensionTools } from '../extension-tools.js';
 import type { extensionProvider } from '../extension-providers.js';
 
 type Ports = {
+  globalMemory: (raw: unknown) => import('../../../contracts/src/global-memory.js').GlobalMemoryView;
+  contextSummary: (raw: unknown) => import('../../../contracts/src/global-memory.js').ContextSummary;
+  agentMd: (raw: unknown) => import('../../../contracts/src/agent-md.js').AgentMdSettings;
   extensions: ExtensionAuthority;
   skills: SkillAuthority;
   experienceReview: ExperienceReview;
@@ -16,6 +19,9 @@ type Ports = {
 };
 
 export const ExtensionRequests = {
+  'memory.global': (ports: Ports, raw?: unknown) => ports.globalMemory(raw),
+  'context.summary': (ports: Ports, raw?: unknown) => ports.contextSummary(raw),
+  'agentmd.manage': (ports: Ports, raw?: unknown) => ports.agentMd(raw),
   'extensions.manage': (ports: Ports, raw?: unknown) => ports.extensions.manage(raw),
   'skills.manage': (ports: Ports, raw?: unknown) => ports.skills.manage(raw),
   'reviews.readExperience': (ports: Ports, raw?: unknown) => ports.experienceReview.read(raw),

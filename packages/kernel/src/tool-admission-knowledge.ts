@@ -13,6 +13,7 @@ import type {
   ToolAdmissionHost,
 } from './tool-admission-ports.js';
 import type { ToolAdmissionPolicy } from './tool-admission-policy.js';
+import { knowledgeRanking } from './knowledge-state.js';
 type KnowledgeAdmissionHost = Pick<
   ToolAdmissionHost,
   'knowledge' | 'stopUserRun' | 'save' | 'view'
@@ -75,6 +76,7 @@ export class KnowledgeToolAdmission {
     request.state = 'DISPATCHED';
     request.reason = null;
     request.attemptId = randomUUID();
+    if (call.name === 'knowledge.search') request.knowledgeRanking = knowledgeRanking(task.mode);
     request.attempt++;
     request.dispatchedAt = new Date().toISOString();
     request.resultBytesReserved = bounds.maxResultBytes;

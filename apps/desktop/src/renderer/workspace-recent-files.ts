@@ -17,6 +17,7 @@ const saved = z
         path: ProjectPathSchema,
         revisionHash: hash,
         parentRevisionHash: hash.nullable(),
+        revisionCount: z.number().int().positive().optional(),
         sequence: z.number().int().nonnegative().optional(),
       }),
       openedAt: z.number().int().nonnegative().max(8.64e15),
@@ -31,6 +32,7 @@ function readHistory(key: string): RecentWorkspaceFile[] {
       file: fileTabForChange(file.path, {
         revisionHash: file.revisionHash,
         parentRevisionHash: file.parentRevisionHash,
+        ...(file.revisionCount ? { revisionCount: file.revisionCount } : {}),
         ...(file.sequence !== undefined ? { sequence: file.sequence } : {}),
       }),
       openedAt,

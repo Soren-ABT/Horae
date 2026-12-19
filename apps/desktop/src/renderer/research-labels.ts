@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import type {
   ResearchDraft,
   ResearchSource,
@@ -19,11 +20,11 @@ export const unknownLabels: Record<string, string> = {
 };
 export const relationLabels = { SUPPORTS: '支持', CONTRADICTS: '反对', LIMITS: '限制' };
 export const errorMessage = (error: unknown) =>
-  error instanceof Error ? error.message : '科研证据读取失败。';
+  error instanceof Error ? error.message : t('科研证据读取失败。');
 export const sourceLabel = (source: ResearchSource) =>
   source.kind === 'PROJECT'
     ? source.project.path
-    : `资料 ${source.knowledge.documentId.slice(0, 12)}`;
+    : t('资料 {value1}', { value1: String(source.knowledge.documentId.slice(0, 12)) });
 export const refOf = (dossier: NonNullable<UserResearchView['dossier']>) => ({
   id: dossier.id,
   revision: dossier.revision,

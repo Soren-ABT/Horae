@@ -5,6 +5,7 @@ import type { ContextMaterial } from './context-materials.js';
 import type { ContextHistory } from './context-history.js';
 import type { ContextAllocation } from './context-budget.js';
 import { hash } from './context-provenance.js';
+import { projectedAgentMdManifest } from './agent-md-packet.js';
 
 function materialManifest(
   material: ContextMaterial,
@@ -44,6 +45,9 @@ function materialManifest(
       providerRoleBoundary: 'application-serialized-text',
       rootContractHash: hash(canonicalJson(input.root)),
       modules: template.modules,
+      ...(input.agentMd && material.agentMd
+        ? { agentMd: projectedAgentMdManifest(input.agentMd, material.agentMd) }
+        : {}),
       rootSources: [
         {
           kind: 'goal',
@@ -73,7 +77,7 @@ function materialManifest(
           required: true,
         })),
         ...messages
-          .filter((item) => item.role === 'user')
+          .filter((item) => item.role === 'user' && history.selected.has(item.id))
           .map((item) => ({
             kind: 'user-supplement',
             id: item.id,
@@ -109,9 +113,10 @@ function reasoningManifest(
             input.reasoning.target.kind === 'ROOT' ? null : input.reasoning.target.artifactHash,
           candidateArtifactHash: input.reasoning.candidate?.artifactHash ?? null,
           checkArtifactHashes: input.reasoning.checks.map((check) => check.artifactHash),
-          userMessageArtifactHashes: input.reasoning.userMessages.map(
-            (message) => message.artifactHash,
-          ),
+          userMessageArtifactHashes: [
+            ...(input.reasoning.localHistoryWindow?.inputs.map((i) => i.artifactHash) ?? []),
+            ...input.reasoning.userMessages.map((message) => message.artifactHash),
+          ],
           ...(input.reasoning.localStageRecallPages?.length
             ? {
                 localStageSourceRefs: input.reasoning.localStageRecallPages.map((page) => ({
@@ -266,6 +271,13 @@ export function buildContextManifest(
     navigation,
     includedMessageIds,
     omittedMessageIds,
+    ...(history.userWindow
+      ? {
+          omittedUserMessageIds: history.messages
+            .filter((m) => m.role === 'user' && !history.selected.has(m.id))
+            .map((m) => m.id),
+        }
+      : {}),
     recalledMessageIds: recalled,
     recalledToolRequestIds: recalledTools,
     history: input.history ?? null,

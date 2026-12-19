@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { modelTurnOperationId } from './model-turn-identity.js';
 export { modelTurnOperationId } from './model-turn-identity.js';
 import { canonicalJson, HoraeError, type ModelExecutionRecord } from '../../contracts/src/index.js';
@@ -9,8 +10,10 @@ import {
   type PriceProfile,
 } from '../../providers/src/billing.js';
 import { collectModelEvidence, MODEL_STREAM_LIMITS } from '../../providers/src/evidence.js';
+import { hasNativeDialogueFunction } from './native-dialogue-control.js';
 import { nativeTextCandidate } from './native-text-candidate.js';
 import { ModelStreamClock } from './model-stream-timing.js';
+import { ModelRateLimit } from './model-rate-limit.js';
 import type {
   ConnectionConfig,
   NativeTransport,
@@ -27,17 +30,27 @@ export type ModelRunPhase =
   'after-admission' | 'after-release' | 'after-stream-seal' | 'after-result';
 export type ModelStreamObserver = (event: ProviderEvent, sequence: number) => void;
 
-function preparedAdapter(
-  execution: ModelExecutionRecord,
-  options: ModelExecutionOptions,
-  apiKey: string,
-) {
+async function prepareProvider(execution: ModelExecutionRecord, options: ModelExecutionOptions) {
+  const config = Object.freeze({
+    ...execution.config,
+    capabilities: Object.freeze({ ...execution.config.capabilities }),
+  });
+  let credential: Awaited<ReturnType<ModelExecutionOptions['credential']>>;
+  try {
+    credential = await options.credential(config);
+  } catch {
+    throw new HoraeError(
+      'CREDENTIAL_UNAVAILABLE',
+      'Credential broker did not release the selected credential',
+    );
+  }
   const transport = options.providerTransport?.(execution.config, execution.taskId);
-  return createAdapter(execution.config, {
-    apiKey,
+  const adapter = createAdapter(execution.config, {
+    apiKey: typeof credential === 'string' ? credential : credential.apiKey,
     ...(options.fetch ? { fetch: options.fetch } : {}),
     ...(transport ? { transport } : {}),
   });
+  return { adapter, lease: typeof credential === 'string' ? undefined : credential.lease };
 }
 
 export interface ModelExecutionOptions {
@@ -80,8 +93,21 @@ function recordModelEvent(
   event: ProviderEvent,
   observer: ModelStreamObserver | undefined,
 ): void {
-  const record = writer?.append(event as unknown as StreamJson, {
-    buffered: privateReasoningDelta(event),
+  // Only the native frames are replay evidence. The derived event is a progress
+  // marker, not another copy of a potentially multi-frame file or tool payload.
+  const stored =
+    event.type === 'tool'
+      ? {
+          type: 'tool',
+          id: event.id,
+          name: event.name,
+          complete: event.complete,
+          arguments: '',
+          native: null,
+        }
+      : event;
+  const record = writer?.append(stored as unknown as StreamJson, {
+    buffered: isIncrementalText(event),
   });
   if (record && observer) {
     try {
@@ -92,12 +118,31 @@ function recordModelEvent(
   }
 }
 
-function privateReasoningDelta(event: ProviderEvent): boolean {
+async function readProviderStream(
+  iterator: AsyncIterator<ProviderEvent>,
+  signal: AbortSignal,
+  onEvent: (event: ProviderEvent) => void,
+) {
+  while (!signal.aborted) {
+    const next = await iterator.next();
+    if (signal.aborted) throw new Error('MODEL_STREAM_ABORTED');
+    if (next.done) return;
+    onEvent(next.value);
+  }
+  throw new Error('MODEL_STREAM_ABORTED');
+}
+
+function isIncrementalText(event: ProviderEvent): boolean {
+  if (event.type === 'text') return true;
   if (event.type !== 'native' || event.raw === null || typeof event.raw !== 'object') return false;
   const raw = event.raw as { type?: string; delta?: { type?: string } };
   return event.provider === 'anthropic'
-    ? raw.type === 'content_block_delta' && raw.delta?.type === 'thinking_delta'
-    : event.provider === 'openai' && raw.type === 'response.reasoning_summary_text.delta';
+    ? raw.type === 'content_block_delta' &&
+        ['text_delta', 'thinking_delta', 'input_json_delta'].includes(raw.delta?.type ?? '')
+    : event.provider === 'openai' &&
+        (raw.type === 'response.output_text.delta' ||
+          raw.type === 'response.reasoning_summary_text.delta' ||
+          raw.type === 'response.function_call_arguments.delta');
 }
 
 async function recordedModelEvidence(dataDir: string, execution: ModelExecutionRecord) {
@@ -112,6 +157,7 @@ async function recordedModelEvidence(dataDir: string, execution: ModelExecutionR
         execution.config.provider,
         events(),
         execution.binding.adapterProfile,
+        !!execution.turnId,
       );
     },
     { ceiling: MODEL_STREAM_LIMITS },
@@ -316,7 +362,7 @@ export function reconcileModelTask(
   })();
 }
 
-/** Runs outside the state actor. Exactly one release grant, no SDK retries or automatic replay. */
+/** Exactly one release grant. Only a confirmed pre-stream throttle can retry. */
 export function runModelTask(
   client: KernelClient,
   dataDir: string,
@@ -437,6 +483,25 @@ async function execute(
   );
 }
 
+function interruptedStream(refused: boolean, timedOut: boolean, aborted: boolean): ProviderEvent {
+  return {
+    type: 'error',
+    error: refused
+      ? {
+          code: 'RATE_LIMIT',
+          status: 429,
+          retryable: false,
+          message: 'Request refused before generation',
+        }
+      : {
+          code: timedOut ? 'TIMEOUT' : aborted ? 'CANCELLED' : 'PROTOCOL_ERROR',
+          message: 'Execution recording stopped; remote completion and billing may be unknown',
+          retryable: false,
+          status: null,
+        },
+  };
+}
+
 /** Execute only an actor-issued ADMITTED operation. No turn allocation, task claim or acceptance. */
 export async function executePreparedModelTurn(
   client: KernelClient,
@@ -451,7 +516,8 @@ export async function executePreparedModelTurn(
     requestTimeoutMs > 1_800_000
   )
     throw new Error('INVALID_MODEL_TIMEOUT');
-  const options = Object.freeze({ ...input, requestTimeoutMs });
+  const throttle = new ModelRateLimit(input.fetch);
+  const options = Object.freeze({ ...input, requestTimeoutMs, fetch: throttle.fetch });
   const taskId = execution.taskId;
   const operationId = execution.operationId;
   let view = await client.view(taskId);
@@ -471,7 +537,6 @@ export async function executePreparedModelTurn(
   await options.barrier?.('after-admission', operationId);
   if (options.signal?.aborted)
     return options.cancelTaskOnAbort === false ? client.view(taskId) : cancel(client, taskId);
-  let apiKey = '';
   let adapter!: ReturnType<typeof createAdapter>;
   let released: ModelReleased | undefined;
   const capacityDeadline = Date.now() + options.requestTimeoutMs;
@@ -479,22 +544,8 @@ export async function executePreparedModelTurn(
     ? readVideoForExecution(dataDir, execution.config, execution.request.video)
     : undefined;
   while (!released) {
-    let credential: Awaited<ReturnType<ModelExecutionOptions['credential']>>;
-    try {
-      credential = await options.credential(
-        Object.freeze({
-          ...execution.config,
-          capabilities: Object.freeze({ ...execution.config.capabilities }),
-        }),
-      );
-    } catch {
-      throw new HoraeError(
-        'CREDENTIAL_UNAVAILABLE',
-        'Credential broker did not release the selected credential',
-      );
-    }
-    apiKey = typeof credential === 'string' ? credential : credential.apiKey;
-    adapter = preparedAdapter(execution, options, apiKey);
+    const provider = await prepareProvider(execution, options);
+    adapter = provider.adapter;
     if (options.signal?.aborted)
       return options.cancelTaskOnAbort === false ? client.view(taskId) : cancel(client, taskId);
     try {
@@ -503,21 +554,18 @@ export async function executePreparedModelTurn(
         taskId,
         ownerEpoch: view.task.ownerEpoch,
         operationId,
-        ...(typeof credential === 'string' ? {} : { credentialLease: credential.lease }),
+        ...(provider.lease ? { credentialLease: provider.lease } : {}),
       });
     } catch (error) {
       if (!releaseRetryCodes.has(errorCode(error) ?? '') || Date.now() >= capacityDeadline)
         throw error;
       // No request was released. Wait for the same binding; never reroute an issued call.
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, 100);
-        const abort = () => {
-          clearTimeout(timer);
-          resolve();
-        };
-        options.signal?.addEventListener('abort', abort, { once: true });
-        setTimeout(() => options.signal?.removeEventListener('abort', abort), 110);
-      });
+      try {
+        await delay(100, undefined, { signal: options.signal });
+      } catch (error) {
+        if (!options.signal?.aborted) throw error;
+        return options.cancelTaskOnAbort === false ? client.view(taskId) : cancel(client, taskId);
+      }
     }
   }
   if (!released.released) return released.view;
@@ -564,32 +612,29 @@ export async function executePreparedModelTurn(
       requestArtifactHash: execution.requestArtifactHash,
       priceProfileHash: execution.priceProfileHash,
     });
-    clock = new ModelStreamClock();
+    const streamClock = new ModelStreamClock(
+      hasNativeDialogueFunction(execution.request.native),
+      !!execution.request.native,
+    );
+    clock = streamClock;
+    throttle.arm(client, released, controller.signal, requestTimeoutMs, (event) =>
+      recordModelEvent(writer, event, options.observeStream),
+    );
     iterator = adapter
       .stream({ ...execution.request, ...(videoInput ? { videoInput } : {}) }, controller.signal)
       [Symbol.asyncIterator]();
-    for (;;) {
-      const next = await Promise.race([iterator.next(), aborted]);
-      if (next.done) {
-        streamEnded = true;
-        break;
-      }
-      rateLimited ||= next.value.type === 'error' && next.value.error.code === 'RATE_LIMIT';
-      clock.observe(next.value);
-      recordModelEvent(writer, next.value, options.observeStream);
-    }
+    const stream = readProviderStream(iterator, controller.signal, (event) => {
+      rateLimited ||= event.type === 'error' && event.error.code === 'RATE_LIMIT';
+      streamClock.observe(event);
+      recordModelEvent(writer, event, options.observeStream);
+    });
+    await Promise.race([stream, aborted]);
+    streamEnded = true;
   } catch {
-    recordingError = true;
+    recordingError = !throttle.refused;
+    streamEnded = throttle.refused;
     abort();
-    const negative: ProviderEvent = {
-      type: 'error',
-      error: {
-        code: timedOut ? 'TIMEOUT' : options.signal?.aborted ? 'CANCELLED' : 'PROTOCOL_ERROR',
-        message: 'Execution recording stopped; remote completion and billing may be unknown',
-        retryable: false,
-        status: null,
-      },
-    };
+    const negative = interruptedStream(throttle.refused, timedOut, !!options.signal?.aborted);
     try {
       recordModelEvent(writer, negative, options.observeStream);
     } catch {
@@ -609,8 +654,12 @@ export async function executePreparedModelTurn(
       });
     const evidence = await recordedModelEvidence(dataDir, execution);
     const candidate =
-      !recordingError && !options.signal?.aborted
-        ? nativeTextCandidate(execution.request, evidence.candidateJson)
+      !recordingError &&
+      !options.signal?.aborted &&
+      evidence.terminal &&
+      !evidence.hasErrors &&
+      evidence.reason === 'complete'
+        ? nativeTextCandidate(execution.request, evidence.candidateJson, evidence.candidateText)
         : null;
     if (candidate !== null) candidateArtifactHash = (await client.putArtifact(candidate)).hash;
     if (clock) writer?.append({ type: 'model-timing', version: 1, timing: clock.timing });
@@ -625,7 +674,10 @@ export async function executePreparedModelTurn(
       ...(candidateArtifactHash ? { candidateArtifactHash } : {}),
     });
     manifest = writer?.seal({
-      state: streamEnded && !recordingError && !options.signal?.aborted ? 'completed' : 'partial',
+      state:
+        streamEnded && !recordingError && (!options.signal?.aborted || throttle.refused)
+          ? 'completed'
+          : 'partial',
       ...(recordingError ? { reasonCode: 'EXECUTION_INTERRUPTED' } : {}),
     });
   } catch {

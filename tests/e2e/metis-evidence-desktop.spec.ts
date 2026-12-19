@@ -81,7 +81,7 @@ const ref = (view: UserResearchView) => ({
   artifactHash: view.dossier!.artifactHash,
 });
 
-test('Metis persists real read evidence, shows limited check coverage and requires a current explicit human acknowledgment', async () => {
+test('Metis preserves read evidence, scopes claims and recomputes edited data without a reply review', async () => {
   test.setTimeout(240000);
   const directory = mkdtempSync(join(tmpdir(), 'horae-metis-evidence-')),
     dataDir = join(directory, 'runtime'),
@@ -176,6 +176,12 @@ test('Metis persists real read evidence, shows limited check coverage and requir
                 text: '冻结样本中的平均配对差为 −2。',
                 type: 'DATA_OBSERVATION',
                 scope: '仅限用户提供的两条观察，不作总体外推。',
+                comparison: {
+                  baseline: { dataset: 'observations.json', metric: 'score' },
+                  candidate: { dataset: 'observations.json', metric: 'score' },
+                  direction: 'LOWER',
+                },
+                qualifiedConclusion: '仅在这两条冻结记录中，候选值更低。',
                 assumptions: ['数据真实性与采集过程尚未验证。'],
                 dependsOn: [],
                 required: true,
@@ -376,24 +382,12 @@ test('Metis persists real read evidence, shows limited check coverage and requir
       .toBe('DELIVERED');
     await service.drain();
     expect(calls).toBe(6);
-    const delivered = await state();
-    const retained = delivered.candidatePortfolio!.candidates.find(
-      (item) => item.candidate.scopeId === null,
-    )!.candidate;
-    // Human-review coverage is opt-in: select the actual delivered version through its authority.
-    await service.handle('desktop.selectCandidate', {
-      taskId,
-      expectedRevision: delivered.view.task.revision,
-      candidateId: retained.id,
-      artifactHash: retained.artifactHash,
-      reason:
-        'Explicit offline human-review fixture selection of the delivered research candidate.',
-    });
     const afterModel = await state();
-    expect(afterModel.state.candidate).toMatchObject({
-      turnId: retained.turnId,
-      artifactHash: retained.artifactHash,
-    });
+    expect(afterModel.reviews).toHaveLength(0);
+    const conversation = page.getByRole('region', { name: '主对话消息', exact: true });
+    await expect(conversation.getByRole('heading', { name: '样本分析' })).toBeVisible();
+    await expect(conversation).toContainText('两条冻结观察的平均配对差为 −2');
+    await expect(page.getByRole('button', { name: '确认完成此版本', exact: true })).toHaveCount(0);
     expect(afterModel.view.budget).toMatchObject({ spent: 60, reserved: 0, unknown: 0 });
     expect(afterModel.toolBudget.callsAllocated).toBe(5);
     const initialResearch = await research();
@@ -401,32 +395,44 @@ test('Metis persists real read evidence, shows limited check coverage and requir
       initialResearch.check?.deliveryEligible,
       JSON.stringify(initialResearch.check, null, 2),
     ).toBe(true);
-    const accept = page.getByRole('button', { name: '确认完成此版本', exact: true });
-    await expect(accept).toBeDisabled();
-    await page
-      .getByRole('region', { name: '候选结果决定', exact: true })
-      .getByRole('button', { name: '查看候选', exact: true })
-      .click();
+    expect(initialResearch.claimReview).toMatchObject({ checked: true, limited: 1, conflicts: 0 });
+    expect(initialResearch.assessments?.[0]).toMatchObject({
+      dossierSubmittedBy: 'ROOT_MODEL',
+      status: 'LIMITED',
+      program: { evidence: 'PASSED_SCOPE', comparability: 'UNKNOWN', direction: 'MATCH' },
+      semanticEntailment: 'NOT_CHECKED',
+    });
+    expect(initialResearch.check?.unknownCoverage).toEqual(RESEARCH_UNKNOWN_COVERAGE);
     const reader = page.getByRole('complementary', { name: '保存的公开内容', exact: true });
-    await expect(reader).toContainText('平均配对差');
-    await closePanel();
-    await expect(accept).toBeDisabled();
     await openEvidence();
     await expect(researchUi).toContainText('SOURCE_INTEGRITY');
     await expect(researchUi).toContainText('指标重算');
+    await expect(
+      researchUi.getByRole('checkbox', { name: /我已阅读当前证据包与检查回执/ }),
+    ).toHaveCount(0);
     await expect(researchUi.locator('.research-unchecked li')).toHaveCount(6);
     await researchUi.getByRole('button', { name: '查看证据包原件', exact: true }).click();
     await expect(reader).toContainText('native-dossier');
     await page.getByRole('button', { name: '关闭标签 保存的公开内容', exact: true }).click();
     await expect(researchUi).toBeVisible();
-    const acknowledgement = researchUi.getByRole('checkbox', {
-      name: /我已阅读当前证据包与检查回执/,
-    });
-    await acknowledgement.check();
-    await expect(accept).toBeEnabled();
-    await closePanel();
-    await openEvidence();
-    await expect(acknowledgement).toBeChecked();
+    await researchUi
+      .locator('summary')
+      .filter({ hasText: /^主张、假设与未决项$/ })
+      .click();
+    const claims = researchUi.locator('.research-claim-list');
+    await expect(claims).toContainText('结论受限');
+    await expect(claims).toContainText('主模型提交的证据包');
+    await expect(claims).toContainText('原文能否推出主张仍需判断');
+    await expect(claims).toContainText('待补条件');
+    await expect(claims).toContainText('重算方向一致');
+    await expect(claims).toContainText('仅在这两条冻结记录中，候选值更低。');
+    await researchUi
+      .locator('summary')
+      .filter({ hasText: /^检查覆盖与具体原因$/ })
+      .click();
+    await expect(
+      researchUi.getByText(/重算 n=2，基线均值 4，候选均值 2，平均配对差 -2/),
+    ).toBeVisible();
     await capture('limited-coverage');
     const geometry = await page.evaluate(() => ({
       composer: document.querySelector('.chat-composer')!.getBoundingClientRect().height,
@@ -470,8 +476,8 @@ test('Metis persists real read evidence, shows limited check coverage and requir
       .click();
     await researchUi.getByRole('button', { name: '提交为新证据包版本', exact: true }).click();
     await expect.poll(async () => (await research()).dossier?.revision).toBe(3);
-    await expect(acknowledgement).not.toBeChecked();
-    await expect(accept).toBeDisabled();
+    await expect(researchUi).toContainText('当前证据包尚未检查');
+    expect((await research()).check).toBeNull();
     await researchUi.getByRole('button', { name: '检查当前证据包', exact: true }).click();
     await expect
       .poll(
@@ -480,28 +486,16 @@ test('Metis persists real read evidence, shows limited check coverage and requir
             ?.status,
       )
       .toBe('FAIL');
-    await expect(acknowledgement).toBeDisabled();
-    await expect(accept).toBeDisabled();
+    const failed = await research();
+    expect(failed.check?.deliveryEligible).toBe(false);
+    expect(failed.allowedActions.acknowledge).toBe(false);
+    expect(failed.assessments?.[0]).toMatchObject({
+      status: 'UNASSESSED',
+      program: { evidence: 'INCOMPLETE', direction: 'NOT_CHECKED' },
+    });
+    await expect(researchUi.locator('.research-coverage [data-result="FAIL"]')).toHaveCount(1);
+    await expect(claims).toContainText('依据未通过所需检查');
     await capture('failed-metric-no-waiver');
-    const failed = await research(),
-      candidate = (await state()).state.candidate!;
-    await expect(
-      service.handle('desktop.reviewUserTask', {
-        taskId,
-        expectedRevision: (await state()).view.task.revision,
-        turnId: candidate.turnId,
-        artifactHash: candidate.artifactHash,
-        decision: 'APPROVE',
-        researchAcknowledgment: {
-          policyRevision: failed.policy!.revision,
-          dossier: ref(failed),
-          checkId: failed.check!.id,
-          acknowledgedUnknownCoverage: [...RESEARCH_UNKNOWN_COVERAGE],
-          acknowledgedUnresolvedIds: ['external-data'],
-          acknowledgedHypothesisIds: [],
-        },
-      }),
-    ).rejects.toMatchObject({ code: 'RESEARCH_EVIDENCE_REQUIRED' });
 
     await researchUi
       .locator('summary')
@@ -520,54 +514,44 @@ test('Metis persists real read evidence, shows limited check coverage and requir
     await researchUi.getByRole('button', { name: '提交为新证据包版本', exact: true }).click();
     await expect.poll(async () => (await research()).dossier?.revision).toBe(4);
     await researchUi.getByRole('button', { name: '检查当前证据包', exact: true }).click();
-    await expect(acknowledgement).toBeEnabled();
-    await acknowledgement.check();
-    await expect(accept).toBeEnabled();
-    await capture('ready-for-human-review');
-    await accept.click();
-    await expect.poll(async () => (await state()).view.task.status).toBe('ACCEPTED');
-    const final = await state();
-    expect(final.reviews.at(-1)?.researchDelivery).toMatchObject({
-      dossier: ref(await research()),
-      unknownCoverage: RESEARCH_UNKNOWN_COVERAGE,
-      assurance: 'human-reviewed-delivery-with-limited-check-coverage',
+    await expect.poll(async () => (await research()).check?.deliveryEligible).toBe(true);
+    const checked = await research();
+    expect(checked.check?.dossier).toEqual(ref(checked));
+    expect(checked.check?.unknownCoverage).toEqual(RESEARCH_UNKNOWN_COVERAGE);
+    expect(checked.check?.usage.scannedBytes).toBeGreaterThan(0);
+    expect(checked.check?.usage.scannedBytes).toBeLessThanOrEqual(8 * 1024 * 1024);
+    expect(checked.check?.usage.physicalReads).toBeLessThanOrEqual(128);
+    expect(checked.assessments?.[0]).toMatchObject({
+      dossierSubmittedBy: 'USER',
+      status: 'LIMITED',
+      program: { direction: 'MATCH', evidence: 'PASSED_SCOPE' },
+      semanticEntailment: 'NOT_CHECKED',
     });
+    await expect(claims).toContainText('用户提交的证据包');
+    await expect(claims).toContainText('重算方向一致');
+    await expect(researchUi.locator('.research-coverage [data-result="PASS"]')).toHaveCount(4);
+    await expect(researchUi).toContainText('v4 · 配对样本分析 · 修正计算记录并保留未知范围');
+    const final = await state();
+    expect(final.reviews).toHaveLength(0);
+    expect(final.view.task.status).not.toBe('ACCEPTED');
     expect(final.view.budget).toEqual(afterModel.view.budget);
     expect(final.toolBudget).toEqual(afterModel.toolBudget);
     expect(calls).toBe(6);
-    await expect(researchUi).toContainText('已由你接受 v4 · 检查范围有限');
-    await expect(acknowledgement).toHaveCount(0);
-    await expect(researchUi).not.toContainText('当前包、检查与候选尚未满足交付绑定条件');
-    await researchUi
-      .locator('summary')
-      .filter({ hasText: /^人工接收回执与核验用量$/ })
-      .click();
-    const acceptedReceipt = final.reviews.at(-1)!;
-    expect(acceptedReceipt.researchDelivery!.verificationUsage.scannedBytes).toBeGreaterThan(0);
-    expect(acceptedReceipt.researchDelivery!.verificationUsage.scannedBytes).toBeLessThanOrEqual(
-      8 * 1024 * 1024,
-    );
-    expect(acceptedReceipt.researchDelivery!.verificationUsage.physicalReads).toBeLessThanOrEqual(
-      128,
-    );
-    await expect(researchUi).toContainText(acceptedReceipt.id);
-    await expect(researchUi).toContainText(
-      `${acceptedReceipt.researchDelivery!.verificationUsage.scannedBytes.toLocaleString()} 字节`,
-    );
-    await capture('accepted-with-limits');
+    await capture('corrected-with-limits');
     await test.step('reopen the saved read after the source changes, then revoke access', async () => {
       await closePanel();
       const read = final.toolRequests.find((item) => item.call.name === 'project.read')!;
       const expected = (JSON.parse(read.excerpt!) as { payload: { text: string } }).payload.text;
       writeFileSync(join(sourceRoot, 'observations.json'), '{"version":2,"rows":[]}');
       const activity = page.locator(
-        '.chat-main [data-activity-turn-id="' + read.sourceTurnId + '"]',
+        '.chat-main [data-activity-turns~="' + read.sourceTurnId + '"]',
       );
       await activity.locator(':scope > summary').click();
       const trigger = activity.getByRole('button', {
         name: '查看当时读取的内容 · observations.json',
       });
-      await trigger.press('Enter');
+      await expect(activity.locator('.activity-inline-row').first()).toBeAttached();
+      if (await trigger.isVisible()) await trigger.press('Enter');
       const body = activity.locator('.activity-read-content pre');
       await expect(body).toHaveText(expected);
       expect(await body.textContent()).toBe(expected);

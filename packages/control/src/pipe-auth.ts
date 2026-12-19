@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { canonicalJson } from '../../contracts/src/index.js';
-import { PendingPipeReplies } from './pipe-replies.js';
+import { PendingPipeReplies, pollDispatchTimeout } from './pipe-replies.js';
 import { setTimeout as delay } from 'node:timers/promises';
 
 export interface EndpointIdentity {
@@ -88,6 +88,9 @@ export class PipeAuthenticator {
         input.method as string,
         input.params,
         input.requestId as string,
+        input.responseMode === 'poll-v1' && this.options.dispatchTimeoutMs === undefined
+          ? pollDispatchTimeout(input.method as string)
+          : this.dispatchTimeoutMs,
       );
       return this.response(input, { result: result ?? null });
     } catch (failure) {
@@ -125,6 +128,7 @@ export class PipeAuthenticator {
     method: string,
     params: unknown,
     mutationId: string,
+    timeoutMs: number,
   ): Promise<unknown> {
     let timer: NodeJS.Timeout | undefined;
     // Promise.race observes both eventual outcomes, including rejection after the
@@ -144,7 +148,7 @@ export class PipeAuthenticator {
                   { code: 'RESULT_UNKNOWN' },
                 ),
               ),
-            this.dispatchTimeoutMs,
+            timeoutMs,
           );
         }),
       ]);
@@ -223,7 +227,8 @@ export async function authenticatedRequest<T>(
   requestId: string = randomUUID(),
   options: { responseMode?: 'poll-v1' } = {},
 ): Promise<T> {
-  const deadline = Date.now() + 15000;
+  const deadline =
+    Date.now() + (options.responseMode === 'poll-v1' ? pollDispatchTimeout(method) + 3000 : 15000);
   const clientNonce = randomBytes(32).toString('hex');
   const decode = (bytes: Uint8Array) =>
     JSON.parse(Buffer.from(bytes).toString('utf8')) as JsonRecord;

@@ -61,9 +61,9 @@ function output(kind: WorkProposal['kind'], tool?: WorkProposal['tool']): WorkPr
     ...(tool ? { tool } : {}),
   };
 }
-function response(value: WorkProposal, provider: ProviderKind = 'openai'): Response {
+function response(value: WorkProposal | Record<string, unknown> | string, provider: ProviderKind = 'openai'): Response {
+  const text = typeof value === 'string' ? value : JSON.stringify(value);
   if (provider !== 'openai') {
-    const text = JSON.stringify(value);
     const events =
       provider === 'anthropic'
         ? [
@@ -122,7 +122,7 @@ function response(value: WorkProposal, provider: ProviderKind = 'openai'): Respo
   }
   return new Response(
     [
-      { type: 'response.output_text.delta', delta: JSON.stringify(value) },
+      { type: 'response.output_text.delta', delta: text },
       {
         type: 'response.completed',
         response: {
@@ -144,7 +144,7 @@ function response(value: WorkProposal, provider: ProviderKind = 'openai'): Respo
     { headers: { 'content-type': 'text/event-stream' } },
   );
 }
-function price(provider: ProviderKind = 'openai') {
+function price(provider: ProviderKind = 'openai', native = false) {
   const rate = (numerator: number) => ({ numerator, denominator: 1 });
   return {
     id: 'offline-project-price',
@@ -158,21 +158,25 @@ function price(provider: ProviderKind = 'openai') {
     }[provider],
     currency: 'USD',
     unit: 'microUSD',
-    requestShape: 'text-single-standard-no-tools-v1',
+    requestShape: native ? 'native-client-tools-v1' : 'text-single-standard-no-tools-v1',
     rates: {
-      input: rate(2_000_000),
+      input: rate(native ? 0 : 2_000_000),
       cachedInput: rate(0),
-      output: rate(6_000_000),
+      output: rate(native ? 0 : 6_000_000),
       cacheWriteShort: rate(0),
       cacheWriteLong: rate(0),
     },
-    fixedRequestMicroUsd: 0,
-    inputTokenCeiling: 100,
+    fixedRequestMicroUsd: native ? 10 : 0,
+    inputTokenCeiling: native ? 100000 : 100,
     outputTokenCeiling: 32,
     provenance: { kind: 'user-configured', reference: 'Explicit synthetic test prices' },
   };
 }
-async function setup(fetch: typeof globalThis.fetch, provider: ProviderKind = 'openai') {
+async function setup(
+  fetch: typeof globalThis.fetch,
+  provider: ProviderKind = 'openai',
+  native = false,
+) {
   const root = fs.mkdtempSync(join(tmpdir(), 'horae-project-runner-'));
   directories.push(root);
   const sourceRoot = join(root, 'project'),
@@ -218,7 +222,7 @@ async function setup(fetch: typeof globalThis.fetch, provider: ProviderKind = 'o
     connectionRevision: connection.revision,
     budgetMicroUsd: 10_000,
     maxOutputTokens: 32,
-    priceProfile: price(provider),
+    priceProfile: price(provider, native),
     projectSnapshotId: snapshot.id,
   })) as TaskView;
   return { root, sourceRoot, dataDir, client, protector, service, snapshot, view };
@@ -250,6 +254,66 @@ afterEach(async () => {
 });
 
 describe('project tools through real task/control/provider boundaries', () => {
+  it('pairs a malformed native read and two authorized sibling reads with their actual receipts', async () => {
+    const rounds: Array<{ tools: { name: string }[]; input: Record<string, unknown>[] }> = [];
+    const env = await setup(
+      async (_url, init) => {
+        const body = JSON.parse(String(init?.body));
+        rounds.push(body);
+        if (rounds.length !== 1) return response('完成读取。');
+        const name = 'project_read';
+        const output = [
+          { type: 'function_call', call_id: 'bad', id: 'bad-item', name, arguments: '{' },
+          {
+            type: 'function_call',
+            call_id: 'read-math',
+            id: 'math-item',
+            name,
+            arguments: JSON.stringify({ path: 'src/math.ts', maxBytes: 256 }),
+          },
+          {
+            type: 'function_call',
+            call_id: 'read-doc',
+            id: 'doc-item',
+            name,
+            arguments: JSON.stringify({ path: 'README.md', maxBytes: 256 }),
+          },
+        ];
+        return new Response(
+          'data: ' +
+            JSON.stringify({
+              type: 'response.completed',
+              response: {
+                status: 'completed',
+                model: 'test-model',
+                service_tier: 'default',
+                output,
+                usage: {
+                  input_tokens: 4,
+                  output_tokens: 2,
+                  total_tokens: 6,
+                  input_tokens_details: { cached_tokens: 0, cache_write_tokens: 0 },
+                },
+              },
+            }) +
+            '\n\n',
+          { headers: { 'content-type': 'text/event-stream' } },
+        );
+      },
+      'openai',
+      true,
+    );
+    const state = await start(env.service, env.view, 4);
+    expect(rounds[0]?.tools.map((tool) => tool.name)).toContain('project_read');
+    expect(state.run?.reason).toBe('DELIVERED');
+    expect(state.toolRequests.map((r) => r.state)).toEqual(['SUCCEEDED', 'SUCCEEDED']);
+    const results = rounds[1]!.input.filter((item) => item.type === 'function_call_output');
+    expect(results.map((item) => item.call_id)).toEqual(['bad', 'read-math', 'read-doc']);
+    expect(JSON.parse(String(results[0]!.output)).status).toBe('INVALID_ARGUMENTS');
+    expect(String(results[1]!.output)).toContain('unique-evidence-marker');
+    expect(String(results[2]!.output)).toContain('A project for explicit source review');
+    expect(state.view.budget).toMatchObject({ spent: 20, reserved: 0, unknown: 0 });
+  });
   it.each(['anthropic', 'google'] as const)(
     'uses the same durable tool cycle through the %s native SDK',
     async (provider) => {
@@ -278,6 +342,42 @@ describe('project tools through real task/control/provider boundaries', () => {
       expect(state.reviews).toHaveLength(0);
     },
   );
+  it.each(['object', 'fenced'])('executes a %s Keil workspace.list proposal and returns its receipt to the model', async (format) => {
+    const wire = { ...output('tool'), toolCall: { name: 'workspace.list', arguments: { cursor: 0, limit: 100 } } };
+    const requests: string[] = [];
+    const { service, view } = await setup(async (_, init) => {
+      requests.push(String(init?.body));
+      if (requests.length === 1) {
+        return response(format === 'object' ? wire : ['```json', JSON.stringify(wire), '```'].join('\n'), 'anthropic');
+      }
+      return response({ ...output('candidate'), message: '目录里有 src/math.ts。' }, 'anthropic');
+    }, 'anthropic');
+    const enabled = (await service.handle('desktop.enableUserWorkspace', {
+      taskId: view.task.id,
+      expectedRevision: view.task.revision,
+    })) as TaskView;
+    const state = await start(service, enabled, 3);
+    expect(requests).toHaveLength(2);
+    expect(state.toolRequests).toHaveLength(1);
+    const executed = state.toolRequests[0]!;
+    expect(executed).toMatchObject({ call: wire.toolCall, state: 'SUCCEEDED' });
+    expect(executed.resultArtifactHash).toBeTruthy();
+    expect(requests[1]).toContain(executed.id);
+    expect(requests[1]).toContain('src/math.ts');
+    expect(state.messages.filter((item) => item.role === 'assistant').map((item) => item.kind)).toEqual(['tool', 'answer']);
+    expect(state.messages.at(-1)?.excerpt).toBe('目录里有 src/math.ts。');
+    expect(state.run?.reason).toBe('DELIVERED');
+  });
+  it('keeps a toolCall alias subject to the same workspace grant as a canonical call', async () => {
+    const { service, view } = await setup(async () => response({
+      ...output('tool'),
+      toolCall: { name: 'workspace.list', arguments: { cursor: 0, limit: 100 } },
+    }));
+    const state = await start(service, view, 2);
+    expect(state.run?.reason).toBe('TOOL_POLICY_DENIED');
+    expect(state.toolRequests).toHaveLength(1);
+    expect(state.toolRequests[0]).toMatchObject({ state: 'FAILED', resultArtifactHash: null });
+  });
   it('imports locally, freezes content, and performs list/read/search before delivering the answer', async () => {
     const bodies: string[] = [];
     const proposals = [

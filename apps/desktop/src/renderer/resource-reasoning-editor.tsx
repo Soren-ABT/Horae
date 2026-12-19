@@ -1,153 +1,135 @@
+import { t } from './i18n.js';
 import type { TaskResourceSnapshot } from '../../../../packages/contracts/src/model-resources.js';
-import { reasoningMinimumCalls, type PoolExecutionDraft } from './reasoning-draft.js';
-import { DialoguePurposeEditor } from './reasoning-dialogue-execution-ui.js';
+import {
+  reasoningAlternatives,
+  sameReasoningModel,
+} from '../../../../packages/contracts/src/reasoning-pool.js';
+import { ReasoningDiscussionCallsPerRound } from '../../../../packages/contracts/src/reasoning-dialogue.js';
+import type { ReasoningDraftSelection } from './reasoning-draft.js';
+import './resource-reasoning-editor.css';
 
 export function ResourceReasoningEditor({
   snapshot,
-  modelEntryId,
-  execution,
+  selection,
   disabled,
-  onModel,
-  onExecution,
+  onChange,
+  rounds,
 }: {
   snapshot: TaskResourceSnapshot;
-  modelEntryId: string;
-  execution: PoolExecutionDraft | undefined;
+  selection: ReasoningDraftSelection;
   disabled: boolean;
-  onModel: (id: string) => void;
-  onExecution: (value: PoolExecutionDraft | undefined) => void;
+  onChange: (selection: ReasoningDraftSelection) => void;
+  rounds: number;
 }) {
-  const members = snapshot.pools.find((pool) => pool.role === 'REASONING')?.members ?? [];
-  const select = (label: string, value: string, change: (id: string) => void, required = false) => (
+  const pool = snapshot.pools.find((pool) => pool.role === 'REASONING');
+  if (!pool?.members.length) return null;
+  const draft = selection.poolExecution;
+  const single = draft?.kind === 'SINGLE';
+  const pair =
+    draft?.kind === 'BILATERAL_DIALOGUE'
+      ? draft
+      : {
+          kind: 'BILATERAL_DIALOGUE' as const,
+          purpose: 'EXPLORE' as const,
+          aModelEntryId: '',
+          bModelEntryId: '',
+        };
+  const find = (id?: string | null) => pool.members.find((m) => m.modelEntryId === id);
+  const automatic =
+    pool.strategy === 'RANDOM' && pool.members.length > 1
+      ? undefined
+      : (find(pool.defaultModelEntryId) ?? pool.members[0]);
+  const companion = (model: typeof automatic) =>
+    model && (reasoningAlternatives(pool, model.slot)[0] ?? model);
+  const selectedB = find(pair.bModelEntryId);
+  const autoA = selectedB ? companion(selectedB) : automatic;
+  const a = find(pair.aModelEntryId) ?? autoA;
+  const autoB = companion(a);
+  const b = selectedB ?? autoB;
+  const same =
+    a && b
+      ? sameReasoningModel(a.slot, b.slot)
+      : !reasoningAlternatives(pool, pool.members[0]!.slot).length;
+  const select = (
+    label: string,
+    id: string,
+    preview: typeof automatic,
+    change: (id: string) => void,
+  ) => (
     <label>
-      {label}
-      <select
-        aria-label={label}
-        value={value}
-        disabled={disabled}
-        onChange={(e) => change(e.target.value)}
-      >
-        <option value="">{required ? '选择推理池模型' : '按池配置分配'}</option>
-        {members.map((member) => (
+      <span>{label}</span>
+      <select aria-label={label} value={id} onChange={(e) => change(e.target.value)}>
+        <option value="">
+          {preview
+            ? t('自动 · {model}', { model: preview.slot.modelBinding.model })
+            : t('按池随机')}
+        </option>
+        {id && !find(id) && (
+          <option value={id} disabled>
+            {t('所选模型已不可用')}
+          </option>
+        )}
+        {pool.members.map((member) => (
           <option key={member.modelEntryId} value={member.modelEntryId}>
-            {member.label} · {member.slot.modelBinding.model}
+            {member.label === member.slot.modelBinding.model
+              ? member.label
+              : member.label + ' · ' + member.slot.modelBinding.model}
           </option>
         ))}
       </select>
     </label>
   );
-  const models =
-    execution?.kind === 'SEQUENTIAL_REVIEW'
-      ? [
-          execution.solverModelEntryId,
-          execution.criticModelEntryId,
-          execution.reuseSolver ? execution.solverModelEntryId : execution.synthesisModelEntryId,
-        ].map((id) => members.find((m) => m.modelEntryId === id)?.slot.modelBinding.model)
-      : [];
   return (
-    <div className="resource-form" aria-label="推理池执行配置">
-      <label>
-        推理执行方式
-        <select
-          aria-label="推理池执行方式"
-          disabled={disabled}
-          value={execution?.kind ?? 'SINGLE'}
-          onChange={(e) =>
-            onExecution(
-              e.target.value === 'SINGLE'
-                ? undefined
-                : e.target.value === 'BILATERAL_DIALOGUE'
-                  ? {
-                      kind: 'BILATERAL_DIALOGUE',
-                      purpose: 'EXPLORE',
-                      aModelEntryId: modelEntryId,
-                      bModelEntryId: '',
-                    }
-                  : {
-                      kind: 'SEQUENTIAL_REVIEW',
-                      solverModelEntryId: modelEntryId,
-                      criticModelEntryId: '',
-                      synthesisModelEntryId: '',
-                      reuseSolver: true,
-                      rounds: 1,
-                    },
-            )
-          }
-        >
-          <option value="SINGLE">单次推理</option>
-          <option value="SEQUENTIAL_REVIEW">求解 → 批判 → 修正</option>
-          <option value="BILATERAL_DIALOGUE">双助手推理</option>
-        </select>
-      </label>
-      {execution?.kind === 'BILATERAL_DIALOGUE' ? (
-        <>
-          <DialoguePurposeEditor
-            purpose={execution.purpose}
-            disabled={disabled}
-            onChange={(purpose) => onExecution({ ...execution, purpose })}
-          />
-          {select('助手 A 的模型', execution.aModelEntryId, (id) =>
-            onExecution({ ...execution, aModelEntryId: id }),
-          )}
-          {select('助手 B 的模型', execution.bModelEntryId, (id) =>
-            onExecution({ ...execution, bModelEntryId: id }),
-          )}
-          <small>两席共享主会话历史，至少 {reasoningMinimumCalls(execution)} 次推理调用。</small>
-        </>
-      ) : execution ? (
-        <>
-          {select(
-            '求解模型',
-            execution.solverModelEntryId,
-            (id) => onExecution({ ...execution, solverModelEntryId: id }),
-            true,
-          )}
-          {select(
-            '批判模型',
-            execution.criticModelEntryId,
-            (id) => onExecution({ ...execution, criticModelEntryId: id }),
-            true,
-          )}
-          <label className="inline-check">
-            <input
-              type="checkbox"
-              disabled={disabled}
-              checked={execution.reuseSolver}
-              onChange={(e) => onExecution({ ...execution, reuseSolver: e.target.checked })}
-            />
-            修正复用求解模型
-          </label>
-          {!execution.reuseSolver &&
-            select(
-              '修正模型',
-              execution.synthesisModelEntryId,
-              (id) => onExecution({ ...execution, synthesisModelEntryId: id }),
-              true,
+    <fieldset
+      className="reasoning-pool-choice"
+      aria-label={t('推理池执行配置')}
+      disabled={disabled}
+    >
+      <div>
+        <label>
+          <span>{t('推理方式')}</span>
+          <select
+            aria-label={t('推理池执行方式')}
+            value={single ? 'SINGLE' : 'BILATERAL_DIALOGUE'}
+            onChange={(event) =>
+              onChange({
+                ...selection,
+                poolExecution: event.target.value === 'SINGLE' ? { kind: 'SINGLE' } : pair,
+              })
+            }
+          >
+            <option value="BILATERAL_DIALOGUE">{t('双助手推理')}</option>
+            <option value="SINGLE">{t('独立求解')}</option>
+          </select>
+        </label>
+        {single ? (
+          select(t('推理模型'), selection.modelEntryId ?? '', automatic, (id) =>
+            onChange({ ...selection, modelEntryId: id }),
+          )
+        ) : (
+          <>
+            {select(t('助手 A 的模型'), pair.aModelEntryId, autoA, (id) =>
+              onChange({ ...selection, poolExecution: { ...pair, aModelEntryId: id } }),
             )}
-          <label>
-            推理轮数
-            <select
-              aria-label="推理轮数"
-              disabled={disabled}
-              value={execution.rounds}
-              onChange={(e) => onExecution({ ...execution, rounds: Number(e.target.value) })}
-            >
-              {[1, 2, 3, 4].map((rounds) => (
-                <option key={rounds} value={rounds}>
-                  {rounds}
-                </option>
-              ))}
-            </select>
-          </label>
-          <small>
-            至少 {1 + 2 * execution.rounds} 次调用
-            {models[0] && models[0] === models[1] ? ' · 同模型复核' : ''}
-          </small>
-        </>
-      ) : (
-        select('推理池模型', modelEntryId, onModel)
-      )}
-      {!members.length && <small>本任务尚未配置推理模型。</small>}
-    </div>
+            {select(t('助手 B 的模型'), pair.bModelEntryId, autoB, (id) =>
+              onChange({ ...selection, poolExecution: { ...pair, bModelEntryId: id } }),
+            )}
+          </>
+        )}
+      </div>
+      <small>
+        {single
+          ? t('求解 1 次，报告交回原会话或工作包，至少预留 2 次调用。')
+          : t(
+              '双助手每轮 {calls} 次，最多 {rounds} 轮。首轮含分题和回交，至少预留 {min} 次调用。',
+              {
+                calls: ReasoningDiscussionCallsPerRound,
+                rounds,
+                min: ReasoningDiscussionCallsPerRound + 2,
+              },
+            )}
+      </small>
+      {!single && same && <small role="status">{t('两位助手使用同一模型，分别生成意见。')}</small>}
+    </fieldset>
   );
 }

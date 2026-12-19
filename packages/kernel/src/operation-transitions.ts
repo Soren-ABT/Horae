@@ -13,6 +13,7 @@ import {
 import { ArtifactStore, type Store } from '../../storage/src/index.js';
 
 import type { TaskTransitionPort } from './task-transition-types.js';
+import type { UserRunRecord, UserTaskState } from '../../contracts/src/user-task.js';
 /** operation rules, invoked synchronously inside the caller's authority transaction. */
 export class OperationTransitions {
   constructor(
@@ -234,6 +235,18 @@ export class OperationTransitions {
         if (!this.store.getRecord('user-root', task.id)) {
           task.status = 'VERIFYING';
           task.stopReason = null;
+        } else if (task.status === 'BLOCKED' && task.stopReason === 'UNKNOWN_EFFECT_OR_BILL') {
+          const id = this.store.getRecord<UserTaskState>('user-state', task.id)?.runId;
+          const run = id && this.store.getRecord<UserRunRecord>('user-run', id);
+          if (
+            run &&
+            run.taskId === task.id &&
+            run.state === 'PAUSED' &&
+            run.reason === 'PROCESS_RESTART'
+          ) {
+            task.status = 'READY';
+            task.stopReason = run.reason;
+          }
         }
       }
     }

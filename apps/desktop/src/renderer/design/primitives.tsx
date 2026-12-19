@@ -1,3 +1,4 @@
+import { t } from '../i18n.js';
 import {
   useCallback,
   useEffect,
@@ -9,6 +10,7 @@ import {
   type ReactNode,
 } from 'react';
 import './primitives.css';
+import { Icon } from '../icons.js';
 import { useDialogFocus } from '../ui/focus-surface.js';
 
 type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
@@ -215,7 +217,12 @@ export function Tabs({
         </span>
       ))}
       {onNew ? (
-        <button type="button" className="hp-icon-button" aria-label="新建标签页" onClick={onNew}>
+        <button
+          type="button"
+          className="hp-icon-button"
+          aria-label={t('新建标签页')}
+          onClick={onNew}
+        >
           +
         </button>
       ) : null}
@@ -302,7 +309,7 @@ export function Menu({
           }
         }}
       >
-        {trigger ?? '⋯'}
+        {trigger ?? <Icon name="more" size={16} />}
       </button>
       {open ? (
         <div
@@ -385,7 +392,7 @@ export function Dialog({
           <span className="hp-dialog-title" id={`${id}-title`}>
             {title}
           </span>
-          <IconButton label="关闭" onClick={onClose}>
+          <IconButton label={t('关闭')} onClick={onClose}>
             ×
           </IconButton>
         </div>

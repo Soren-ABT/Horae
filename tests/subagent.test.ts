@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { branchFixture, delegate, proposal } from './helpers/backend-branches.js';
 import { NavigationAuthority } from '../packages/kernel/src/navigation-state.js';
+import { ActivityAuthority } from '../packages/kernel/src/activity-state.js';
+import { userToolArtifactRetention } from '../packages/kernel/src/retention-user-tools.js';
 import { canonicalJson } from '../packages/contracts/src/index.js';
 import type { SubagentRecord } from '../packages/contracts/src/subagent.js';
 
@@ -21,6 +23,10 @@ function launch(e: ReturnType<typeof setup>, budget = 100) {
 }
 const reconcile = (e: ReturnType<typeof setup>, record: SubagentRecord) =>
   e.engine.userSubagentSettle({ id: randomUUID(), taskId: e.taskId, subagentId: record.id });
+const activity = (e: ReturnType<typeof setup>, record: SubagentRecord) =>
+  new ActivityAuthority(e.store, e.artifacts)
+    .list({ taskId: e.taskId })
+    .entries.find((entry) => entry.id === record.toolRequestId);
 
 describe('one-shot delegates on the parent budget ledger', () => {
   it('rejects an allocation above the parent remainder without creating a child or escrow', () => {
@@ -28,6 +34,10 @@ describe('one-shot delegates on the parent budget ledger', () => {
       released = launch(e, 91);
     expect(released.subagent).toBeUndefined();
     expect(released.request?.reason).toBe('SUBAGENT_BUDGET_EXCEEDED');
+    const denied = JSON.parse(
+      e.artifacts.read(released.request!.resultArtifactHash!).toString('utf8'),
+    );
+    expect(userToolArtifactRetention('delegate-tool-result', denied)?.edges).toEqual([]);
     expect(e.engine.userSubagents({ taskId: e.taskId })).toEqual([]);
     expect(e.engine.view(e.taskId).budget).toMatchObject({ spent: 10, reserved: 0, available: 90 });
   });
@@ -98,6 +108,7 @@ describe('one-shot delegates on the parent budget ledger', () => {
       'CANCELLED',
     );
     expect(e.engine.view(e.taskId).budget).toMatchObject({ spent: 10, reserved: 0, unknown: 0 });
+    expect(activity(e, record)?.status).toBe('CANCELLED');
   });
   it('retains unknown cost on cancellation in flight, then reconciles late evidence exactly once', () => {
     const e = setup(),
@@ -112,6 +123,10 @@ describe('one-shot delegates on the parent budget ledger', () => {
     e.cancel();
     expect(e.engine.view(e.taskId).budget).toMatchObject({ unknown: 100, spent: 10 });
     expect(reconcile(e, record)).toMatchObject({ state: 'UNKNOWN', settledAt: null });
+    expect(activity(e, record)).toMatchObject({
+      status: 'RUNNING',
+      pendingState: 'RECOVERY_REQUIRED',
+    });
     e.finish(turn, proposal());
     reconcile(e, record);
     reconcile(e, record);
@@ -128,6 +143,7 @@ describe('one-shot delegates on the parent budget ledger', () => {
     });
     expect(e.issue(record.childTaskId).execution).toBeNull();
     expect(e.engine.view(e.taskId).budget.reserved).toBe(0);
+    expect(activity(e, record)?.status).toBe('FAILED');
   });
   it('hides internal children from both navigation list and title search', () => {
     const e = setup(),

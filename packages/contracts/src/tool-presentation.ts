@@ -61,6 +61,11 @@ function targetOf(call: PresentableCall): string | null {
     return null;
   }
   if (call.name === 'browser.control') {
+    if (args.command === 'wait') {
+      const condition = argumentRecord(args.condition);
+      const target = condition.url ?? condition.text ?? condition.name ?? condition.role;
+      if (typeof target === 'string' && target.length) return clip(target);
+    }
     if (typeof args.url === 'string') return clip(args.url);
     if (typeof args.tabId === 'string') return clip(args.tabId);
   }

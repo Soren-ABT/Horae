@@ -281,8 +281,8 @@ describe('atomic task input submission and durable inbox', () => {
       action: 'CANCEL',
     });
     expect(
-      env.engine.userSubmissionGet({ taskId: env.taskId, submissionId: input.submissionId }).receipt
-        .status,
+      env.engine.userSubmissionGet({ taskId: env.taskId, submissionId: input.submissionId })
+        ?.receipt.status,
     ).toBe('REJECTED');
   });
   it('preserves the public outcome of a run that yielded to queued input after its successor starts', () => {
@@ -363,6 +363,160 @@ describe('atomic task input submission and durable inbox', () => {
     expect(env.engine.userSubmitMessage(input).receipt).toEqual(applied?.receipt);
     expect(current(env).totalMessages).toBe(1);
     expect(current(env).run?.runtimeOwnerEpoch).toBe(env.epoch);
+  });
+  it('edits the complete queued text in place, fences both identities and cannot replay an applied item', () => {
+    const env = setup();
+    const { taskId, engine } = env;
+    const before = submission(env, 'QUEUE', 'Before');
+    const original = submission(env, 'QUEUE', '原稿'.repeat(550) + '最后一行');
+    const after = submission(env, 'QUEUE', 'After');
+    for (const item of [before, original, after]) engine.userSubmitMessage(item);
+    const lookup = { taskId, submissionId: original.submissionId };
+    expect(engine.userSubmissionGet(lookup)?.queuedText).toBeUndefined();
+    expect(engine.userSubmissionGet({ ...lookup, includeQueuedText: true })?.queuedText).toBe(
+      original.message,
+    );
+    const expectedOrder = [before, original, after].map((item) => item.submissionId);
+    const action = {
+      kind: 'REPLACE',
+      submissionId: original.submissionId,
+      replacementId: randomUUID(),
+      message: 'Revised',
+    };
+    const replace = { taskId, expectedOrder, action };
+    expect(() =>
+      engine.userInboxEditQueue({ ...replace, action: { ...action, message: ' ' } }),
+    ).toThrow();
+    expect(() =>
+      engine.userInboxEditQueue({
+        ...replace,
+        action: { ...action, replacementId: after.submissionId },
+      }),
+    ).toThrow();
+    const pending = engine.userInboxEditQueue(replace).pending;
+    expect(pending.map((item) => item.submissionId)).toEqual([
+      before.submissionId,
+      action.replacementId,
+      after.submissionId,
+    ]);
+    expect(engine.userSubmitMessage(original).receipt).toMatchObject({
+      status: 'REJECTED',
+      reason: 'USER_REPLACED_IN_QUEUE',
+    });
+    expect(
+      engine.userSubmissionGet({ ...lookup, includeQueuedText: true })?.queuedText,
+    ).toBeUndefined();
+    const replacement = {
+      ...original,
+      submissionId: action.replacementId,
+      message: action.message,
+    };
+    expect(engine.userSubmitMessage(replacement).receipt.status).toBe('QUEUED');
+    expect(() => engine.userInboxEditQueue(replace)).toThrow(
+      expect.objectContaining({ code: 'INBOX_QUEUE_CHANGED' }),
+    );
+    for (const id of pending.map((item) => item.submissionId))
+      expect(engine.userInboxApply({ taskId })?.receipt).toMatchObject({
+        submissionId: id,
+        status: 'APPLIED',
+      });
+    expect(engine.userSubmitMessage(replacement).receipt.status).toBe('APPLIED');
+    expect(engine.userInboxApply({ taskId })).toBeNull();
+    expect(
+      current(env)
+        .messages.filter((m) => m.role === 'user')
+        .map((m) => m.excerpt),
+    ).toEqual(['Before', 'Revised', 'After']);
+  });
+  it('refuses to interrupt a changed queue or replace an item that started while its editor was open', () => {
+    const env = setup();
+    const { engine, taskId } = env;
+    const first = submission(env, 'QUEUE', 'One');
+    const second = submission(env, 'QUEUE', 'Two');
+    engine.userSubmitMessage(first);
+    const old = {
+      ...submission(env, 'INTERRUPT', 'Interrupt'),
+      expectedQueue: [first.submissionId],
+    };
+    engine.userSubmitMessage(second);
+    expect(engine.userSubmitMessage(old).receipt).toMatchObject({
+      status: 'REJECTED',
+      reason: 'STALE_SUBMISSION_AUTHORITY',
+    });
+    expect(engine.userInboxApply({ taskId })?.receipt.submissionId).toBe(first.submissionId);
+    expect(() =>
+      engine.userInboxEditQueue({
+        taskId,
+        expectedOrder: [first.submissionId, second.submissionId],
+        action: {
+          kind: 'REPLACE',
+          submissionId: first.submissionId,
+          replacementId: randomUUID(),
+          message: 'Must not run',
+        },
+      }),
+    ).toThrow(expect.objectContaining({ code: 'INBOX_QUEUE_CHANGED' }));
+    expect(engine.userInboxGet({ taskId }).pending?.map((item) => item.submissionId)).toEqual([
+      second.submissionId,
+    ]);
+  });
+  it('persists pending order across restart and rejects edits based on a stale queue', () => {
+    const env = setup();
+    const inputs = ['Original first', 'Move ahead', 'Remove this'].map((message) =>
+      submission(env, 'QUEUE', message),
+    );
+    const [a, b, c] = inputs.map((input) => input.submissionId);
+    for (const input of inputs) env.engine.userSubmitMessage(input);
+    const taskId = env.taskId;
+    const original = [a!, b!, c!];
+    const order = [b!, a!, c!];
+    const edit = { taskId, expectedOrder: original, action: { kind: 'REORDER', order } };
+    expect(env.engine.userInboxEditQueue(edit).pending.map((item) => item.submissionId)).toEqual(
+      order,
+    );
+    expect(() => env.engine.userInboxEditQueue(edit)).toThrow(
+      expect.objectContaining({ code: 'INBOX_QUEUE_CHANGED' }),
+    );
+    expect(() =>
+      env.engine.userInboxEditQueue({
+        taskId,
+        expectedOrder: order,
+        action: { kind: 'REORDER', order: [b, b, c] },
+      }),
+    ).toThrow(expect.objectContaining({ code: 'INVALID_INBOX_ORDER' }));
+
+    env.engine.userInboxEditQueue({
+      taskId,
+      expectedOrder: order,
+      action: { kind: 'REMOVE', submissionId: c },
+    });
+    const appended = submission(env, 'QUEUE', 'Sent to the end after reordering');
+    env.engine.userSubmitMessage(appended);
+    env.store.releaseOwner(env.ownerId, env.epoch);
+    env.store.close();
+    env.store = openStore(env.directory);
+    env.ownerId = randomUUID();
+    env.epoch = env.store.claimOwner(env.ownerId, Date.now(), 60000);
+    env.engine = new Engine(env.store, env.artifacts, { id: env.ownerId, epoch: env.epoch });
+
+    const inbox = env.engine.userInboxGet({ taskId });
+    const dispatchOrder = [b, a, appended.submissionId];
+    expect(inbox.pending?.map((item) => item.submissionId)).toEqual(dispatchOrder);
+    expect(inbox.items.map((item) => item.submissionId)).toEqual([
+      ...original,
+      appended.submissionId,
+    ]);
+    expect(inbox.items[2]).toMatchObject({ status: 'REJECTED', reason: 'USER_REMOVED_FROM_QUEUE' });
+    for (const id of dispatchOrder)
+      expect(env.engine.userInboxApply({ taskId })?.receipt).toMatchObject({
+        submissionId: id,
+        status: 'APPLIED',
+      });
+    expect(
+      current(env)
+        .messages.filter((message) => message.role === 'user')
+        .map((message) => message.excerpt),
+    ).toEqual(['Move ahead', 'Original first', appended.message]);
   });
   it('fences old stop targets and explicitly interrupts an admitted turn before applying replacement input', () => {
     const env = setup();

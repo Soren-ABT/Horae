@@ -1,7 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { unlinkSync, writeFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { KernelClient, command, type TaskView } from '../dist/packages/kernel/src/index.js';
 import { canonicalJson } from '../packages/contracts/src/index.js';
@@ -14,18 +12,13 @@ import { ArtifactStore, StreamSpool } from '../packages/storage/src/index.js';
 import { buildUserContext } from '../packages/kernel/src/user-context.js';
 import type { StageHistoryEntry, StageRecallPage } from '../packages/kernel/src/stage-recall.js';
 
-const directories: string[] = [],
+import { legacyReviewDirectory } from './fixtures/legacy-review-history.js';
+
+const directories: ReturnType<typeof legacyReviewDirectory>[] = [],
   clients: KernelClient[] = [];
 afterEach(async () => {
   for (const client of clients.splice(0)) await client.close();
-  for (const directory of directories.splice(0)) {
-    if (
-      dirname(resolve(directory)) !== resolve(tmpdir()) ||
-      !basename(directory).startsWith('horae-stage-recall-')
-    )
-      throw new Error('UNSAFE_TEST_CLEANUP');
-    rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-  }
+  for (const directory of directories.splice(0)) directory.close();
 });
 const identity = (input: unknown) => ({
   id: randomUUID(),
@@ -39,130 +32,12 @@ async function mutate(client: KernelClient, method: string, input: unknown) {
     })
   ).result;
 }
-function price(model: string, fixedRequestMicroUsd: number) {
-  const rate = { numerator: 0, denominator: 1 };
-  return {
-    id: `fixed-${model}`,
-    revision: 1,
-    provider: 'openai',
-    model,
-    usageProfile: 'openai-responses-text-v1',
-    currency: 'USD',
-    unit: 'microUSD',
-    requestShape: 'text-single-standard-no-tools-v1',
-    rates: {
-      input: rate,
-      cachedInput: rate,
-      output: rate,
-      cacheWriteShort: rate,
-      cacheWriteLong: rate,
-    },
-    fixedRequestMicroUsd,
-    inputTokenCeiling: 10000,
-    outputTokenCeiling: 1000,
-    provenance: {
-      kind: 'user-configured',
-      reference: 'Explicit synthetic rates; no provider price assertion',
-    },
-  };
-}
-async function setup(budget = 1000, workspace = false, rounds = 1) {
-  const directory = mkdtempSync(join(tmpdir(), 'horae-stage-recall-'));
-  directories.push(directory);
-  const client = await KernelClient.open(directory);
+async function setup(sample: Parameters<typeof legacyReviewDirectory>[0] = 'single') {
+  const history = legacyReviewDirectory(sample);
+  directories.push(history);
+  const client = await KernelClient.open(history.directory);
   clients.push(client);
-  for (const [id, model] of [
-    ['solver', 'solver-model'],
-    ['reviewer', 'review-model'],
-  ])
-    await client.request('connection.save', {
-      expectedRevision: null,
-      record: {
-        id,
-        label: id,
-        provider: 'openai',
-        model,
-        revision: 1,
-        credentialRef: randomUUID(),
-        verification: 'UNTESTED',
-        deleted: false,
-      },
-    });
-  const file = await client.putArtifact('export const preserved = 1;\n');
-  if (workspace) {
-    const createdAt = new Date().toISOString();
-    const manifest = await client.putArtifact(
-      canonicalJson({
-        version: 1,
-        kind: 'project-snapshot',
-        policyVersion: 'project-readonly-v1',
-        createdAt,
-        consistency: 'per-file-capture',
-        entries: [{ path: 'main.ts', artifactHash: file.hash, size: file.size }],
-        totalBytes: file.size,
-        excludedCount: 0,
-        partial: false,
-        exclusions: [],
-      }),
-    );
-    const summary = {
-      id: 'project',
-      label: 'Explicit text project',
-      manifestHash: manifest.hash,
-      createdAt,
-      fileCount: 1,
-      totalBytes: file.size,
-      excludedCount: 0,
-      partial: false,
-      policyVersion: 'project-readonly-v1',
-    };
-    await client.request('control.projectRegister', {
-      ...identity(summary),
-      input: { summary, sourceRoot: 'E:\\ExplicitlySelectedProject' },
-    });
-  }
-  const taskId = randomUUID();
-  const input = {
-    mode: 'general',
-    goal: 'Establish a finite graph claim and preserve the original candidate.',
-    hardConstraints: [
-      {
-        id: 'evidence',
-        text: 'Treat peer advice as unverified and retain the original candidate if criticism is unsupported.',
-      },
-    ],
-    connectionId: 'solver',
-    connectionRevision: 1,
-    budgetMicroUsd: budget,
-    maxOutputTokens: 1000,
-    priceProfile: price('solver-model', 10),
-    ...(workspace ? { projectSnapshotId: 'project' } : {}),
-  };
-  let view = (
-    await client.request<{ result: TaskView }>('control.userCreate', {
-      ...identity(input),
-      taskId,
-      input,
-    })
-  ).result;
-  if (workspace)
-    view = await mutate(client, 'EnableWorkspace', {
-      taskId,
-      expectedRevision: view.task.revision,
-    });
-  view = await mutate(client, 'CollaborationConfigure', {
-    taskId,
-    expectedRevision: view.task.revision,
-    reviewer: {
-      connectionId: 'reviewer',
-      connectionRevision: 1,
-      maxOutputTokens: 1000,
-      priceProfile: price('review-model', 20),
-    },
-    rounds,
-    reason: 'Explicitly authorized sequential review, without automatic acceptance.',
-  });
-  return { client, directory, taskId, view, file };
+  return { ...history, client };
 }
 type Env = Awaited<ReturnType<typeof setup>>;
 const get = (env: Env) =>
@@ -257,67 +132,10 @@ async function settle(
     streamArtifactHash: stream.hash,
   });
 }
-async function solve(env: Env) {
-  await start(env);
-  const issued = await next(env);
-  await release(env, issued);
-  await settle(env, issued);
-  return get(env);
-}
-function review(current: UserTaskView, wrongHash = false) {
-  const target = current.collaboration!.state.candidate!;
-  return proposal('review', {
-    review: {
-      candidateTurnId: target.turnId,
-      candidateArtifactHash: wrongHash ? 'f'.repeat(64) : target.artifactHash,
-      findings: [
-        {
-          id: 'unsupported-criticism',
-          kind: 'QUESTION',
-          message: 'Check whether the original candidate needs additional assumptions.',
-        },
-      ],
-    },
-  });
-}
-async function reopen(env: Env) {
-  await env.client.close();
-  clients.splice(clients.indexOf(env.client), 1);
-  env.client = await KernelClient.open(env.directory);
-  clients.push(env.client);
-}
-async function complete(env: Env) {
-  const solved = await solve(env);
-  await start(env);
-  const reviewer = await next(env);
-  await release(env, reviewer);
-  await settle(env, reviewer, review(solved));
-  const reviewed = await get(env);
-  await start(env);
-  const reviser = await next(env);
-  await release(env, reviser);
-  await settle(
-    env,
-    reviser,
-    proposal('candidate', {
-      reviewResponse: {
-        reviewArtifactHash: reviewed.collaboration!.state.review!.artifactHash,
-        responses: [
-          {
-            id: 'unsupported-criticism',
-            disposition: 'RETAIN',
-            reason:
-              'The original position still requires independent acceptance; unsupported criticism does not force a change.',
-          },
-        ],
-      },
-    }),
-  );
-  return get(env);
-}
-
 async function packet(env: Env, issued: UserNextTurnResult) {
-  const artifact = new ArtifactStore(env.directory).read(issued.turn!.contextArtifactHash);
+  const artifact = new ArtifactStore(env.directory, { readOnly: true }).read(
+    issued.turn!.contextArtifactHash,
+  );
   const context = JSON.parse(artifact.toString('utf8')) as {
     prompt: string;
     manifest: { stageSourceRefs: unknown[] };
@@ -357,47 +175,28 @@ const request = (stage: StageHistoryEntry, offsetBytes = 0, maxBytes = 16384) =>
   offsetBytes,
   maxBytes,
 });
-async function disable(env: Env) {
-  const current = await get(env);
-  return mutate(env.client, 'CollaborationDisable', {
-    taskId: env.taskId,
-    expectedRevision: current.view.task.revision,
-    reason: 'Keep registered stages available as historical work.',
-  });
-}
-
-describe('complete collaboration proposal recall through the real actor', () => {
-  it('lets the model page all seventeen real stages and recall the final revision with its full dependency chain', async () => {
-    const env = await setup(1000, false, 8);
-    let current = await solve(env);
-    for (let round = 1; round <= 8; round++) {
-      await start(env);
-      let issued = await next(env);
-      await release(env, issued);
-      await settle(env, issued, review(current));
-      current = await get(env);
-      await start(env);
-      issued = await next(env);
-      await release(env, issued);
-      await settle(
-        env,
-        issued,
-        proposal('candidate', {
-          reviewResponse: {
-            reviewArtifactHash: current.collaboration!.state.review!.artifactHash,
-            responses: [
-              {
-                id: 'unsupported-criticism',
-                disposition: 'RETAIN',
-                reason: 'Keep unverified criticism separate from candidate authority.',
-              },
-            ],
-          },
+describe('read-only historical collaboration proposal recall through the current actor', () => {
+  it.each(['CollaborationConfigure', 'CollaborationDisable'])(
+    'rejects the retired %s writer without changing history',
+    async (method) => {
+      const env = await setup('generations');
+      const before = await get(env);
+      await expect(
+        mutate(env.client, method, {
+          taskId: env.taskId,
+          expectedRevision: before.view.task.revision,
         }),
+      ).rejects.toThrow('UNKNOWN_REQUEST');
+      const stages = await env.client.request<UserCollaborationStagesPage>(
+        'control.userCollaborationStages',
+        { taskId: env.taskId },
       );
-      current = await get(env);
-    }
-    await disable(env);
+      expect(stages.total).toBe(4);
+      expect((await get(env)).view.task.revision).toBe(before.view.task.revision);
+    },
+  );
+  it('lets the model page all seventeen real stages and recall the final revision with its full dependency chain', async () => {
+    const env = await setup('seventeen');
     await start(env, 8);
     let issued = await next(env);
     const latest = await packet(env, issued);
@@ -424,30 +223,11 @@ describe('complete collaboration proposal recall through the real actor', () => 
     expect(JSON.parse(recalled.content).reviewResponse.responses[0].disposition).toBe('RETAIN');
   });
   it('discovers and recalls complete candidates, criticisms and responses across old generation and configuration', async () => {
-    const env = await setup();
-    const done = await complete(env);
-    await mutate(env.client, 'Append', {
-      taskId: env.taskId,
-      expectedRevision: done.view.task.revision,
-      message: 'Preserve the earlier reasoning as historical work; investigate a new obligation.',
-    });
-    await solve(env);
-    await disable(env);
-    const reconfigured = await get(env);
-    await mutate(env.client, 'CollaborationConfigure', {
-      taskId: env.taskId,
-      expectedRevision: reconfigured.view.task.revision,
-      reviewer: {
-        connectionId: 'reviewer',
-        connectionRevision: 1,
-        maxOutputTokens: 1000,
-        priceProfile: price('review-model', 20),
-      },
-      rounds: 1,
-      reason: 'A new configuration must not hide or promote older stages.',
-    });
+    const env = await setup('generations');
     await start(env, 8);
     let issued = await next(env);
+    expect(issued.turn!.collaboration).toBeUndefined();
+    expect(issued.execution!.binding.model).toBe('solver-model');
     const index = await packet(env, issued);
     expect(index.historyPages.stages.total).toBe(4);
     expect(index.stageHistory.map((stage) => stage.generation)).toEqual([1, 1, 1, 2]);
@@ -492,9 +272,7 @@ describe('complete collaboration proposal recall through the real actor', () => 
   });
 
   it('walks UTF-8 pages and reassembles the exact full proposal rather than a public message excerpt', async () => {
-    const env = await setup();
-    await start(env);
-    let issued = await next(env);
+    const env = await setup('unicode');
     const original = proposal('candidate', {
       message: '边界😀'.repeat(2100),
       frontier: {
@@ -503,11 +281,8 @@ describe('complete collaboration proposal recall through the real actor', () => 
         unresolved: ['No automatic PASS'],
       },
     });
-    await release(env, issued);
-    await settle(env, issued, original);
-    await disable(env);
     await start(env, 20);
-    issued = await next(env);
+    let issued = await next(env);
     const source = (await packet(env, issued)).stageHistory[0]!;
     let offset = 0,
       combined = '',
@@ -535,12 +310,10 @@ describe('complete collaboration proposal recall through the real actor', () => 
     'rejects %s references without turning a hash into authority',
     async (fault) => {
       const owner = await setup();
-      await solve(owner);
-      await disable(owner);
       await start(owner, 4);
       let issued = await next(owner);
       const stage = (await packet(owner, issued)).stageHistory[0]!;
-      const env = fault === 'other-task' ? await setup() : owner;
+      const env = fault === 'other-task' ? await setup('unicode') : owner;
       if (env !== owner) {
         await start(env, 4);
         issued = await next(env);
@@ -557,17 +330,15 @@ describe('complete collaboration proposal recall through the real actor', () => 
   );
 
   it('refuses a UTF-8 continuation offset before any new model admission', async () => {
-    const env = await setup();
-    await start(env);
-    let issued = await next(env);
-    const body = proposal('candidate', { message: '中文😀' });
-    await release(env, issued);
-    await settle(env, issued, body);
-    await disable(env);
+    const env = await setup('unicode');
     await start(env, 4);
-    issued = await next(env);
+    const issued = await next(env);
     const stage = (await packet(env, issued)).stageHistory[0]!;
-    const offset = Buffer.from(canonicalJson(body)).indexOf(Buffer.from('中')) + 1;
+    const offset =
+      new ArtifactStore(env.directory, { readOnly: true })
+        .read(stage.artifactHash)
+        .indexOf(Buffer.from('边')) + 1;
+    expect(offset).toBeGreaterThan(0);
     await requestRecall(env, issued, [request(stage, offset)]);
     const before = await get(env);
     const rejected = await next(env);
@@ -577,9 +348,7 @@ describe('complete collaboration proposal recall through the real actor', () => 
   });
 
   it('keeps historical metadata but blocks new content disclosure after authorization revocation', async () => {
-    const env = await setup(1000, true);
-    await solve(env);
-    await disable(env);
+    const env = await setup('unicode');
     await start(env, 4);
     const authorized = await next(env),
       oldStage = (await packet(env, authorized)).stageHistory[0]!;
@@ -604,15 +373,13 @@ describe('complete collaboration proposal recall through the real actor', () => 
   });
 
   it('refuses a valid revision whose pinned review original was corrupted after the recall request', async () => {
-    const env = await setup();
-    await complete(env);
-    await disable(env);
+    const env = await setup('paired');
     await start(env, 4);
     let issued = await next(env);
     const stages = (await packet(env, issued)).stageHistory;
     await requestRecall(env, issued, [request(stages[2]!)]);
     writeFileSync(
-      new ArtifactStore(env.directory).pathFor(stages[1]!.artifactHash),
+      new ArtifactStore(env.directory, { readOnly: true }).pathFor(stages[1]!.artifactHash),
       'corrupt required review',
     );
     const before = await get(env),
@@ -626,9 +393,7 @@ describe('complete collaboration proposal recall through the real actor', () => 
     'blocks missing or corrupt %s originals after recall was queued, while metadata and cancellation remain usable',
     async (fault) => {
       const env = await setup();
-      await solve(env);
-      const old = (await get(env)).collaboration!;
-      await disable(env);
+
       await start(env, 5);
       let issued = await next(env);
       const stage = (await packet(env, issued)).stageHistory[0]!;
@@ -638,8 +403,8 @@ describe('complete collaboration proposal recall through the real actor', () => 
           ? stage.artifactHash
           : fault === 'receipt'
             ? stage.stageArtifactHash
-            : old.configArtifactHash;
-      const artifacts = new ArtifactStore(env.directory);
+            : env.configHash!;
+      const artifacts = new ArtifactStore(env.directory, { readOnly: true });
       if (fault === 'receipt') unlinkSync(artifacts.pathFor(target));
       else writeFileSync(artifacts.pathFor(target), 'corrupt historical original');
       const before = await get(env);
@@ -666,8 +431,6 @@ describe('complete collaboration proposal recall through the real actor', () => 
 
   it('keeps requested pages mandatory and rejects source or range tampering in deterministic context projection', async () => {
     const env = await setup();
-    await solve(env);
-    await disable(env);
     await start(env, 4);
     let issued = await next(env);
     const stage = (await packet(env, issued)).stageHistory[0]!;

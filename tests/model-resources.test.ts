@@ -5,7 +5,8 @@ import { join, resolve, dirname, basename } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ArtifactStore, openStore, type Store } from '../packages/storage/src/index.js';
 import { ModelResourceAuthority } from '../packages/kernel/src/model-resources.js';
-import { ResourceQuotaAuthority } from '../packages/kernel/src/resource-quota.js';
+import { chatModelAvailability } from '../packages/kernel/src/model-connection-binding.js';
+import { accountCapacity, ResourceQuotaAuthority } from '../packages/kernel/src/resource-quota.js';
 import type {
   ApiConnectionRecord,
   ResourceRole,
@@ -75,6 +76,170 @@ function env() {
   return { store, artifacts, resources, quota, api, pool, execution };
 }
 describe('versioned model resources and durable selection', () => {
+  it('honors explicit Ultra executor choices only in the new task and keeps pool policy intact', () => {
+    const { resources, pool } = env();
+    pool('LARGE_EXECUTOR', ['a', 'b'], 'RANDOM');
+    pool('SMALL_EXECUTOR', ['b', 'c']);
+    const old = resources.freezeTask('old', undefined, { strategy: 'ULTRA' });
+    const prefs = {
+      expectedRevision: 0,
+      strategy: 'ULTRA',
+      pinnedModelEntryId: 'a',
+      ultraLargeModelEntryId: 'b',
+      ultraSmallModelEntryId: 'c',
+    };
+    const catalog = resources.savePreferences(prefs);
+    const frozen = resources.freezeTask('new', catalog.revision);
+    const ids = (snapshot: typeof old, role: ResourceRole) =>
+      snapshot.pools.find((item) => item.role === role)!.members.map((m) => m.modelEntryId);
+    expect(ids(frozen, 'LARGE_EXECUTOR')).toEqual(['b']);
+    expect(ids(frozen, 'SMALL_EXECUTOR')).toEqual(['c']);
+    const dispatch = { taskId: 'new', scopeId: 'work', role: 'LARGE_EXECUTOR' as const, epoch: 1 };
+    expect(() => resources.route({ ...dispatch, requestedModelEntryId: 'a' })).toThrow(
+      'LOCKED_MODEL_UNAVAILABLE',
+    );
+    expect(resources.route(dispatch).modelEntryId).toBe('b');
+    expect(resources.pool('LARGE_EXECUTOR').strategy).toBe('RANDOM');
+    expect(
+      ids(resources.freezeTask('single', undefined, { strategy: 'SINGLE' }), 'LARGE_EXECUTOR'),
+    ).toEqual(['a', 'b']);
+    expect(ids(resources.refreshTask('old', catalog.revision), 'LARGE_EXECUTOR')).toEqual([
+      'a',
+      'b',
+    ]);
+    pool('SMALL_EXECUTOR', ['b']);
+    expect(() => resources.freezeTask('revoked')).toThrow(
+      expect.objectContaining({ code: 'LOCKED_MODEL_UNAVAILABLE' }),
+    );
+    expect(ids(resources.snapshot('new')!, 'SMALL_EXECUTOR')).toEqual(['c']);
+  });
+  it('enrolls only the requested Ultra role with revision fencing and never persists the command', () => {
+    const { resources } = env();
+    const revision = resources.catalog().revision;
+    const next = {
+      expectedRevision: 0,
+      strategy: 'ULTRA',
+      pinnedModelEntryId: 'c',
+      addToRole: { role: 'COMMANDER', expectedCatalogRevision: revision },
+    };
+    expect(() =>
+      resources.savePreferences({
+        ...next,
+        addToRole: { ...next.addToRole, expectedCatalogRevision: revision - 1 },
+      }),
+    ).toThrow('RESOURCE_VERSION_CONFLICT');
+    expect(() => resources.savePreferences({ ...next, pinnedModelEntryId: 'missing' })).toThrow(
+      'POOL_MEMBER_UNAVAILABLE',
+    );
+    expect(resources.catalog().revision).toBe(revision);
+    const saved = resources.savePreferences(next);
+    expect(saved.preferences).not.toHaveProperty('addToRole');
+    expect(saved.preferences.pinnedModelEntryId).toBe('c');
+    expect(resources.pool('COMMANDER')).toMatchObject({
+      defaultModelEntryId: 'a',
+      members: [{ modelEntryId: 'a' }, { modelEntryId: 'c' }],
+    });
+    expect(resources.pool('LARGE_EXECUTOR').members.map((m) => m.modelEntryId)).toEqual(['a', 'b']);
+  });
+  it('checks role capabilities and credentials when assigning a new member', () => {
+    const { resources, pool, api } = env();
+    expect(() => pool('VISION', ['a'])).toThrow('POOL_MEMBER_UNAVAILABLE');
+    expect(() => pool('EMBEDDING', ['a'])).toThrow('POOL_MEMBER_UNAVAILABLE');
+    resources.saveModel({
+      id: 'vision',
+      apiConnectionId: api.id,
+      model: 'vision',
+      capabilities: { structuredText: true, vision: true },
+    });
+    pool('VISION', ['vision']);
+    const vector = { dimensions: 512, version: '1', normalization: 'L2' };
+    resources.saveModel({
+      id: 'vector',
+      apiConnectionId: api.id,
+      model: 'vector',
+      capabilities: { structuredText: false, embedding: vector },
+    });
+    expect(() => pool('EMBEDDING', ['vector'])).toThrow('POOL_MEMBER_UNAVAILABLE');
+    resources.saveApi(
+      { ...api, id: 'compatible', provider: 'openai', quotaGroupId: 'compatible' },
+      null,
+    );
+    resources.saveModel({
+      id: 'compatible-vector',
+      apiConnectionId: 'compatible',
+      model: 'vector',
+      capabilities: { structuredText: false, embedding: vector },
+    });
+    pool('EMBEDDING', ['compatible-vector']);
+    expect(() => pool('REASONING', ['compatible-vector'])).toThrow('POOL_MEMBER_UNAVAILABLE');
+    const frozen = resources.freezeTask('eligible');
+    for (const role of ['VISION', 'EMBEDDING'] as const) {
+      const eligible = frozen.pools.find((p) => p.role === role)!.members;
+      expect(eligible).toHaveLength(1);
+      expect(resources.available(eligible[0]!)).toBe(true);
+    }
+    resources.saveApi({ ...api, revision: 2, credentialRef: null, credentialGeneration: 2 }, 1);
+    expect(() => pool('CONTEXT', ['c'])).toThrow('POOL_MEMBER_UNAVAILABLE');
+    expect(resources.pool('CONTEXT').members).toEqual([]);
+  });
+  it('keeps stale historical assignments removable without admitting them into a new task', () => {
+    const { resources, store } = env();
+    const stale = { ...resources.pool('LARGE_EXECUTOR'), role: 'VISION' as const };
+    store.putRecord('resource-pool', 'VISION', stale);
+    expect(resources.freezeTask('legacy').pools.find((p) => p.role === 'VISION')!.members).toEqual(
+      [],
+    );
+    expect(() =>
+      resources.savePool({
+        expectedRevision: stale.revision,
+        defaultModelEntryId: 'b',
+        role: stale.role,
+        members: stale.members,
+        strategy: stale.strategy,
+      }),
+    ).toThrow('POOL_MEMBER_UNAVAILABLE');
+    resources.savePool({
+      role: 'VISION',
+      expectedRevision: stale.revision,
+      members: [{ modelEntryId: 'b' }],
+      defaultModelEntryId: null,
+    });
+    expect(resources.pool('VISION').members).toEqual([{ modelEntryId: 'b' }]);
+    resources.savePool({ role: 'VISION', expectedRevision: stale.revision + 1, members: [] });
+    expect(resources.pool('VISION').members).toEqual([]);
+  });
+  it('distinguishes a usable inherited binding from credential removal, a disabled API and a deleted model', () => {
+    const { resources, api } = env();
+    const binding = resources.materialize('a').slot.modelBinding;
+    expect(chatModelAvailability(resources, binding)).toBe('AVAILABLE');
+    resources.saveApi({ ...api, revision: 2, credentialRef: null, credentialGeneration: 2 }, 1);
+    expect(chatModelAvailability(resources, binding)).toBe('CREDENTIAL_MISSING');
+    resources.saveApi({ ...api, revision: 3, credentialGeneration: 3, enabled: false }, 2);
+    expect(chatModelAvailability(resources, binding)).toBe('API_DISABLED');
+    resources.saveApi({ ...api, revision: 4, credentialGeneration: 3 }, 3);
+    expect(chatModelAvailability(resources, binding)).toBe('AVAILABLE');
+    resources.deleteModel({ id: 'a', expectedRevision: 1 });
+    expect(chatModelAvailability(resources, binding)).toBe('MODEL_REMOVED');
+  });
+  it('lets a single chat select its own model while preserving role assignments for other scopes', () => {
+    const { resources } = env();
+    const snapshot = resources.freezeTask('chat', undefined, {
+      strategy: 'SINGLE',
+      pinnedModelEntryId: 'c',
+    });
+    expect(snapshot.directChatModelId).toBe('c');
+    const input = {
+      taskId: 'chat',
+      epoch: 1,
+      role: 'LARGE_EXECUTOR' as const,
+      pinnedModelEntryId: 'c',
+    };
+    expect(resources.route({ ...input, scopeId: 'root' }).modelEntryId).toBe('c');
+    expect(() => resources.route({ ...input, scopeId: 'worker' })).toThrow(
+      'LOCKED_MODEL_UNAVAILABLE',
+    );
+    expect(resources.pool('LARGE_EXECUTOR').members.map((m) => m.modelEntryId)).toEqual(['a', 'b']);
+  });
   it('shares one API across models and pools without copying secrets', () => {
     const e = env();
     e.pool('REASONING', ['a']);
@@ -447,6 +612,25 @@ describe('versioned model resources and durable selection', () => {
   });
 });
 describe('shared account release and credential fencing', () => {
+  it('releases concurrency after a proven remote rejection even while its monetary cost is unknown', () => {
+    const e = env();
+    for (const id of ['rejected', 'interrupted']) {
+      const call = e.execution(id);
+      e.quota.acquire(call, e.resources.credential(call.config.id, 1)!);
+      e.store.putRecord('operation', id, { status: 'UNKNOWN', actualCost: null });
+    }
+    expect(accountCapacity(e.store, e.api)).toBe('MODEL_ACCOUNT_BUSY');
+    e.store.putRecord('model-result', 'rejected', { requestRejected: true });
+    expect(accountCapacity(e.store, e.api)).toBeNull();
+    const next = e.execution('replacement');
+    e.quota.acquire(next, e.resources.credential(next.config.id, 1)!);
+    expect(accountCapacity(e.store, e.api)).toBe('MODEL_ACCOUNT_BUSY');
+    expect(e.store.getRecord('operation', 'rejected')).toEqual({
+      status: 'UNKNOWN',
+      actualCost: null,
+    });
+  });
+
   it('edits shared account limits atomically, fences stale sibling editors and preserves issued occupancy', () => {
     const e = env();
     e.resources.saveApi({ ...e.api, id: 'second', quota: { concurrency: 8 } }, null);

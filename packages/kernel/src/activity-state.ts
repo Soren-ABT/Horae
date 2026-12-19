@@ -9,9 +9,14 @@ import {
   type ListActivityView,
 } from '../../contracts/src/activity.js';
 import type { UserToolRequest } from '../../contracts/src/user-task.js';
-import { WorkspaceToolResultSchema } from '../../contracts/src/workspace.js';
+import type { SubagentRecord } from '../../contracts/src/subagent.js';
+import {
+  WorkspaceRevisionSchema,
+  WorkspaceToolResultSchema,
+  workspaceWriteScope,
+} from '../../contracts/src/workspace.js';
 import { presentToolCall } from './tool-presentation.js';
-import { describeRevisionFiles } from './change-review-state.js';
+import { describeChange } from './change-review-state.js';
 import type { Store } from '../../storage/src/index.js';
 
 /**
@@ -61,6 +66,8 @@ function statusOf(request: UserToolRequest): Pick<ActivityEntry, 'status' | 'pen
     case 'CANCELLED':
       return { status: 'CANCELLED' };
     case 'SUCCEEDED':
+      // Older snapshot requests marked conflicts and limits as a successful dispatch.
+      if (request.resultStatus && request.resultStatus !== 'OK') return { status: 'FAILED' };
       return { status: 'OK' };
     case 'FAILED':
       // The engine turns a policy refusal into a tool error, so an invalid
@@ -68,7 +75,7 @@ function statusOf(request: UserToolRequest): Pick<ActivityEntry, 'status' | 'pen
       // reader which one it was.
       return { status: request.resultStatus === 'INVALID_REQUEST' ? 'DENIED' : 'FAILED' };
     case 'STALE':
-      return { status: request.resultStatus === 'OK' ? 'OK' : 'CANCELLED' };
+      return { status: 'STALE' };
     default:
       return { status: 'FAILED' };
   }
@@ -106,14 +113,15 @@ export class ActivityAuthority {
       if (a !== b) return a < b ? 1 : -1;
       return left.id < right.id ? 1 : -1;
     });
-    const entries = ordered
-      .slice(0, input.limit)
-      .map((request) => this.entry(request))
-      .filter((entry): entry is ActivityEntry => entry !== null);
+    const entries: ActivityEntry[] = [];
     const pendingCounts = { QUEUED: 0, DISPATCHED: 0, RECOVERY_REQUIRED: 0 };
-    for (const request of requests) {
-      const { pendingState } = statusOf(request);
-      if (pendingState) pendingCounts[pendingState]++;
+    for (const [index, request] of ordered.entries()) {
+      const outcome = this.outcome(request);
+      if (outcome.pendingState) pendingCounts[outcome.pendingState]++;
+      if (index < input.limit) {
+        const entry = this.entry(request, outcome);
+        if (entry) entries.push(entry);
+      }
     }
     return ListActivityViewSchema.parse({
       taskId: input.taskId,
@@ -124,9 +132,27 @@ export class ActivityAuthority {
     });
   }
 
-  private entry(request: UserToolRequest): ActivityEntry | null {
+  private outcome(request: UserToolRequest): ReturnType<typeof statusOf> {
+    if (request.call.name === 'agent.delegate' && request.attemptId) {
+      const child = this.store.getRecord<SubagentRecord>('subagent', request.attemptId);
+      if (child?.taskId === request.taskId && child.toolRequestId === request.id) {
+        if (child.state === 'CANCELLED') return { status: 'CANCELLED' };
+        if (child.state === 'FAILED' || child.state === 'ORPHANED') return { status: 'FAILED' };
+        if (child.state === 'UNKNOWN')
+          return { status: 'RUNNING', pendingState: 'RECOVERY_REQUIRED' };
+      }
+    }
+    return statusOf(request);
+  }
+
+  private entry(
+    request: UserToolRequest,
+    outcome: ReturnType<typeof statusOf>,
+  ): ActivityEntry | null {
     const presented = presentToolCall(request.call);
-    const files = request.call.name === 'workspace.edit' ? this.filesOf(request) : [];
+    const edit = request.call.name === 'workspace.edit' && outcome.status === 'OK';
+    const effect = edit ? this.editEffect(request) : null;
+    const files = effect?.files ?? [];
     const kind = request.call.name === 'workspace.edit' ? editKind(files) : presented.kind;
     const parsed = ActivityEntrySchema.safeParse({
       id: request.id,
@@ -135,12 +161,14 @@ export class ActivityAuthority {
       tool: presented.tool,
       kind,
       target: presented.target,
-      ...statusOf(request),
+      ...outcome,
+      ...(edit && !effect && { status: 'UNCONFIRMED' }),
+      ...(effect && { writeScope: effect.writeScope }),
       startedAt: request.dispatchedAt ?? null,
       endedAt: request.settledAt ?? null,
       durationMs: durationOf(request),
       files,
-      reason: request.reason,
+      reason: request.reason ?? (outcome.status === 'FAILED' ? request.resultStatus : null),
     });
     // A record that cannot be described is left out rather than published with a
     // guessed field: a wrong row is worse than a missing one on an audit surface.
@@ -154,15 +182,26 @@ export class ActivityAuthority {
    * contributes no files at all. Any read failure is a missing row, not a crash:
    * the panel is a summary of work that already happened.
    */
-  private filesOf(request: UserToolRequest): ActivityFile[] {
-    if (!request.resultArtifactHash) return [];
+  private editEffect(
+    request: UserToolRequest,
+  ): { files: ActivityFile[]; writeScope: ActivityEntry['writeScope'] } | null {
+    if (
+      !request.resultArtifactHash ||
+      !request.receiptArtifactHash ||
+      request.resultStatus !== 'OK'
+    )
+      return null;
     try {
       const result = WorkspaceToolResultSchema.parse(
         JSON.parse(this.host.read(request.resultArtifactHash).toString('utf8')),
       );
-      if (result.payload.kind !== 'edit') return [];
-      return describeRevisionFiles((hash) => this.host.read(hash), result.payload.nextRevisionHash)
+      if (result.status !== 'OK' || result.payload.kind !== 'edit') return null;
+      const revision = WorkspaceRevisionSchema.parse(
+        JSON.parse(this.host.read(result.payload.nextRevisionHash).toString('utf8')),
+      );
+      const files = revision.changes
         .slice(0, ACTIVITY_LIMITS.files)
+        .map((change) => describeChange((hash) => this.host.read(hash), change))
         .map((file) => ({
           path: file.path,
           status: file.status,
@@ -170,8 +209,9 @@ export class ActivityAuthority {
           removed: file.removed,
           lines: file.lines,
         }));
+      return { files, writeScope: workspaceWriteScope(revision) };
     } catch {
-      return [];
+      return null;
     }
   }
 }

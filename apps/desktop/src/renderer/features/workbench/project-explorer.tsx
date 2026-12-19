@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import type { ChangeSetView } from '../../../../../../packages/contracts/src/review.js';
 import type { WorkspaceFileTab } from '../../workspace-presentation.js';
 import { Icon } from '../../icons.js';
@@ -26,7 +27,7 @@ export function ProjectExplorer({
         </span>
       }
       actions={null}
-      sidebarLabel="项目文件"
+      sidebarLabel={t('项目文件')}
       compactTreeFirst
       sidebar={(visible) => (
         <ProjectDirectoryTree
@@ -47,7 +48,7 @@ export function ProjectExplorer({
     >
       <div className="bench-explorer-empty">
         <Icon name="folder" size={25} />
-        <p>选择文件，在标签页中打开</p>
+        <p>{t('选择文件，在标签页中打开')}</p>
       </div>
     </WorkbenchFrame>
   );

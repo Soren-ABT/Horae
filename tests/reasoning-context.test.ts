@@ -343,6 +343,141 @@ describe('reasoning execution context', () => {
     ];
     expect(() => buildUserContext(input)).toThrow(/local answer/);
   });
+
+  it('shortens only unrequested stage references and keeps the recall source registered', () => {
+    const input = source();
+    const content = 'Earlier candidate';
+    const history = Array.from({ length: 32 }, (_, i) => ({
+      stageId: 'stage-' + i,
+      turnId: 'turn-' + i,
+      epoch: 1,
+      ordinal: i + 1,
+      artifactHash: hash(i === 0 ? content : String(i)),
+      executionKind: 'SINGLE' as const,
+      kind: 'progress' as const,
+    }));
+    input.reasoning!.localStageHistory = history;
+    const first = history[0]!;
+    input.reasoning!.localStageRecallPages = [
+      {
+        stageId: first.stageId,
+        turnId: first.turnId,
+        artifactHash: first.artifactHash,
+        offsetBytes: 0,
+        endOffsetBytes: Buffer.byteLength(content),
+        totalBytes: Buffer.byteLength(content),
+        nextOffsetBytes: null,
+        complete: true,
+        contentHash: hash(content),
+        content,
+        authority: 'untrusted-historical-model-proposal',
+      },
+    ];
+    const full = buildUserContext(input);
+    const limited = buildUserContext({ ...input, maxBytes: Buffer.byteLength(full.prompt) - 500 });
+    const body = packet(limited.prompt);
+    expect(body.rootAuthority).toEqual(input.root);
+    expect(body.reasoning.localStageHistory).toEqual([first, history.at(-1)]);
+    expect(body.reasoning.localStageRecallPages).toEqual(input.reasoning!.localStageRecallPages);
+    expect(body.reasoning.localHistoryWindow.stages).toEqual(
+      history.slice(1, -1).map(({ stageId, artifactHash }) => ({ stageId, artifactHash })),
+    );
+    expect(input.reasoning!.localStageHistory).toHaveLength(32);
+    expect(limited.manifest.reasoning?.localStageSourceRefs?.[0]?.stageId).toBe(first.stageId);
+  });
+
+  it('accounts for the native JSON envelope when compacting earlier local answers', () => {
+    const input = source();
+    input.adaptiveHistory = 'native';
+    const text = '"'.repeat(6000);
+    const latest = '只核对局部条件，不改变上层约束。';
+    input.reasoning!.userMessages = [
+      { id: 'pasted', text, artifactHash: hash(text) },
+      { id: 'latest', text: latest, artifactHash: hash(latest) },
+    ];
+    const full = buildUserContext(input);
+    const limit = full.manifest.byteLength + 256;
+    expect(Buffer.byteLength(JSON.stringify(full.prompt)) - 2).toBeGreaterThan(limit);
+    const compact = buildUserContext({ ...input, maxBytes: limit });
+    const body = packet(compact.prompt);
+    expect(Buffer.byteLength(JSON.stringify(compact.prompt)) - 2).toBeLessThanOrEqual(limit);
+    expect(body.reasoning.localHistoryWindow.inputs).toMatchObject([
+      { index: 0, artifactHash: hash(text) },
+    ]);
+    expect(body.reasoning.userMessages).toMatchObject([{ id: 'latest', text: latest }]);
+    expect(body.rootAuthority).toEqual(input.root);
+    expect(compact.manifest.reasoning?.userMessageArtifactHashes).toEqual([
+      hash(text),
+      hash(latest),
+    ]);
+  });
+
+  it('moves older local answers to the local index before dropping otherwise fitting root instructions', () => {
+    const input = source();
+    input.adaptiveHistory = 'text';
+    input.messages.push({
+      ...input.messages[0]!,
+      sequence: 2,
+      id: 'new',
+      text: '继续。',
+      artifactHash: hash('继续。'),
+    });
+    const older = '局部历史'.repeat(1300);
+    const latest = '局部答案保留。';
+    input.reasoning!.userMessages = [
+      { id: 'old', text: older, artifactHash: hash(older) },
+      { id: 'latest', text: latest, artifactHash: hash(latest) },
+    ];
+    const full = buildUserContext(input);
+    const limited = buildUserContext({ ...input, maxBytes: full.manifest.byteLength - 4096 });
+    const body = packet(limited.prompt);
+    expect(body.messages.map((m: { id: string }) => m.id)).toEqual(['supplement', 'new']);
+    expect(body.userHistoryWindow).toBeUndefined();
+    expect(body.reasoning.localHistoryWindow.inputs).toMatchObject([{ artifactHash: hash(older) }]);
+    expect(body.reasoning.userMessages).toMatchObject([{ id: 'latest', text: latest }]);
+  });
+
+  it.each(['text', 'native'] as const)(
+    'retains short root corrections alongside two separately oversized histories on %s',
+    (adaptiveHistory) => {
+      const input = source();
+      input.adaptiveHistory = adaptiveHistory;
+      const paste = '老资料🙂'.repeat(3000);
+      input.messages.push(
+        { ...input.messages[0]!, sequence: 2, id: 'paste', text: paste, artifactHash: hash(paste) },
+        {
+          ...input.messages[0]!,
+          sequence: 3,
+          id: 'latest-root',
+          text: '继续。',
+          artifactHash: hash('继续。'),
+        },
+      );
+      const older = '局部历史'.repeat(3000);
+      const latest = '局部答案保留。';
+      input.reasoning!.userMessages = [
+        { id: 'old', text: older, artifactHash: hash(older) },
+        { id: 'latest', text: latest, artifactHash: hash(latest) },
+      ];
+      const maxBytes = 24576;
+      const limited = buildUserContext({ ...input, maxBytes });
+      const body = packet(limited.prompt);
+      expect(body.messages.map((m: { id: string }) => m.id)).toEqual(['supplement', 'latest-root']);
+      expect(limited.manifest.omittedUserMessageIds).toEqual(['paste']);
+      expect(body.userHistoryWindow.entries).toMatchObject([
+        { id: 'paste', artifactHash: hash(paste) },
+      ]);
+      expect(body.reasoning.localHistoryWindow.inputs).toMatchObject([
+        { artifactHash: hash(older) },
+      ]);
+      expect(body.reasoning.userMessages).toMatchObject([{ id: 'latest', text: latest }]);
+      const size =
+        adaptiveHistory === 'native'
+          ? Buffer.byteLength(JSON.stringify(limited.prompt)) - 2
+          : limited.manifest.byteLength;
+      expect(size).toBeLessThanOrEqual(maxBytes);
+    },
+  );
 });
 
 describe('reasoning reports consumed by the root', () => {

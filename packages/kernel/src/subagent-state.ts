@@ -219,7 +219,7 @@ export class SubagentAuthority {
     request.state = record.state === 'SUCCEEDED' ? 'SUCCEEDED' : 'FAILED';
     request.reason = record.reason;
     request.resultArtifactHash = result.hash;
-    request.resultStatus = record.state === 'SUCCEEDED' ? 'OK' : 'INVALID_REQUEST';
+    request.resultStatus = record.state === 'SUCCEEDED' ? 'OK' : 'ERROR';
     request.settledAt = record.settledAt;
     this.store.putRecord('user-tool-request', request.id, request);
     this.store.putRecord('operation', operation.id, operation);

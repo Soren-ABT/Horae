@@ -1,8 +1,10 @@
+import { t } from '../../i18n.js';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
 import { Icon, type IconName } from '../../icons.js';
 import { usePanelResize, PanelResizeHandle } from '../../panel-resize.js';
 import { toast } from '../../ui/toast.js';
 import './dock-panel.css';
+import { WorkspaceTabPicker } from './workspace-tab-picker.js';
 export { ChatContent } from './chat-content.js';
 
 /** Chromium sizes the editor from its value and available inline space. */
@@ -21,14 +23,14 @@ export function ChatDictationButton({
     <button
       type="button"
       className="composer-mic"
-      aria-label="语音输入"
-      title="语音输入"
+      aria-label={t('语音输入')}
+      title={t('语音输入')}
       disabled={disabled}
       onClick={(event) => {
         event.currentTarget.ownerDocument.getElementById(inputId)?.focus();
         toast({
-          title: '使用系统听写',
-          description: '按 Win+H 开始语音输入，转写结果会进入输入框。',
+          title: t('使用系统听写'),
+          description: t('按 Win+H 开始语音输入，转写结果会进入输入框。'),
         });
       }}
     >
@@ -187,24 +189,7 @@ export function DockPanel({
       workspace.style.removeProperty('--workbench-width');
     };
   }, [alignWithTitlebar, visible, expanded, resize.overlay]);
-  useLayoutEffect(() => {
-    const active = panel.current?.querySelector<HTMLElement>('.dock-tab.is-active');
-    const strip = active?.closest<HTMLElement>('.dock-tabs');
-    if (!active || !strip) return;
-    const previousFocus = dockFocus.current;
-    if (
-      visible &&
-      previousFocus &&
-      !previousFocus.getClientRects().length &&
-      (document.activeElement === document.body || document.activeElement === previousFocus)
-    ) {
-      active.querySelector<HTMLElement>('[role="tab"]')?.focus({ preventScroll: true });
-    }
-    const tab = active.getBoundingClientRect();
-    const bounds = strip.getBoundingClientRect();
-    if (tab.left < bounds.left) strip.scrollLeft -= bounds.left - tab.left;
-    else if (tab.right > bounds.right) strip.scrollLeft += tab.right - bounds.right;
-  }, [activeTabId, tabs?.length, visible]);
+  useActiveTab(panel, dockFocus, visible, activeTabId, tabs?.length);
   useLayoutEffect(() => {
     const body = panel.current?.querySelector<HTMLElement>('.dock-panel-body');
     if (!body || !activeTabId) return;
@@ -274,28 +259,28 @@ export function DockPanel({
       style={{ ...resize.style, ...(!visible ? { display: 'none' } : {}) }}
       inert={!visible}
     >
-      <PanelResizeHandle resize={resize} label="调整工作面板宽度" />
+      <PanelResizeHandle resize={resize} label={t('调整工作面板宽度')} />
       <header className="dock-panel-header">
         <div className="dock-tab-strip">
           {expanded && conversation && (
             <button
               type="button"
               className="dock-conversation-tab"
-              aria-label="返回工作对话"
+              aria-label={t('返回工作对话')}
               title={`${conversation.title} · ${conversation.status}`}
               onClick={() => {
                 setExpanded(false);
                 onConversation?.();
               }}
             >
-              <Icon name="compose" size={15} />
+              <Icon name="message" size={15} />
               <span>{conversation.title}</span>
             </button>
           )}
           <div
             className="dock-tabs"
             role="tablist"
-            aria-label="工作区标签"
+            aria-label={t('工作区标签')}
             style={{ width: `min(100%, ${(tabs ?? [{ id: 'content', title }]).length * 250}px)` }}
             onKeyDown={navigateDockTabs}
           >
@@ -315,14 +300,14 @@ export function DockPanel({
                   title={tab.tooltip ?? tab.title}
                   onClick={() => onSelectTab?.(tab.id)}
                 >
-                  <Icon name={tab.icon ?? (tab.id === 'launcher' ? 'plus' : 'compose')} size={15} />
+                  <Icon name={tab.icon ?? (tab.id === 'launcher' ? 'plus' : 'file')} size={15} />
                   <span>{tab.title}</span>
                 </button>
                 <button
                   type="button"
                   className="dock-tab-close"
-                  aria-label={`关闭标签 ${tab.title}`}
-                  title={`关闭标签 ${tab.title}`}
+                  aria-label={t('关闭标签 {name}', { name: tab.title })}
+                  title={t('关闭标签 {name}', { name: tab.title })}
                   onClick={() => {
                     if (onCloseTab) onCloseTab(tab.id);
                     else onClose();
@@ -344,8 +329,8 @@ export function DockPanel({
             <button
               type="button"
               className="icon-button dock-new-tab"
-              aria-label="新建工作区标签"
-              title="新建标签页 · Ctrl+Shift+B"
+              aria-label={t('新建工作区标签')}
+              title={t('新建标签页 · Ctrl+Shift+B')}
               onClick={onNewTab}
             >
               <Icon name="plus" size={18} />
@@ -353,12 +338,20 @@ export function DockPanel({
           )}
         </div>
         <div className="dock-panel-actions">
+          {visible && tabs && tabs.length >= 3 && onSelectTab && (
+            <WorkspaceTabPicker
+              label={t('切换工作区标签')}
+              tabs={tabs}
+              activeId={activeTabId ?? null}
+              onSelect={onSelectTab}
+            />
+          )}
           {!sideFillsWorkspace && (
             <button
               type="button"
               className="icon-button dock-expand-button"
-              aria-label={expanded ? '还原工作面板' : '展开工作面板'}
-              title={(expanded ? '还原工作面板' : '展开工作面板') + ' · Ctrl+Shift+F'}
+              aria-label={expanded ? t('还原工作面板') : t('展开工作面板')}
+              title={(expanded ? t('还原工作面板') : t('展开工作面板')) + ' · Ctrl+Shift+F'}
               aria-pressed={expanded}
               onClick={() => setExpanded((value) => !value)}
             >
@@ -368,11 +361,11 @@ export function DockPanel({
           <button
             type="button"
             className="icon-button"
-            aria-label="关闭工作面板"
-            title="关闭工作面板 · Esc"
+            aria-label={t('关闭工作面板')}
+            title={t('关闭工作面板 · Esc')}
             onClick={onClose}
           >
-            <Icon name="panel" size={16} />
+            <Icon name="panel-right" size={16} />
           </button>
         </div>
       </header>
@@ -391,7 +384,41 @@ export function DockPanel({
 export function WelcomeMark() {
   return (
     <div className="welcome-symbol" aria-hidden="true">
-      <Icon name="compose" size={35} />
+      <Icon name="new-chat" size={35} />
     </div>
   );
+}
+
+function useActiveTab(
+  panel: React.RefObject<HTMLElement | null>,
+  dockFocus: React.RefObject<HTMLElement | null>,
+  visible: boolean,
+  activeTabId: string | null | undefined,
+  tabCount: number | undefined,
+) {
+  useLayoutEffect(() => {
+    const active = panel.current?.querySelector<HTMLElement>('.dock-tab.is-active');
+    const strip = active?.closest<HTMLElement>('.dock-tabs');
+    if (!active || !strip) return;
+    const previousFocus = dockFocus.current;
+    if (
+      visible &&
+      previousFocus &&
+      !previousFocus.getClientRects().length &&
+      (document.activeElement === document.body || document.activeElement === previousFocus)
+    ) {
+      active.querySelector<HTMLElement>('[role="tab"]')?.focus({ preventScroll: true });
+    }
+    const align = () => {
+      const tab = active.getBoundingClientRect();
+      const bounds = strip.getBoundingClientRect();
+      if (tab.left < bounds.left) strip.scrollLeft -= bounds.left - tab.left;
+      else if (tab.right > bounds.right) strip.scrollLeft += tab.right - bounds.right;
+    };
+    const observer = new ResizeObserver(align);
+    observer.observe(strip);
+    observer.observe(active);
+    align();
+    return () => observer.disconnect();
+  }, [activeTabId, tabCount, visible]);
 }

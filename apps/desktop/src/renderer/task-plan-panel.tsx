@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { useEffect, useState } from 'react';
 import {
   TASK_PLAN_LIMITS,
@@ -47,7 +48,7 @@ function TaskPlanEditor({
       }}
     >
       <label>
-        计划说明（可选）
+        {t('计划说明（可选）')}
         <textarea
           value={summary}
           maxLength={TASK_PLAN_LIMITS.summary}
@@ -55,16 +56,19 @@ function TaskPlanEditor({
         />
       </label>
       <label>
-        待办事项（每行一项）
+        {t('待办事项（每行一项）')}
         <textarea value={text} rows={4} onChange={(event) => setText(event.target.value)} />
       </label>
       {items.length > 0 && !valid && (
         <p role="alert">
-          最多 {TASK_PLAN_LIMITS.items} 项，每项最多 {TASK_PLAN_LIMITS.itemText} 字符。
+          {t('最多 {max} 项，每项最多 {limit} 字符。', {
+            max: TASK_PLAN_LIMITS.items,
+            limit: TASK_PLAN_LIMITS.itemText,
+          })}
         </p>
       )}
       <button className="primary-button" type="submit" disabled={busy || !valid}>
-        保存计划
+        {t('保存计划')}
       </button>
     </form>
   );
@@ -84,7 +88,7 @@ function useTaskPlan(taskId: string, open: boolean) {
           setPlan((current) =>
             current && current.version > (value?.version ?? 0) ? current : value,
           ),
-        (failure) => setError(failure instanceof Error ? failure.message : '无法读取计划。'),
+        (failure) => setError(failure instanceof Error ? failure.message : t('无法读取计划。')),
       );
     const dispose = window.horae.onChange(refresh);
     refresh();
@@ -132,23 +136,26 @@ export function TaskPlanPanel({ task, steps }: { task: UserTaskView; steps: stri
       setPlan(await window.horae.applyTaskPlan(input));
       setEditing(false);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : '无法保存计划。');
+      setError(failure instanceof Error ? failure.message : t('无法保存计划。'));
     } finally {
       setBusy(false);
     }
   };
   return (
     <details className="panel-section" onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary>计划与待办</summary>
+      <summary>{t('计划与待办')}</summary>
       {error && <p role="alert">{error}</p>}
-      {open && plan === undefined && !error && <p role="status">正在读取计划…</p>}
-      {plan === null && <p>保存计划后，批准执行前只开放只读工具。</p>}
+      {open && plan === undefined && !error && <p role="status">{t('正在读取计划…')}</p>}
+      {plan === null && <p>{t('保存计划后，批准执行前只开放只读工具。')}</p>}
       {plan && (
         <>
           <p>
-            第 {plan.revision} 版 · {executing ? '执行中' : label[plan.state]}
+            {t('第 {revision} 版', { revision: plan.revision })} ·{' '}
+            {executing ? t('执行中') : t(label[plan.state])}
           </p>
-          {stale && plan.state !== 'CLOSED' && <p>任务内容或权限已更新，请编辑计划后重新批准。</p>}
+          {stale && plan.state !== 'CLOSED' && (
+            <p>{t('任务内容或权限已更新，请编辑计划后重新批准。')}</p>
+          )}
           {plan.summary && <p>{plan.summary}</p>}
           <ul>
             {plan.items.map((item) => (
@@ -188,7 +195,7 @@ export function TaskPlanPanel({ task, steps }: { task: UserTaskView; steps: stri
             disabled={busy}
             onClick={() => setEditing(true)}
           >
-            编辑计划
+            {t('编辑计划')}
           </button>
           {!stale && plan.state === 'DRAFT' && (
             <button
@@ -197,7 +204,7 @@ export function TaskPlanPanel({ task, steps }: { task: UserTaskView; steps: stri
               disabled={busy}
               onClick={() => void apply({ action: 'APPROVE' })}
             >
-              批准计划
+              {t('批准计划')}
             </button>
           )}
           {!stale && (plan.state === 'APPROVED' || plan.state === 'EXECUTING') && (
@@ -207,7 +214,7 @@ export function TaskPlanPanel({ task, steps }: { task: UserTaskView; steps: stri
               disabled={busy || !validSteps}
               onClick={() => void apply({ action: 'START', maxSteps })}
             >
-              执行计划
+              {t('执行计划')}
             </button>
           )}
           {plan.state !== 'CLOSED' && (
@@ -217,7 +224,7 @@ export function TaskPlanPanel({ task, steps }: { task: UserTaskView; steps: stri
               disabled={busy}
               onClick={() => void apply({ action: 'CLOSE' })}
             >
-              退出计划模式
+              {t('退出计划模式')}
             </button>
           )}
         </div>

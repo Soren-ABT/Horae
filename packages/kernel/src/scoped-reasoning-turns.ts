@@ -22,13 +22,16 @@ import type {
 import type { ClusterScope } from '../../contracts/src/cluster.js';
 import type { CollaborationSlot } from '../../contracts/src/collaboration.js';
 import type { TaskView } from '../../contracts/src/task-view.js';
-import type { ArtifactStore } from '../../storage/src/index.js';
+import type { ArtifactStore, Store } from '../../storage/src/index.js';
+import type { AgentMdManifest } from '../../contracts/src/agent-md.js';
+import { taskAgentMd, agentMdPacket, projectedAgentMdManifest } from './agent-md-context.js';
 import type { ReasoningAuthority } from './reasoning-state.js';
+import { fitReasoningHistory, reasoningInputBudget } from './reasoning-history-window.js';
+import { encodedPromptBytes } from './context-user-window.js';
 import type { NativeSessionAuthority } from './native-session.js';
 import { toolSchemaHash } from './tool-registry.js';
 import { buildNativeConversation } from '../../providers/src/native-conversation.js';
-interface ScopedReasoningRecords {
-  getRecord<T>(kind: 'cluster-scope', id: string): T | undefined;
+interface ScopedReasoningRecords extends Pick<Store, 'getRecord'> {
   putRecord(kind: 'user-turn' | 'user-state' | 'user-run', id: string, value: unknown): void;
 }
 export interface PreparedTurnModel {
@@ -69,11 +72,30 @@ interface ScopedReasoningSelection {
   turnKey: string;
   operationId: string;
   prompt: string;
+  reasoning?: ReturnType<ReasoningAuthority['context']>;
+  agentMd?: AgentMdManifest;
   dialogue?: ReturnType<ReasoningAuthority['dialogueContext']>;
 }
 function fail(code: string, message: string): never {
   throw new HoraeError(code, message);
 }
+function scopedPrompt(packet: object, allowRecall: boolean) {
+  const instruction =
+    'reasoning' in packet
+      ? 'You are a bounded local reasoning worker. Return JSON version:1, kind:candidate, message, frontier:{summary,nextSteps,unresolved}, reasoningReport:{result:RESOLVED_IN_SCOPE|PARTIAL|NEEDS_DATA|NO_GAIN,claims:[{id,text}],assumptions:[],unresolved:[]}. Claims remain unverified.' +
+        ' Use only this scoped packet and its local stage sources. No tools, child agents, recursive reasoning, root completion or permission changes. If a manual stage lacks necessary input, return kind:needs_input with message and frontier.' +
+        (allowRecall
+          ? ' You may first return kind:recall with message, frontier and recallReasoningStages for the required local originals.'
+          : '')
+      : 'You are the original scope executor interpreting one unverified reasoning advisory. Return JSON version:1, kind:progress|needs_input, message, frontier:{summary,nextSteps,unresolved}, reasoningDisposition:{workUnitId,workUnitEpoch,reportArtifactHash,decision:USE_AS_HYPOTHESIS|RETAIN|REJECT|NEEDS_INPUT,reason}. Use the exact advisory IDs. NEEDS_INPUT requires kind:needs_input. No tools or recursive reasoning. This response cannot establish proof, root completion or permissions.';
+  return (
+    instruction +
+    '\nBEGIN_SCOPED_REASONING_PACKET\n' +
+    canonicalJson(packet) +
+    '\nEND_SCOPED_REASONING_PACKET\n'
+  );
+}
+
 /** Scope-local reasoning request construction; every obligation and consumer fence stays frozen. */
 export class ScopedReasoningTurns {
   constructor(
@@ -152,6 +174,7 @@ export class ScopedReasoningTurns {
           slot: authority.slot(unit, packet.marker.seat),
           ...identity(),
           prompt: packet.instructions + '\n\n' + packet.packet,
+          ...(packet.agentMd ? { agentMd: packet.agentMd } : {}),
           dialogue: packet,
         });
       const first = issue(dialogue);
@@ -176,33 +199,36 @@ export class ScopedReasoningTurns {
       };
     }
     const { turnId, ordinal, turnKey, operationId } = identity();
+    const instructions = taskAgentMd(
+      this.records,
+      this.artifacts,
+      task.id,
+      {
+        role: 'reasoning',
+        mode: task.mode,
+        tools: [],
+        paths: scope!.writePaths,
+        question: unit?.question ?? '',
+      },
+      run.id,
+    );
+    const reasoning = unit ? authority.context(unit) : undefined;
     const packet = {
       version: 1,
       taskId: task.id,
+      agentMd: agentMdPacket(instructions, false),
       consumer,
       readOnly: true,
       task: JSON.parse(this.artifacts.read(scope!.packetArtifactHash).toString('utf8')),
       frontier: scope!.frontier,
-      ...(unit
-        ? { reasoning: authority.context(unit) }
-        : { advisory: authority.auto().context(task, scope!.id) }),
+      ...(reasoning ? { reasoning } : { advisory: authority.auto().context(task, scope!.id) }),
     };
-    const localStage = unit?.executionState?.phase;
-    const localInstruction =
-      localStage === 'CRITIQUE'
-        ? 'You are the local critic. Return JSON version:1, kind:review, message, frontier:{summary,nextSteps,unresolved}, review:{candidateTurnId,candidateArtifactHash,findings:[{id,kind:SUPPORT|REFUTE|REFINE|QUESTION,message}]}. Target the exact reasoning.execution.candidate IDs; review the candidate only, without executing or issuing a root verdict.'
-        : localStage === 'SYNTHESIZE'
-          ? 'You are the local synthesis worker. Return JSON version:1, kind:candidate, message, frontier:{summary,nextSteps,unresolved}, reasoningReport:{result:RESOLVED_IN_SCOPE|PARTIAL|NEEDS_DATA|NO_GAIN,claims:[{id,text}],assumptions:[],unresolved:[]}, reviewResponse:{reviewArtifactHash,responses:[{id,disposition:ACCEPT|PARTIAL|RETAIN|DEFER,reason}]}. Bind the exact reasoning.execution.review artifact and respond to every finding exactly once. This remains a candidate requiring independent checking.'
-          : 'You are a bounded local reasoning worker. Return JSON version:1, kind:candidate, message, frontier:{summary,nextSteps,unresolved}, reasoningReport:{result:RESOLVED_IN_SCOPE|PARTIAL|NEEDS_DATA|NO_GAIN,claims:[{id,text}],assumptions:[],unresolved:[]}. Claims remain unverified.';
-    const prompt =
-      (unit
-        ? localInstruction +
-          ' Use only this scoped packet and its local stage sources. No tools, child agents, recursive reasoning, root completion or permission changes. If a manual stage lacks necessary input, return kind:needs_input with message and frontier.'
-        : 'You are the original scope executor interpreting one unverified reasoning advisory. Return JSON version:1, kind:progress|needs_input, message, frontier:{summary,nextSteps,unresolved}, reasoningDisposition:{workUnitId,workUnitEpoch,reportArtifactHash,decision:USE_AS_HYPOTHESIS|RETAIN|REJECT|NEEDS_INPUT,reason}. Use the exact advisory IDs. NEEDS_INPUT requires kind:needs_input. No tools or recursive reasoning. This response cannot establish proof, root completion or permissions.') +
-      '\nBEGIN_SCOPED_REASONING_PACKET\n' +
-      canonicalJson(packet) +
-      '\nEND_SCOPED_REASONING_PACKET\n';
-    if (Buffer.byteLength(prompt, 'utf8') > 96 * 1024)
+    const render = () => scopedPrompt(packet, !!reasoning?.localHistoryWindow);
+    const limit = reasoningInputBudget(slot);
+    const measure = (prompt: string) =>
+      encodedPromptBytes(prompt, slot.modelBinding.adapterProfile === 'native-client-tools-v1');
+    const prompt = reasoning ? fitReasoningHistory(reasoning, limit, render, measure) : render();
+    if (measure(prompt) > limit)
       fail('REASONING_CONTEXT_TOO_LARGE', 'Scoped reasoning context exceeds its bounded packet');
     return this.issue({
       task,
@@ -219,6 +245,8 @@ export class ScopedReasoningTurns {
       turnKey,
       operationId,
       prompt,
+      ...(reasoning ? { reasoning } : {}),
+      agentMd: projectedAgentMdManifest(instructions, packet.agentMd),
     });
   }
 
@@ -245,11 +273,12 @@ export class ScopedReasoningTurns {
         prompt,
         manifest: {
           promptHash: createHash('sha256').update(prompt).digest('hex'),
+          ...(selection.agentMd ? { agentMd: selection.agentMd } : {}),
           consumer,
           ...(dialogue
             ? { dialogue: dialogue.marker, dialogueSources: dialogue.visibleSourceIds }
             : unit
-              ? { reasoning: authority.context(unit) }
+              ? { reasoning: selection.reasoning }
               : { reasoningAutoAdvisory: authority.auto().context(task, scope!.id) }),
         },
       }),

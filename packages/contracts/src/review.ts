@@ -46,6 +46,9 @@ export type ChangeFile = z.infer<typeof ChangeFileSchema>;
 
 export const ChangeSetViewSchema = z.strictObject({
   taskId: IdentifierSchema,
+  /** Present when the range was projected from a public reply's edit receipts. */
+  messageId: IdentifierSchema.optional(),
+  revisionCount: Count.optional(),
   revisionHash: Hash,
   parentRevisionHash: Hash.nullable(),
   sequence: Count,
@@ -59,12 +62,17 @@ export const ChangeSetViewSchema = z.strictObject({
 });
 export type ChangeSetView = z.infer<typeof ChangeSetViewSchema>;
 
-export const ListChangeSetsInputSchema = z.strictObject({
-  taskId: IdentifierSchema,
-  limit: z.number().int().min(1).max(CHANGE_REVIEW_LIMITS.sets).default(10),
-  /** Cursor: return change sets with a strictly smaller sequence. */
-  beforeSequence: Count.nullable().default(null),
-});
+export const ListChangeSetsInputSchema = z
+  .strictObject({
+    taskId: IdentifierSchema,
+    messageIds: z.array(IdentifierSchema).min(1).max(CHANGE_REVIEW_LIMITS.sets).optional(),
+    /** Reopen a previously displayed comparison after its conversation has advanced. */
+    range: z.strictObject({ base: Hash, end: Hash }).optional(),
+    limit: z.number().int().min(1).max(CHANGE_REVIEW_LIMITS.sets).default(10),
+    /** Cursor: return change sets with a strictly smaller sequence. */
+    beforeSequence: Count.nullable().default(null),
+  })
+  .refine((input) => !(input.range && input.messageIds), 'Choose a range or message ids');
 export type ListChangeSetsInput = z.infer<typeof ListChangeSetsInputSchema>;
 
 export const ListChangeSetsViewSchema = z.strictObject({

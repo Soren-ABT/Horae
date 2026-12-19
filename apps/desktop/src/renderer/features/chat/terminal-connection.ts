@@ -1,13 +1,19 @@
+import { t } from '../../i18n.js';
 import type { Terminal } from '@xterm/xterm';
 import type { TerminalSessionView } from '../../../../../../packages/contracts/src/terminal-session.js';
 
 // A tab can be reopened while its previous OPEN or CLOSE is still in flight.
 let previousClose: Promise<void> = Promise.resolve();
 
+export interface TerminalNotice {
+  message: string;
+  stopped: boolean;
+}
+
 export function connectTerminal(
   taskId: string,
   terminal: Terminal,
-  stopped: (message: string) => void,
+  notify: (notice: TerminalNotice) => void,
 ) {
   let disposed = false;
   let ended = false;
@@ -19,12 +25,21 @@ export function connectTerminal(
     if (disposed || ended) return;
     ended = true;
     terminal.options.disableStdin = true;
-    stopped(message);
+    notify({ message, stopped: true });
   };
   const failed = (error: unknown) =>
-    finish(error instanceof Error ? error.message : '无法连接到本机终端。');
+    finish(error instanceof Error ? error.message : t('无法连接到本机终端。'));
 
   const receive = async (first: TerminalSessionView | null) => {
+    if (!disposed && !ended && first?.unavailablePrimaryRoot) {
+      notify({
+        message: t('主要文件夹 {folder} 不可用，终端已在 {root} 打开。', {
+          folder: first.unavailablePrimaryRoot,
+          root: first.rootPath,
+        }),
+        stopped: false,
+      });
+    }
     let view = first;
     let after = 0;
     while (!disposed && !ended && view && view.sessionId === first?.sessionId) {
@@ -33,13 +48,17 @@ export function connectTerminal(
       if (output) await new Promise<void>((done) => terminal.write(output, done));
       after = view.outputEnd;
       if (view.state !== 'RUNNING') {
-        finish(view.exitCode === null ? '终端已退出。' : `终端已退出（退出码 ${view.exitCode}）。`);
+        finish(
+          view.exitCode === null
+            ? t('终端已退出。')
+            : t('终端已退出（退出码 {code}）。', { code: view.exitCode }),
+        );
         return;
       }
       if (disposed) return;
       view = await request({ action: 'READ', taskId, after, waitMs: 2_000 });
     }
-    finish('终端连接已关闭。');
+    finish(t('终端连接已关闭。'));
   };
   void opened.then(receive).catch(failed);
 

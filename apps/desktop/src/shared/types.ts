@@ -98,6 +98,10 @@ import type {
 } from '../../../../packages/contracts/src/message-search.js';
 import type { z } from 'zod';
 import type {
+  DesktopGoalCommand,
+  SessionGoal,
+} from '../../../../packages/contracts/src/session-goal.js';
+import type {
   SettingsPatch,
   SettingsResetResult,
   SettingsSnapshot,
@@ -118,6 +122,8 @@ import type {
 } from '../../../../packages/contracts/src/knowledge-library.js';
 import type {
   GetUserApprovalsInputSchema,
+  GetApprovalEditPreviewInputSchema,
+  ApprovalEditPreview,
   ConfigureUserApprovalInputSchema,
   DecideUserApprovalInputSchema,
   UserApprovalView,
@@ -133,7 +139,6 @@ import type {
   GetUserReasoningInputSchema,
   ListUserReasoningInputSchema,
   ControlUserReasoningInputSchema,
-  CheckUserReasoningInputSchema,
   HandoffUserReasoningInputSchema,
   AdoptUserReasoningInputSchema,
   UserReasoningView,
@@ -179,8 +184,6 @@ import type {
 import type {
   CreateUserTaskInput,
   MigrateUserTaskInputSchema,
-  ConfigureUserCollaborationInputSchema,
-  DisableUserCollaborationInputSchema,
   GetUserCollaborationStagesInputSchema,
   UserCollaborationStagesPage,
   UserTaskView,
@@ -189,13 +192,14 @@ import type {
   SubmitUserMessageInputSchema,
   StopUserTaskInputSchema,
   GetUserInboxInputSchema,
+  EditUserInboxQueueInputSchema,
   GetUserSubmissionInputSchema,
   ApplyUserInboxInputSchema,
   UserSubmissionResult,
   UserInboxPage,
+  UserInboxQueueView,
   PauseUserTaskInputSchema,
   ResumeUserTaskInputSchema,
-  ReviewUserTaskInputSchema,
   GetUserTaskInputSchema,
   GetProjectSnapshotInputSchema,
   BindUserProjectInputSchema,
@@ -293,6 +297,7 @@ import type {
   NetFetchRecord,
   UserNetworkView,
 } from '../../../../packages/contracts/src/net.js';
+import type { ConfigureWebSearch, WebSearchSettings } from '../../../../packages/contracts/src/web-search.js';
 import type { ProjectSnapshotSummary } from '../../../../packages/contracts/src/project.js';
 import type {
   AssistantPreviewPage,
@@ -324,7 +329,12 @@ export type DesktopForkResult =
       code: 'VERSION_CONFLICT' | 'FORK_BOUNDARY_INVALID' | 'FORK_HISTORY_LIMIT';
     };
 
-export interface DesktopApi extends DesktopReadApi {
+export interface DesktopApi extends DesktopReadApi, Pick<import('../../../../packages/control/src/integration-controller.js').IntegrationController,'agentMd'|'paperCards'|'paperCardHeaders'|'savePaper'|'mcpServers'|'saveMcpServer'|'disableMcpServer'|'refreshMcpServer'|'authorizeMcpServer'|'mcpAuthorization'|'mcpTaskGrants'|'changeMcpGrant'> {
+  globalMemory: import('../../../../packages/control/src/integration-controller.js').IntegrationController['globalMemory'];
+  contextSummary: import('../../../../packages/control/src/integration-controller.js').IntegrationController['contextSummary'];
+  documentWorkbench(input:import('./document-workbench.js').DocumentCommand):Promise<import('./document-workbench.js').DocumentReply>;
+  checkPaper:import('../../../../packages/control/src/integration-controller.js').IntegrationController['checkPaper'];
+  attachPaperPdf(input:import('../../../../packages/contracts/src/paper-search.js').SavePaper):Promise<import('../../../../packages/contracts/src/paper-search.js').PaperReceipt|null>;
   controlTaskArchitecture(
     input: z.input<typeof RuntimeArchitectureControlSchema>,
   ): Promise<TaskView>;
@@ -363,7 +373,7 @@ export interface DesktopApi extends DesktopReadApi {
   testModelEntry(input: z.input<typeof TestModelEntryInputSchema>): Promise<ModelEntryProbeResult>;
   cancelModelEntryTest(input: z.input<typeof TestModelEntryInputSchema>): Promise<null>;
   prepareAttachments(
-    input: z.input<typeof PrepareAttachmentsInputSchema>,
+    input: z.input<typeof PrepareAttachmentsInputSchema> & { source?: 'drop' },
   ): Promise<AttachmentPreparation | null>;
   prepareRegisteredAttachments(
     input: z.input<typeof PrepareRegisteredAttachmentsInputSchema>,
@@ -442,9 +452,6 @@ export interface DesktopApi extends DesktopReadApi {
   controlUserReasoning(
     input: z.input<typeof ControlUserReasoningInputSchema>,
   ): Promise<UserReasoningView>;
-  checkUserReasoning(
-    input: z.input<typeof CheckUserReasoningInputSchema>,
-  ): Promise<UserReasoningView>;
   handoffUserReasoning(
     input: z.input<typeof HandoffUserReasoningInputSchema>,
   ): Promise<UserReasoningView>;
@@ -468,6 +475,7 @@ export interface DesktopApi extends DesktopReadApi {
     input: z.input<typeof QueryProjectFileNamesInputSchema>,
   ): Promise<ProjectFileNamesPage>;
   getUserApprovals(input: z.input<typeof GetUserApprovalsInputSchema>): Promise<UserApprovalView>;
+  getApprovalEditPreview(input: z.input<typeof GetApprovalEditPreviewInputSchema>): Promise<ApprovalEditPreview>;
   queryUserMessages(
     input: z.input<typeof QueryUserMessagesInputSchema>,
   ): Promise<UserMessageSearchPage>;
@@ -600,6 +608,8 @@ export interface DesktopApi extends DesktopReadApi {
   jobTail(input: z.input<typeof TailBackgroundJobInputSchema>): Promise<BackgroundJobTail>;
   pickHostExecRoot(): Promise<string | null>;
   enableUserNetwork(input: z.input<typeof EnableNetworkInputSchema>): Promise<UserNetworkView>;
+  getWebSearchSettings(): Promise<WebSearchSettings>;
+  configureWebSearch(input: ConfigureWebSearch): Promise<WebSearchSettings>;
   revokeUserNetwork(input: z.input<typeof RevokeNetworkInputSchema>): Promise<UserNetworkView>;
   getUserNetwork(input: z.input<typeof GetNetworkInputSchema>): Promise<UserNetworkView>;
   startNetFetch(input: z.input<typeof RunNetFetchInputSchema>): Promise<NetFetchRecord>;
@@ -640,12 +650,6 @@ export interface DesktopApi extends DesktopReadApi {
   createUserTask(input: CreateUserTaskInput): Promise<TaskView>;
   forkUserTask(input: ForkUserTaskInput): Promise<DesktopForkResult>;
   migrateUserTask(input: z.input<typeof MigrateUserTaskInputSchema>): Promise<TaskView>;
-  configureUserCollaboration(
-    input: z.input<typeof ConfigureUserCollaborationInputSchema>,
-  ): Promise<TaskView>;
-  disableUserCollaboration(
-    input: z.input<typeof DisableUserCollaborationInputSchema>,
-  ): Promise<TaskView>;
   getUserTask(input: z.input<typeof GetUserTaskInputSchema>): Promise<UserTaskView | null>;
   readAssistantPreview(input: ReadAssistantPreview): Promise<AssistantPreviewPage | null>;
   exportTaskDiagnostics(input: TaskDiagnosticsInput): Promise<{ path: string } | null>;
@@ -662,6 +666,8 @@ export interface DesktopApi extends DesktopReadApi {
   ): Promise<UserSubmissionResult>;
   stopUserTask(input: z.input<typeof StopUserTaskInputSchema>): Promise<TaskView>;
   getUserInbox(input: z.input<typeof GetUserInboxInputSchema>): Promise<UserInboxPage>;
+  sessionGoal(input: DesktopGoalCommand): Promise<SessionGoal | null>;
+  editUserInboxQueue(input: z.input<typeof EditUserInboxQueueInputSchema>): Promise<UserInboxQueueView>;
   getUserSubmission(
     input: z.input<typeof GetUserSubmissionInputSchema>,
   ): Promise<UserSubmissionResult | null>;
@@ -681,7 +687,6 @@ export interface DesktopApi extends DesktopReadApi {
     input: z.input<typeof SelectHarnessPolicySchema>,
   ): Promise<RuntimeLearningView>;
   selectCandidate(input: z.input<typeof SelectCandidateSchema>): Promise<TaskView>;
-  reviewUserTask(input: z.input<typeof ReviewUserTaskInputSchema>): Promise<TaskView>;
   reconcileUserTask(input: { taskId: string }): Promise<TaskView>;
   createModelTask(input: CreateModelTaskInput): Promise<TaskView>;
   getModelTaskPlan(taskId: string): Promise<ModelTaskPlan | null>;

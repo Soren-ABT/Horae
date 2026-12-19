@@ -96,7 +96,7 @@ it('joins the request, admission, bound trigger and unit, even after the unit st
     }),
   );
   expect(html).toContain('已停止，未生成报告');
-  expect(html).toContain('请求原文');
+  expect(html).not.toContain('请求原文');
   expect(html).not.toContain('chat-message-actions');
   const footer = renderToStaticMarkup(
     createElement(CurrentReasoningStatus, {

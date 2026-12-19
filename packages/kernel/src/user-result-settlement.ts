@@ -1,11 +1,7 @@
+import { checkFileDelivery } from './file-delivery.js';
 import { CoordinationValidationAuthority } from './coordination-validation.js';
 import { isReportWork } from './report-work-message.js';
-import { mixedIssuedDialogueText } from './native-dialogue-text.js';
-import {
-  attributionOfferCurrent,
-  correctAttribution,
-  unsupportedIssuedAttribution,
-} from './native-dialogue-attribution.js';
+import { resultMessage } from './user-result-message.js';
 import { WorkPlanAuthority } from './work-plan.js';
 import { pendingArchitectureSwitch } from './runtime-switch.js';
 
@@ -27,14 +23,16 @@ import {
 } from './reasoning-dialogue-reports.js';
 import { remainingReasoningSteps } from '../../contracts/src/reasoning-run-allowance.js';
 
+import { planToolRecovery } from './tool-recovery.js';
 import { parseEnvelope, type ParseLevel } from './proposal-parse.js';
+import { isTextToolEnvelope } from './text-tool-proposal.js';
 
 import { ContextReadingAuthority } from './context-reading.js';
 import { recordConsumerInputExposure } from './directed-dialogue-consumer-input.js';
 
 import { rootProposalHash } from './reasoning-auto.js';
 
-import { HoraeError, type Task } from '../../contracts/src/index.js';
+import { HoraeError, type ModelExecutionRecord, type Task } from '../../contracts/src/index.js';
 
 import { ArtifactStore, type Store } from '../../storage/src/index.js';
 
@@ -47,9 +45,33 @@ import {
 
 import { applyResultRecall, validResultRecall } from './user-result-recall.js';
 import { settleGoalProgress } from './session-goal-accounting.js';
-import { taskLedgerBudget } from './task-read-ledger.js';
 
 import type { UserResultContext, UserResultPort, ModelResultFacts } from './user-result-types.js';
+
+function settlementProposal(candidate: string) {
+  const outcome = parseEnvelope(candidate, (value) => {
+    const checked = WorkProposalSchema.safeParse(value);
+    if (
+      checked.success ||
+      !value ||
+      typeof value !== 'object' ||
+      !('kind' in value) ||
+      value.kind !== 'candidate' ||
+      !('dialogueUse' in value)
+    )
+      return checked;
+    const { dialogueUse: _receipt, ...answer } = value;
+    return WorkProposalSchema.safeParse(answer);
+  });
+  // Examples nested in a JSON document are content, and an embedded tool has no dispatch authority.
+  if (
+    outcome.level === 'embedded' &&
+    (outcome.value?.kind === 'tool' || candidate.trimStart().startsWith('{'))
+  )
+    return { level: outcome.level, proposal: null };
+  return { level: outcome.level, proposal: outcome.value ?? null };
+}
+
 /** Settles a model turn within the caller's existing authority transaction. */
 export class UserResultSettlement {
   constructor(
@@ -91,29 +113,10 @@ export class UserResultSettlement {
     }
     if (this.reasoningGuard(ctx)) return;
     const report = !turn.reasoning && issuedDirectedReport(this.store, taskId, turn.id);
-    const completedReportReply =
-      facts.reason === 'complete' ||
-      (facts.reason === 'tool_calls' &&
-        !!facts.nativeCompletionHash &&
-        parsed?.kind === 'candidate' &&
-        !!parsed.dialogueUse);
-    const truncatedReport =
-      turn.dialogueReportWorkUnitId &&
-      facts.reason === 'truncated' &&
-      !facts.nativeCompletionHash &&
-      operation.status === 'FAILED' &&
-      operation.effectOutcome === 'FAILED' &&
-      operation.actualCost !== null;
     if (
-      (report ||
-        turn.duringDialogue ||
-        turn.dialogueReportWorkUnitId ||
-        turn.legacyDialogueReportWorkUnitId) &&
       !messageId &&
-      facts.terminal &&
-      !facts.hasErrors &&
-      (truncatedReport || (completedReportReply && operation.status === 'SUCCEEDED')) &&
-      facts.billing.status !== 'UNKNOWN' &&
+      (ctx.staleReport || turn.duringDialogue) &&
+      operation.status !== 'UNKNOWN' &&
       task.stopReason !== 'UNKNOWN_EFFECT_OR_BILL' &&
       !this.host.costBoundViolated(task.id)
     ) {
@@ -122,45 +125,11 @@ export class UserResultSettlement {
         task.stopReason = run.reason = 'USER_PAUSED';
         task.status = 'READY';
       } else if (run.state === 'ACTIVE') {
-        task.status = 'READY';
-        task.stopReason = null;
-        const rejectedReceipt =
-          turn.dialogueReportWorkUnitId &&
-          (!parsed || parsed.kind === 'candidate') &&
-          (!report || !validDialogueUse(report, parsed));
-        const retryReport = truncatedReport || rejectedReceipt;
-        if (
-          retryReport &&
-          (!report ||
-            report.sourceRunId !== run.id ||
-            report.workUnitId !== turn.dialogueReportWorkUnitId)
-        ) {
-          this.stop(ctx, 'REASONING_SOURCE_CHANGED', 'READY');
-        } else if (retryReport && report) {
-          const directed = report.dialogue!.directed!;
-          const retryTurn = truncatedReport ? 'outputRetryTurnId' : 'receiptRetryTurnId';
-          if (remainingReasoningSteps(run) <= 0) this.stop(ctx, 'STEP_LIMIT', 'READY');
-          else if (taskLedgerBudget(this.store, task).available < operation.reserve)
-            this.stop(ctx, 'BUDGET_EXHAUSTED', 'BUDGET_EXHAUSTED');
-          else if (directed[retryTurn]) {
-            run.state = 'PAUSED';
-            task.stopReason = run.reason = truncatedReport
-              ? 'REASONING_REPORT_OUTPUT_LIMIT'
-              : 'REASONING_REPORT_RECEIPT_LIMIT';
-          } else {
-            directed[retryTurn] = turn.id;
-            report.revision++;
-            this.store.putRecord('reasoning-work-unit', report.workUnitId, report);
-            run.reason = truncatedReport
-              ? 'REASONING_REPORT_OUTPUT_RETRY'
-              : 'REASONING_REPORT_USE_REQUIRED';
-          }
-        } else {
-          run.reason = report
-            ? 'REASONING_REPORT_USE_REQUIRED'
-            : turn.dialogueReportWorkUnitId || turn.legacyDialogueReportWorkUnitId
-              ? 'REASONING_SOURCE_CHANGED'
-              : 'REASONING_DISCUSSION_PENDING';
+        if (ctx.staleReport) this.stop(ctx, 'REASONING_SOURCE_CHANGED', 'READY');
+        else {
+          run.reason = 'REASONING_DISCUSSION_PENDING';
+          task.status = 'READY';
+          task.stopReason = null;
           if (remainingReasoningSteps(run) <= 0) run.state = 'STOPPED';
         }
       }
@@ -185,23 +154,25 @@ export class UserResultSettlement {
       return;
     }
     this.settleDisposition(ctx, rejectedTool);
-    if (
-      report &&
-      run.reason === 'DELIVERED' &&
-      messageId &&
-      parsed?.kind === 'candidate' &&
-      parsed.dialogueUse
-    ) {
-      recordDialogueUse(this.store, report, turn.id, parsed.dialogueUse);
+    if (report && run.reason === 'DELIVERED' && messageId) {
+      const use =
+        parsed?.dialogueUse && validDialogueUse(report, parsed) ? parsed.dialogueUse : undefined;
+      recordDialogueUse(this.store, report, turn.id, use);
     }
-    settleGoalProgress(this.store, taskId, operationId, run, parsed?.goalProgress, messageId);
+    if (!ctx.fileCheck)
+      settleGoalProgress(this.store, taskId, operationId, run, parsed?.goalProgress, messageId);
     this.store.putRecord('user-run', run.id, run);
     this.store.putRecord('user-state', taskId, state);
     this.host.save(task, 'UserProposalRecorded', {
       turnId: turn.id,
       operationId,
       messageId,
-      kind: parsed?.kind ?? (degraded ? 'answer' : 'invalid'),
+      kind: ctx.fileCheck?.ask
+        ? 'needs_input'
+        : ctx.fileCheck
+          ? 'invalid'
+          : (parsed?.kind ?? (degraded ? 'answer' : 'invalid')),
+      ...(ctx.fileCheck && { fileDelivery: ctx.fileCheck.retry ? 'RECHECK' : 'UNVERIFIED' }),
       parseLevel,
       runState: run.state,
     });
@@ -218,12 +189,11 @@ export class UserResultSettlement {
     let proposal: WorkProposal | null = null;
     let parseLevel: ParseLevel = 'failed';
     if (facts.candidateArtifactHash) {
-      const outcome = parseEnvelope(
+      const outcome = settlementProposal(
         this.artifacts.read(facts.candidateArtifactHash).toString('utf8'),
-        (value) => WorkProposalSchema.safeParse(value),
       );
       parseLevel = outcome.level;
-      proposal = outcome.ok ? (outcome.value ?? null) : null;
+      proposal = outcome.proposal;
     }
     const valid =
       proposal !== null &&
@@ -231,35 +201,32 @@ export class UserResultSettlement {
       !facts.hasErrors &&
       (facts.reason === 'complete' ||
         (!!facts.nativeCompletionHash && ['tool_calls', 'continuation'].includes(facts.reason)));
-    const parsed = valid ? proposal : null;
+    const parsed = valid && proposal?.kind !== 'review' ? proposal : null;
     turn.proposalKind = parsed?.kind ?? null;
     this.store.putRecord('user-turn', turn.id, turn);
     const responseText =
       parsed?.message ??
+      (valid && proposal?.kind === 'review' ? proposal.message : undefined) ??
       (facts.responseArtifactHash
         ? this.artifacts.read(facts.responseArtifactHash).toString('utf8')
         : '');
-    const completeNativeText =
-      !!facts.nativeCompletionHash &&
+    const toolProtocolError =
+      facts.toolProtocolError === true ||
+      (!parsed &&
+        !facts.nativeCompletionHash &&
+        facts.terminal &&
+        !facts.hasErrors &&
+        facts.reason === 'complete' &&
+        isTextToolEnvelope(responseText) &&
+        !this.store.getRecord<ModelExecutionRecord>('model-execution', operationId)?.request
+          .native);
+    const degraded =
+      !parsed &&
+      !toolProtocolError &&
       facts.terminal &&
       !facts.hasErrors &&
-      facts.reason === 'complete';
-    const mixedDialogueRequest =
-      !parsed &&
-      completeNativeText &&
-      !turn.reasoning &&
-      !turn.reasoningAdvisory &&
-      !turn.collaboration &&
-      mixedIssuedDialogueText(this.artifacts, turn, responseText);
-    const unsupportedAttribution =
-      (!parsed || (parsed.kind === 'candidate' && !parsed.dialogueUse)) &&
-      completeNativeText &&
-      unsupportedIssuedAttribution(this.store, this.artifacts, turn, responseText, (offer) =>
-        attributionOfferCurrent(this.host, taskId, offer),
-      );
-    const degraded =
-      !parsed && !mixedDialogueRequest && !unsupportedAttribution && responseText.trim().length > 0;
-    let messageId: string | null = null;
+      facts.reason === 'complete' &&
+      responseText.trim().length > 0;
     const report = !turn.reasoning && issuedDirectedReport(this.store, taskId, turn.id);
     if (report && !this.host.reasonings().reportStillCurrent(task, report)) {
       report.state = 'STALE';
@@ -290,41 +257,27 @@ export class UserResultSettlement {
     )
       recordConsumerInputExposure(this.store, this.artifacts, report, turn);
     const omitMessage =
-      facts.paymentRequired ||
-      mixedDialogueRequest ||
-      unsupportedAttribution ||
       staleReport ||
-      ((!parsed || parsed.kind === 'candidate') &&
-        (turn.duringDialogue || (report && !validDialogueUse(report, parsed))));
-    if (!omitMessage && state.nextMessageSequence <= USER_TASK_LIMITS.messages) {
-      const text = responseText === '' ? '本轮没有收到可用的模型回复。' : responseText;
-      const artifact = this.artifacts.put(text);
-      const message: UserMessageRecord = {
-        ...(parsed && isReportWork(parsed.kind, turn) ? { internal: true } : {}),
-        ...(turn.reasoning
-          ? { reasoningWorkUnitId: turn.reasoning!.workUnitId }
-          : turn.reasoningAdvisory?.consumer?.scopeId &&
-              turn.reasoningAdvisory.consumer.scopeId !== 'root'
-            ? { reasoningWorkUnitId: turn.reasoningAdvisory.workUnitId }
-            : {}),
-        id: randomUUID(),
-        taskId,
-        sequence: state.nextMessageSequence++,
-        role: 'assistant',
-        inputVersion: turn.inputVersion,
-        contractVersion: turn.contractVersion,
-        artifactHash: artifact.hash,
-        operationId,
-        turnId: turn.id,
-        kind:
-          parsed?.kind === 'candidate'
-            ? 'answer'
-            : (parsed?.kind ?? (degraded ? 'answer' : 'invalid')),
-      };
-      this.store.putRecord('user-message', message.id, message);
-      messageId = message.id;
-    }
-    return {
+      (!!turn.duringDialogue &&
+        (!parsed || parsed.kind === 'candidate') &&
+        facts.reason === 'complete');
+    const canRecord = !omitMessage && state.nextMessageSequence <= USER_TASK_LIMITS.messages;
+    const recovery =
+      canRecord &&
+      state.nextMessageSequence < USER_TASK_LIMITS.messages &&
+      !parsed &&
+      !report &&
+      state.runId === run.id
+        ? planToolRecovery(this.store, this.host, {
+            task,
+            turn,
+            run,
+            facts,
+            responseText,
+            toolProtocolError,
+          })
+        : undefined;
+    const result: UserResultContext = {
       taskId,
       operationId,
       facts,
@@ -336,19 +289,53 @@ export class UserResultSettlement {
       parseLevel,
       responseText,
       degraded,
-      mixedDialogueRequest,
-      unsupportedAttribution,
-      messageId,
+      toolProtocolError,
+      ...(recovery && { recovery }),
+      staleReport: !!staleReport,
+      messageId: null,
     };
+    if (canRecord) {
+      if (!report && state.nextMessageSequence < USER_TASK_LIMITS.messages) {
+        const check = checkFileDelivery(this.store, this.artifacts, this.host, result);
+        if (check) result.fileCheck = check;
+      }
+      result.messageId = this.recordMessage(result);
+    }
+    return result;
+  }
+  private recordMessage(ctx: UserResultContext): string {
+    const { taskId, operationId, state, turn, parsed, degraded } = ctx;
+    const artifact = this.artifacts.put(resultMessage(ctx, this.host, this.store, this.artifacts));
+    const message: UserMessageRecord = {
+      ...(parsed && isReportWork(parsed.kind, turn) ? { internal: true } : {}),
+      ...(turn.reasoning
+        ? { reasoningWorkUnitId: turn.reasoning.workUnitId }
+        : turn.reasoningAdvisory?.consumer?.scopeId &&
+            turn.reasoningAdvisory.consumer.scopeId !== 'root'
+          ? { reasoningWorkUnitId: turn.reasoningAdvisory.workUnitId }
+          : {}),
+      id: randomUUID(),
+      taskId,
+      sequence: state.nextMessageSequence++,
+      role: 'assistant',
+      inputVersion: turn.inputVersion,
+      contractVersion: turn.contractVersion,
+      artifactHash: artifact.hash,
+      operationId,
+      turnId: turn.id,
+      kind: ctx.fileCheck
+        ? ctx.fileCheck.ask
+          ? 'needs_input'
+          : 'invalid'
+        : parsed?.kind === 'candidate' || ctx.recovery === 'answer'
+          ? 'answer'
+          : (parsed?.kind ?? (degraded ? 'answer' : 'invalid')),
+    };
+    this.store.putRecord('user-message', message.id, message);
+    return message.id;
   }
   private reasoningGuard(ctx: UserResultContext): boolean {
     const { taskId, operationId, facts, task, state, turn, run, parsed } = ctx;
-    if (ctx.unsupportedAttribution) {
-      correctAttribution(ctx, this.store, this.host, (reason, status) =>
-        this.stop(ctx, reason, status),
-      );
-      return true;
-    }
     if (turn.reasoningAdvisory?.consumer && turn.reasoningAdvisory.consumer.scopeId !== 'root') {
       const authority = this.host.reasonings(),
         auto = authority.auto();
@@ -537,20 +524,50 @@ export class UserResultSettlement {
     } = ctx;
     if (
       this.host.op(taskId, operationId).status === 'UNKNOWN' ||
-      (!messageId &&
-        turn.dialogueReportWorkUnitId &&
-        task.stopReason === 'UNKNOWN_EFFECT_OR_BILL') ||
-      (ctx.mixedDialogueRequest &&
-        (facts.billing.status === 'UNKNOWN' || task.stopReason === 'UNKNOWN_EFFECT_OR_BILL'))
+      task.stopReason === 'UNKNOWN_EFFECT_OR_BILL'
     )
       this.stop(ctx, 'UNKNOWN_EFFECT_OR_BILL', 'BLOCKED');
     else if (this.host.costBoundViolated(taskId)) this.stop(ctx, 'COST_BOUND_EXCEEDED', 'BLOCKED');
-    else if (ctx.mixedDialogueRequest) {
-      if (run.state === 'ACTIVE' || run.state === 'PAUSING') {
-        run.reason = run.state === 'PAUSING' ? 'USER_PAUSED' : 'REASONING_DIALOGUE_REQUEST_IN_TEXT';
+    else if (facts.requestRejected) this.stop(ctx, 'MODEL_REQUEST_REJECTED', 'READY');
+    else if (ctx.fileCheck?.ask) {
+      const zh = ctx.fileCheck.ask === 'zh';
+      this.store.putRecord('user-question', taskId, {
+        taskId,
+        questionId: turn.id,
+        createdAt: new Date().toISOString(),
+        question: {
+          prompt: ctx.fileCheck.notice,
+          multiSelect: false,
+          allowCustom: false,
+          options: [
+            { id: 'workspace_access', label: zh ? '检查项目权限' : 'Review project access' },
+            { id: 'keep_read_only', label: zh ? '保持只读' : 'Keep read-only' },
+          ],
+        },
+      });
+      this.stop(ctx, 'NEEDS_INPUT', 'READY');
+    } else if (ctx.fileCheck && !ctx.fileCheck.retry)
+      this.stop(ctx, 'FILE_DELIVERY_UNVERIFIED', 'READY');
+    else if ((ctx.recovery || ctx.fileCheck?.retry) && !rejectedTool) {
+      task.status = 'READY';
+      task.stopReason = run.reason = null;
+    } else if (
+      ctx.toolProtocolError ||
+      (facts.terminal && !facts.hasErrors && ['truncated', 'refusal'].includes(facts.reason))
+    ) {
+      if (run.state === 'PAUSING') {
         run.state = 'PAUSED';
+        task.stopReason = run.reason = 'USER_PAUSED';
         task.status = 'READY';
-        task.stopReason = run.reason;
+      } else {
+        const reason = ctx.toolProtocolError
+          ? 'MODEL_TOOL_PROTOCOL_ERROR'
+          : facts.contextWindowExceeded
+            ? 'MODEL_CONTEXT_WINDOW_EXCEEDED'
+            : facts.reason === 'truncated'
+              ? 'MODEL_OUTPUT_TRUNCATED'
+              : 'MODEL_REFUSAL';
+        this.stop(ctx, reason, 'READY');
       }
     } else if (!messageId && (!parsed || parsed.kind === 'candidate'))
       this.stop(ctx, 'INVALID_PROPOSAL', 'BLOCKED');
@@ -616,26 +633,14 @@ export class UserResultSettlement {
         workspaceRevisionHash: this.host.workspace(taskId)?.revisionHash ?? null,
         dossierRef: parsed.researchDossierRef ?? null,
       });
-    const collaborationOutcome = this.host.collaborationProposal(
-      task,
-      turn,
-      parsed,
-      facts.candidateArtifactHash!,
-    );
-    if (turn.collaboration?.phase !== 'REVIEW') {
-      state.frontier = parsed.frontier;
-      state.frontierSourceMessageId = messageId;
-      task.frontier = parsed.frontier;
-    }
-    if (collaborationOutcome === 'CONTINUE') state.candidate = null;
+    state.frontier = parsed.frontier;
+    state.frontierSourceMessageId = messageId;
+    task.frontier = parsed.frontier;
+
     const invalidRecall = !applyResultRecall(this.store, this.host, ctx);
-    this.disposition(ctx, collaborationOutcome, invalidRecall);
+    this.disposition(ctx, invalidRecall);
   }
-  private disposition(
-    ctx: UserResultContext,
-    collaborationOutcome: 'CONTINUE' | 'COMPLETE' | 'ERROR' | null,
-    invalidRecall: boolean,
-  ) {
+  private disposition(ctx: UserResultContext, invalidRecall: boolean) {
     const { taskId, operationId, facts, task, state, turn, run } = ctx;
     const parsed = ctx.parsed!;
     if (invalidRecall) this.stop(ctx, 'CONTEXT_REFERENCE_INVALID', 'BLOCKED');
@@ -696,9 +701,7 @@ export class UserResultSettlement {
           'BLOCKED',
         );
       }
-    } else if (collaborationOutcome === 'ERROR')
-      this.stop(ctx, 'COLLABORATION_PROTOCOL_ERROR', 'BLOCKED');
-    else if (parsed.kind === 'candidate' && this.host.clusters().unresolved(taskId).length) {
+    } else if (parsed.kind === 'candidate' && this.host.clusters().unresolved(taskId).length) {
       state.candidate = null;
       task.status = 'READY';
       task.stopReason = 'CLUSTER_INTEGRATION_REQUIRED';
@@ -714,7 +717,6 @@ export class UserResultSettlement {
       task.stopReason = 'INTEGRATION_VALIDATION_REQUIRED';
     } else if (
       parsed.kind === 'candidate' &&
-      collaborationOutcome !== 'CONTINUE' &&
       new WorkPlanAuthority(this.store, this.artifacts).deliveryGaps(task).length
     ) {
       state.candidate = null;
@@ -722,7 +724,6 @@ export class UserResultSettlement {
       task.stopReason = 'ROOT_OBLIGATION_UNCLOSED';
     } else if (
       parsed.kind === 'candidate' &&
-      collaborationOutcome !== 'CONTINUE' &&
       new CoordinationValidationAuthority(this.store, this.artifacts).checks(
         task,
         new CandidateAuthority(this.store, this.artifacts)
@@ -733,7 +734,7 @@ export class UserResultSettlement {
       state.candidate = null;
       task.status = 'READY';
       task.stopReason = 'COMPOSITION_VALIDATION_REQUIRED';
-    } else if (parsed.kind === 'candidate' && collaborationOutcome !== 'CONTINUE') {
+    } else if (parsed.kind === 'candidate') {
       /*
        * A delivered result ends the turn; nothing waits for a person.
        *

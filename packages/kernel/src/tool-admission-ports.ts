@@ -119,7 +119,7 @@ export interface ToolAdmissionHost {
   ):
     | { status: 'ALLOW'; bypassed: boolean }
     | { status: 'WAIT'; approvalId: string }
-    | { status: 'DENY'; code: string };
+    | { status: 'DENY'; code: string; feedback?: string };
   pauseForApproval(
     task: Task,
     request: UserToolRequest,

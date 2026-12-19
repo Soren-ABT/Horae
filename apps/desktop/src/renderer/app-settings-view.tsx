@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import {
   createAppSettingsRouteCommands,
   createModelSettingsContentCommands,
@@ -6,6 +7,7 @@ import type { AppController } from './app.js';
 import { KnowledgeLibrary } from './features/library/knowledge-library.js';
 import { ScheduledView } from './features/scheduled/scheduled-tasks.js';
 import { ReasoningSettings } from './features/settings/reasoning.js';
+import { GlobalMemorySettings } from './features/settings/global-memory.js';
 import { ModelResourceSettings } from './model-resources.js';
 import { ModelTaskForm } from './model-task.js';
 import { PersonalSettings } from './profile.js';
@@ -20,6 +22,7 @@ type ModelSettingsContentProps = {
   snapshot: AppController['snapshot'];
   perform: AppController['perform'];
   openSettings: AppController['openSettings'];
+  closeSettings: AppController['closeSettings'];
   resources: AppController['resources'];
   setResources: AppController['setResources'];
 };
@@ -30,11 +33,18 @@ export function ModelSettingsContent(props: ModelSettingsContentProps) {
   if (!resources) return null;
   return (
     <>
-      {/*
-       * Run presets are the frozen configurations a task starts from.
-       * The component existed with no mount point, so the page only ever
-       * showed role pools — the presets themselves were unreachable.
-       */}
+      <ModelResourceSettings
+        key={props.settingsSection}
+        catalog={resources}
+        onDone={props.closeSettings}
+        section={props.settingsSection === 'models' ? 'connections' : 'pools'}
+        enabled={props.snapshot?.capabilities.credentials ?? false}
+        onChange={(next) =>
+          props.setResources((current) =>
+            current && current.revision > next.revision ? current : next,
+          )
+        }
+      />
       {props.settingsSection === 'presets' && (
         <RunPresetSettings
           navigation={props.navigation}
@@ -47,17 +57,6 @@ export function ModelSettingsContent(props: ModelSettingsContentProps) {
           onConnections={() => props.openSettings('models')}
         />
       )}
-      <ModelResourceSettings
-        key={props.settingsSection}
-        catalog={resources}
-        section={props.settingsSection === 'models' ? 'connections' : 'pools'}
-        enabled={props.snapshot?.capabilities.credentials ?? false}
-        onChange={(next) =>
-          props.setResources((current) =>
-            current && current.revision > next.revision ? current : next,
-          )
-        }
-      />
     </>
   );
 }
@@ -72,6 +71,7 @@ type ModelSettingsRouteProps = {
   snapshot: AppController['snapshot'];
   perform: AppController['perform'];
   openSettings: AppController['openSettings'];
+  closeSettings: AppController['closeSettings'];
   setResources: AppController['setResources'];
   displayName: AppController['displayName'];
   setDisplayName: AppController['setDisplayName'];
@@ -80,13 +80,17 @@ type ModelSettingsRouteProps = {
 export function ModelSettingsRoute(props: ModelSettingsRouteProps) {
   const { resources } = props;
   if (props.settingsSection === 'reasoning') return <ReasoningSettings {...props} />;
+  if (props.settingsSection === 'globalMemory') {
+    const taskId = props.userTask?.view.task.id === props.selected ? props.selected : null;
+    return <GlobalMemorySettings key={taskId ?? 'default'} taskId={taskId ?? null} />;
+  }
   return (
     <>
       {props.settingsSection === 'presets' || props.settingsSection === 'models' ? (
         resources ? (
           <ModelSettingsContent {...props} />
         ) : (
-          <p className="form-note">读取模型资源…</p>
+          <p className="form-note">{t("读取模型资源…")}</p>
         )
       ) : (
         <>

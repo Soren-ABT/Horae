@@ -1,4 +1,6 @@
 import { userReadActions } from './user-task-read-actions.js';
+import { McpTaskGrants } from './mcp-task-grants.js';
+import { approvalEditPreview } from './approval-edit-preview.js';
 import {
   pendingRuntimeSwitchTaskIds,
   tasksWithLegacyReviewGate,
@@ -8,9 +10,12 @@ import {
   defaultConversationTitle,
   presentUserMessages,
   presentTaskTools,
+  presentPaperSearchTurns,
+  presentResearchAccess,
   presentInstructionManifest,
   userReadArtifacts,
 } from './user-task-read-presentation.js';
+import { HistoricalToolOutcome } from './historical-tool-outcome.js';
 import { UserWorkspaceEnableAuthority } from './user-workspace-enable.js';
 import { ModelPreparation } from './model-preparation.js';
 import { ModelResultSettlement } from './model-result-settlement.js';
@@ -24,10 +29,15 @@ import { ModelRequestPreparation } from './model-request-preparation.js';
 import { WorkspacePublicationAuthority } from './workspace-publication-authority.js';
 import { ScopedReasoningTurns } from './scoped-reasoning-turns.js';
 import { RootTurnContexts } from './root-turn-context.js';
-import { UserTurnAuthority } from './user-turn-authority.js';
+import { consumeRootRecall, UserTurnAuthority } from './user-turn-authority.js';
+import { globalMemoryCurrent, mayCarryGlobalMemory } from './global-memory-release.js';
 import { requireTaskRun } from './task-run-record.js';
 import { withDialogueMessageSources } from './reasoning-public-answer.js';
-import { publicMessagePage, recentTurnOperations } from './task-read-queries.js';
+import {
+  publicMessagePage,
+  publicMessageResults,
+  recentTurnOperations,
+} from './task-read-queries.js';
 import {
   selectedTaskLedger,
   taskHasUnresolvedOperation,
@@ -67,7 +77,6 @@ import {
   type TaskForkRecord,
 } from '../../contracts/src/task-branch.js';
 import { createReadOnlyBranch } from './task-branch.js';
-import { CoordinationValidationAuthority } from './coordination-validation.js';
 import { WorkPlanAuthority } from './work-plan.js';
 import {
   RuntimeSwitchAuthority,
@@ -91,7 +100,6 @@ import { ContextInspectionAuthority } from './context-inspection.js';
 import { ProcedureValidationAuthority } from './procedure-validation.js';
 import { MemoryMaintenanceAuthority } from './memory-maintenance.js';
 import { RuntimeControlCommandSchema } from '../../contracts/src/runtime.js';
-import { IntegrationAuthority } from './integration-state.js';
 import { TaskMemoryAuthority } from './context-runtime.js';
 import { ObjectAuthority } from './object-state.js';
 import { NativeSessionAuthority } from './native-session.js';
@@ -101,7 +109,11 @@ import { EvidenceViewAuthority } from './evidence-view-state.js';
 import { RuntimeAuthority } from './runtime-state.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { ModelResourceAuthority } from './model-resources.js';
-import { readBoundModelConnection } from './model-connection-binding.js';
+import {
+  chatModelAvailability,
+  forkChatModel,
+  readBoundModelConnection,
+} from './model-connection-binding.js';
 import { reserveGoalTokens } from './session-goal-accounting.js';
 import { ResourceQuotaAuthority } from './resource-quota.js';
 import { dirname } from 'node:path';
@@ -109,6 +121,8 @@ import { ExecutionAuthority } from './execution-state.js';
 import { HostExecAuthority } from './host-exec-state.js';
 import { readUserNetwork } from './net-operations.js';
 import * as networkState from './net-state.js';
+import { initialWebSearchHost } from './web-search-state.js';
+import type { WebSearchProvider } from '../../contracts/src/web-search.js';
 import {
   EnableNetworkInputSchema,
   GetNetworkInputSchema,
@@ -276,6 +290,7 @@ import {
   type RevertChangeSetView,
 } from '../../contracts/src/review.js';
 import { ChangeReviewAuthority } from './change-review-state.js';
+import { replyEditRevisions } from './reply-change-revisions.js';
 import { checkpointWorkspace, WorkspaceRewindAuthority } from './session-rewind.js';
 import type { SessionRewindResult } from '../../contracts/src/session-api.js';
 import { StorageUsageAuthority } from './storage-usage-state.js';
@@ -302,15 +317,9 @@ import { backendUsesLoopback, hasModelCredentials } from '../../contracts/src/mo
 import { createPriceProfile, estimateReservation } from '../../providers/src/billing.js';
 import { ArtifactStore, type Store } from '../../storage/src/index.js';
 import {
-  ConfigureUserCollaborationInputSchema,
-  DisableUserCollaborationInputSchema,
-  CollaborationPlanSchema,
   CollaborationSlotSchema,
   CollaborationModelInputSchema,
-  type CollaborationPlan,
   type CollaborationSlot,
-  type CollaborationTurn,
-  type UserCollaborationView,
   type UserCollaborationStagesPage,
 } from '../../contracts/src/collaboration.js';
 import {
@@ -318,13 +327,12 @@ import {
   type UserInboxYieldResult,
   type UserSubmissionResult,
   type UserInboxPage,
+  type UserInboxQueueView,
   CreateUserTaskInputSchema,
   GetUserTaskInputSchema,
   MigrateUserTaskInputSchema,
   UserTaskHandoffSchema,
   type UserTaskHandoff,
-  ReviewUserTaskInputSchema,
-  requiresWorkspaceReview,
   UserNextTurnInputSchema,
   USER_TASK_LIMITS,
   type HumanReviewReceipt,
@@ -361,6 +369,7 @@ import {
   type ProjectSnapshotPage,
 } from '../../contracts/src/user-task.js';
 import { buildUserContext } from './user-context.js';
+import { rootContextBudget } from './context-user-window.js';
 import { ProjectFileQueryAuthority } from './project-file-query.js';
 import type { ProjectFileNamesPage } from '../../contracts/src/project-file-query.js';
 import { loadProjectInstructions } from './project-instructions.js';
@@ -869,14 +878,18 @@ export class Engine {
       reasonings: () => this.reasonings(),
       research: () => this.research(),
       executions: () => this.executions(),
-      collaborationContext: (task) => this.collaborationContext(task),
+
       clusterContext: (id) => this.clusterContext(id),
       handoff: (id) => this.userHandoff(id),
       stages: (task) => stageHistory(this.store, task),
       stageRecall: (task, requests, stages) =>
         recallStagePages(this.store, this.artifacts, task, requests, stages),
       loadInstructions: (input) => loadProjectInstructions(this.artifacts, input),
-      messages: (id) => this.userMessages(id),
+      messages: (id) =>
+        new HistoricalToolOutcome(this.store, this.artifacts, id).context(
+          this.userMessages(id),
+          this.artifacts,
+        ),
       tools: (id) => this.toolRequests(id),
       disclosable: (task, request) => this.toolResultDisclosable(task, request),
       required: (task, request) => this.toolResultRequired(task, request),
@@ -912,8 +925,7 @@ export class Engine {
         this.nextScopedReasoning(task, run, state, parallel),
       reasonings: () => this.reasonings(),
       collaborationSlot: (task) => this.collaborationSlot(task),
-      collaboration: (id) => this.collaboration(id),
-      collaborationMarker: (task) => this.collaborationMarker(task),
+
       collaborationBudget: (task) => this.collaborationRequiredBudget(task),
       manageContext: (...args) =>
         new ContextManagementAuthority(this.store, this.artifacts).prepare(...args),
@@ -958,7 +970,7 @@ export class Engine {
   ):
     | { status: 'ALLOW'; bypassed: boolean }
     | { status: 'WAIT'; approvalId: string }
-    | { status: 'DENY'; code: string } {
+    | { status: 'DENY'; code: string; feedback?: string } {
     return this.toolApprovals().rootEffect(task, descriptor, action);
   }
 
@@ -979,7 +991,18 @@ export class Engine {
   }
 
   userApprovalList(raw: unknown) {
-    return this.approvals().list(raw);
+    return this.store.transaction(() => {
+      this.store.assertOwner(this.owner.id, this.owner.epoch, Date.now());
+      let wakeExpiredRunId: string | undefined;
+      const view = this.approvals().list(raw, (request) => {
+        if (this.resumeApprovalRoot(request) || this.clusters().approvalDecided(request))
+          wakeExpiredRunId = request.descriptor.runId;
+      });
+      return { ...view, ...(wakeExpiredRunId && { wakeExpiredRunId }) };
+    });
+  }
+  userApprovalEditPreview(raw: unknown) {
+    return approvalEditPreview(raw, this.approvals(), this.artifacts);
   }
   userApprovalConfigure(raw: unknown) {
     return this.userWrite(() => {
@@ -1000,10 +1023,9 @@ export class Engine {
         result = this.approvals().decide(input, reviewId);
       if (['APPROVED', 'DENIED', 'STALE'].includes(result.request.status)) {
         const resumed = this.resumeApprovalRoot(result.request);
-        this.clusters().approvalDecided(result.request);
+        const resumedScope = this.clusters().approvalDecided(result.request);
         if (
-          (result.request.status === 'DENIED' &&
-            (resumed || result.request.descriptor.scopeId !== 'root')) ||
+          (result.request.status === 'DENIED' && (resumed || resumedScope)) ||
           (result.request.status === 'STALE' && resumed)
         )
           result.resume = {
@@ -1139,6 +1161,10 @@ export class Engine {
         if (consumer.scopeId !== 'root')
           this.clusters().setReasoningWait(id, consumer, unitId, expectedUnitId, unresolvedReason);
       },
+      reasoningPool: (taskId) =>
+        new ModelResourceAuthority(this.store, this.artifacts)
+          .snapshot(taskId)
+          ?.pools.find((pool) => pool.role === 'REASONING'),
       poolSlot: (taskId, scopeId, workUnitId, modelId) => {
         const resources = new ModelResourceAuthority(this.store, this.artifacts),
           snapshot = resources.snapshot(taskId);
@@ -1153,24 +1179,12 @@ export class Engine {
       },
       freezeSlot: (raw) => this.clusterSlot(raw),
       tailCalls: (task) => {
-        const pair = this.collaboration(task.id),
-          s = pair?.state;
-        const paired =
-          pair && s
-            ? s.phase === 'SOLVE'
-              ? 1 + 2 * pair.rounds
-              : s.phase === 'REVIEW'
-                ? 2 * (pair.rounds - s.round) + 2
-                : s.phase === 'REVISE'
-                  ? 2 * (pair.rounds - s.round) + 1
-                  : 0
-            : 0;
         const p = this.clusters().plan(task.id),
           cluster =
             p?.state === 'ACTIVE' && p.contractVersion === task.contractVersion
               ? this.clusters().view({ taskId: task.id }).minimumRootCalls
               : 0;
-        return Math.max(1, paired) + Math.max(0, cluster - 1);
+        return Math.max(1, cluster);
       },
       task: (id) => this.task(id),
       root: (id) => this.userRoot(id),
@@ -1282,9 +1296,6 @@ export class Engine {
   userReasoningControl(raw: unknown): UserReasoningView {
     return this.userWrite(() => this.reasonings().control(raw));
   }
-  userReasoningCheck(raw: unknown): UserReasoningView {
-    return this.userWrite(() => this.reasonings().check(raw));
-  }
   userReasoningHandoff(raw: unknown): UserReasoningView {
     return this.userWrite(() => this.reasonings().handoff(raw));
   }
@@ -1321,40 +1332,28 @@ export class Engine {
       fail: (...args) => this.fail(...args),
     });
   }
-  private collaboration(taskId: string, verifyArtifact = true): CollaborationPlan | null {
-    return this.collaborationDomain().collaboration(taskId, verifyArtifact);
-  }
-  private collaborationView(taskId: string): UserCollaborationView | null {
-    return this.collaborationDomain().collaborationView(taskId);
+  private chatModels(taskId: string, root: UserTaskRoot) {
+    const collaboration = this.collaborationDomain().collaborationView(taskId);
+    const resources = new ModelResourceAuthority(this.store, this.artifacts);
+    const primary = chatModelAvailability(resources, root.modelBinding);
+    const reviewer =
+      collaboration && chatModelAvailability(resources, collaboration.reviewer.modelBinding);
+    const forkModel =
+      !collaboration && forkChatModel(this.store, resources, taskId, root.modelBinding);
+    return {
+      collaboration,
+      ...(forkModel && { forkModel }),
+      modelAvailability: reviewer ? { primary, reviewer } : { primary },
+    };
   }
   userCollaborationStages(raw: unknown): UserCollaborationStagesPage {
     return this.collaborationDomain().userCollaborationStages(raw);
-  }
-  private freshCollaborationState(task: Task, generation: number): CollaborationPlan['state'] {
-    return this.collaborationDomain().freshCollaborationState(task, generation);
-  }
-  private resetCollaboration(task: Task): void {
-    return this.collaborationDomain().resetCollaboration(task);
   }
   private collaborationSlot(task: Task, turn?: UserTurnRecord): CollaborationSlot {
     return this.collaborationDomain().collaborationSlot(task, turn);
   }
   private collaborationRequiredBudget(task: Task): number {
     return this.collaborationDomain().collaborationRequiredBudget(task);
-  }
-  private collaborationMarker(task: Task): CollaborationTurn | undefined {
-    return this.collaborationDomain().collaborationMarker(task);
-  }
-  private collaborationContext(task: Task) {
-    return this.collaborationDomain().collaborationContext(task);
-  }
-  private collaborationProposal(
-    task: Task,
-    turn: UserTurnRecord,
-    proposal: import('../../contracts/src/user-task.js').WorkProposal,
-    artifactHash: string,
-  ): 'CONTINUE' | 'COMPLETE' | 'ERROR' | null {
-    return this.collaborationDomain().collaborationProposal(task, turn, proposal, artifactHash);
   }
   private verifyCollaborationArtifacts(task: Task): void {
     return this.collaborationDomain().verifyCollaborationArtifacts(task);
@@ -2032,10 +2031,7 @@ export class Engine {
     const workspace = this.store.getRecord<UserWorkspace>('user-workspace', taskId) ?? null;
     return workspace ? { ...workspace, ...this.workspaceBudget(taskId) } : null;
   }
-  private workspaceBudget(taskId: string): {
-    writtenBytesUsed: number;
-    writtenBytesReserved: number;
-  } {
+  private workspaceBudget(taskId: string): import('./workspace-write-budget.js').WriteBudget {
     return (
       this.store.getRecord('workspace-write-budget', taskId) ?? {
         writtenBytesUsed: 0,
@@ -2043,8 +2039,9 @@ export class Engine {
       }
     );
   }
-  private workspaceAccount(taskId: string, used: number, reserved: number): void {
+  private workspaceAccount(taskId: string, used: number, reserved: number, reused = 0): void {
     const budget = this.workspaceBudget(taskId);
+    if (reused) budget.reusedPrefixBytes = (budget.reusedPrefixBytes ?? 0) + reused;
     budget.writtenBytesUsed += used;
     budget.writtenBytesReserved += reserved;
     if (budget.writtenBytesUsed < 0 || budget.writtenBytesReserved < 0)
@@ -2111,10 +2108,18 @@ export class Engine {
     state.repeatedProposals = 0;
     this.store.putRecord('user-state', task.id, state);
   }
-  userEnableWorkspace(raw: unknown): TaskView {
+  userEnableWorkspace(raw: unknown, directIfMissing = false): TaskView {
     const input = EnableUserWorkspaceInputSchema.parse(raw);
-    return this.userWrite(() =>
-      new UserWorkspaceEnableAuthority(this.store, dirname(this.artifacts.directory), {
+    return this.userWrite(() => {
+      // A bound source can provide the immutable revision required for an
+      // exact edit preview. The sandbox still gates each subsequent release.
+      if (
+        directIfMissing &&
+        resolveSandbox(this.permission().context(input.taskId), { kind: 'workspace-write' })
+          .verdict === 'denied'
+      )
+        return this.view(input.taskId);
+      return new UserWorkspaceEnableAuthority(this.store, dirname(this.artifacts.directory), {
         task: (...args) => this.task(...args),
         projectGrant: (...args) => this.projectGrant(...args),
         userRoot: (...args) => this.userRoot(...args),
@@ -2128,8 +2133,8 @@ export class Engine {
         view: (...args) => this.view(...args),
         fail: (...args) => this.fail(...args),
         reauthorize: (workspaceId) => this.publications.reauthorize(workspaceId),
-      }).enable(input),
-    );
+      }).enable(input, directIfMissing);
+    });
   }
   userRevokeWorkspace(raw: unknown): TaskView {
     const input = RevokeUserWorkspaceInputSchema.parse(raw);
@@ -2190,13 +2195,6 @@ export class Engine {
       payload: { from, to: synced.revisionHash, changes: synced.revision.changes.length },
     });
   }
-  /**
-   * A read issued after the turn packet was built must still see the disk.
-   *
-   * Reads have no expected revision (unlike edits), so release can fold external
-   * changes into a fresh revision and re-authorize the same read tools against it.
-   * Edits keep their pinned revision and fail with CONFLICT instead.
-   */
   userAddWorkspaceRoot(raw: unknown): TaskView {
     const input = AddUserWorkspaceRootInputSchema.parse(raw);
     return this.userWrite(() => {
@@ -2343,6 +2341,10 @@ export class Engine {
    */
   private changeReviews(): ChangeReviewAuthority {
     return new ChangeReviewAuthority({
+      replyEdits: (id, messages) =>
+        replyEditRevisions(this.userMessages(id), this.toolRequests(id), messages, (hash) =>
+          this.artifacts.read(hash),
+        ),
       workspace: (taskId) => {
         const workspace = this.workspace(taskId);
         return workspace
@@ -2810,6 +2812,7 @@ export class Engine {
     return this.userWrite(() => {
       const task = updateScheduledTask(this.store, input, new Date());
       this.scheduledEvent('ScheduledUpdated', { scheduleId: task.id });
+      if (input.resumeAfterUpdate) this.scheduledEvent('ScheduledResumed', { scheduleId: task.id });
       return viewOf(task);
     });
   }
@@ -3124,17 +3127,16 @@ export class Engine {
       const task = this.task(input.taskId);
       this.fence(task, { ownerEpoch: task.ownerEpoch, expectedRevision: input.expectedRevision });
       this.active(task);
+      const previous = networkState.readNetGrant(this.store, task.id);
       task.authorizationVersion++;
       const grant = networkState.writeNetGrant(
         this.store,
         task.id,
         input.domains,
         task.authorizationVersion,
+        previous?.state === 'ACTIVE' ? previous.searchHost : undefined,
       );
-      task.allowedCapabilities = networkState.networkCapabilities(
-        task.allowedCapabilities,
-        grant.domains,
-      );
+      task.allowedCapabilities = networkState.networkCapabilities(task.allowedCapabilities, grant);
       this.save(task, 'UserNetworkEnabled', { domains: grant.domains });
       return this.networkView(task.id, 20);
     });
@@ -3465,8 +3467,8 @@ export class Engine {
         pendingTools: (id) => this.userToolPending({ taskId: id }),
         operations: (id) => this.operations(id),
         costBoundViolated: (id) => this.costBoundViolated(id),
-        verifyKnowledgeResult: (binding, call, result) =>
-          this.knowledge().verifyResult(binding, call, result),
+        verifyKnowledgeResult: (binding, call, result, ranking) =>
+          this.knowledge().verifyResult(binding, call, result, ranking),
         view: (id) => this.view(id),
       },
       {
@@ -3476,7 +3478,8 @@ export class Engine {
         finishProcedure: (task, job) =>
           new ProcedureValidationAuthority(this.store, this.artifacts).finish(task, job),
         finishClusterJob: (task, job) => this.clusters().finishJob(task, job),
-        workspaceAccount: (id, used, reserved) => this.workspaceAccount(id, used, reserved),
+        workspaceAccount: (id, used, reserved, reused) =>
+          this.workspaceAccount(id, used, reserved, reused),
         materialize: (previous, next, taskId, requestId) => {
           this.publications.publish(taskId, requestId, previous, next);
         },
@@ -3512,7 +3515,7 @@ export class Engine {
       this.executions().pending(task.id).length > 0;
     if (!pending) this.stopUserRun(task, 'WORK_DEADLINE_REACHED', false);
     task.stopReason = 'WORK_DEADLINE_REACHED';
-    if (!pending) task.status = this.userState(task.id).candidate ? 'VERIFYING' : 'READY';
+    if (!pending) task.status = 'READY';
     this.save(task, 'WorkDeadlineReached', { pendingActionsPreserved: pending });
   }
   private runControl(): UserRunControl {
@@ -3527,7 +3530,7 @@ export class Engine {
         operations: (id) => this.operations(id),
         operation: (taskId, id) => this.op(taskId, id),
         tools: (id) => this.toolRequests(id),
-        collaboration: (id) => this.collaboration(id),
+
         view: (id) => this.view(id),
       },
       {
@@ -3540,11 +3543,6 @@ export class Engine {
         advisoryPending: (id) => !!this.reasonings().auto().pending(id),
         executionsPending: (id) => this.executions().pending(id).length > 0,
         costBoundViolated: (id) => this.costBoundViolated(id),
-        runtimeArchitecture: (id) =>
-          new RuntimeAuthority(this.store, this.artifacts).binding(id)?.architecture,
-        configureDeferredReview: (input) => {
-          this.userCollaborationConfigure(input, true, true);
-        },
         requiredBudget: (task) => this.collaborationRequiredBudget(task),
         workspaceCheckpoint: (task) => checkpointWorkspace(this.store, task),
         freezePolicyAllowsInspection: (taskId, runId) => {
@@ -3575,145 +3573,6 @@ export class Engine {
   }
   private stopUserRun(task: Task, reason: string, cancelAdmitted: boolean): void {
     this.runControl().stopRun(task, reason, cancelAdmitted);
-  }
-
-  userCollaborationConfigure(
-    raw: unknown,
-    resourceAuthority = false,
-    preserveTask = false,
-  ): TaskView {
-    const input = ConfigureUserCollaborationInputSchema.parse(raw);
-    if (!resourceAuthority && this.store.getRecord('task-resources', input.taskId))
-      this.fail(
-        'RESOURCE_STRATEGY_FROZEN',
-        'Resource-based review must use the frozen task recipe',
-      );
-    return this.userWrite(() => {
-      const task = this.task(input.taskId),
-        root = this.userRoot(task.id),
-        state = this.userState(task.id);
-      this.fence(task, { ownerEpoch: task.ownerEpoch, expectedRevision: input.expectedRevision });
-      const blocker = this.userMigrationBlocker(task);
-      if (blocker) this.fail(blocker, 'Pause and reconcile before configuring collaboration');
-      const connection = this.store.getRecord<ConnectionRecord>(
-        'connection',
-        input.reviewer.connectionId,
-      );
-      if (
-        !connection ||
-        connection.deleted ||
-        connection.revision !== input.reviewer.connectionRevision
-      )
-        this.fail('CONFIG_CHANGED', 'Selected reviewer connection is unavailable');
-      ConnectionRecordSchema.parse(connection);
-      const profile = createPriceProfile(input.reviewer.priceProfile),
-        reservation = estimateReservation(profile);
-      if (profile.unit !== task.budgetUnit)
-        this.fail('BUDGET_UNIT_MISMATCH', 'Reviewer accounting must use the root task unit');
-      if (profile.provider !== connection.provider || profile.model !== connection.model)
-        this.fail('PROFILE_MISMATCH', 'Reviewer price profile and connection differ');
-      const primary = CollaborationSlotSchema.parse({
-        modelBinding: root.modelBinding,
-        priceProfile: root.priceProfile,
-        maxOutputTokens: root.maxOutputTokens,
-      });
-      const reviewer = CollaborationSlotSchema.parse({
-        modelBinding: {
-          provider: connection.provider,
-          model: connection.model,
-          revision: 1,
-          connectionId: connection.id,
-          connectionRevision: connection.revision,
-          endpoint: new URL(
-            connection.baseUrl ?? OFFICIAL_ENDPOINTS[connection.provider],
-          ).href.replace(/\/$/, ''),
-          adapterProfile: profile.requestShape,
-          ...(connection.parameters ? { parameters: connection.parameters } : {}),
-          priceProfileId: profile.id,
-          priceProfileRevision: profile.revision,
-          priceProfileHash: reservation.profileHash,
-        },
-        priceProfile: profile,
-        maxOutputTokens: input.reviewer.maxOutputTokens,
-      });
-      const previous = this.collaboration(task.id, false),
-        id = randomUUID(),
-        createdAt = new Date().toISOString();
-      const config = {
-        version: 1,
-        kind: 'user-collaboration-config',
-        id,
-        taskId: task.id,
-        createdAt,
-        reason: input.reason,
-        policyVersion: 'sequential-review-v1',
-        primary,
-        reviewer,
-        rounds: input.rounds,
-        sourceRevision: task.revision,
-        previousConfigArtifactHash: previous?.configArtifactHash ?? null,
-        assurance: 'role-configuration-not-verification',
-      };
-      const artifact = this.artifacts.put(canonicalJson(config));
-      this.stopUserRun(task, 'COLLABORATION_CONFIGURED', true);
-      state.runId = null;
-      if (!preserveTask) state.candidate = null;
-      state.collaborationId = id;
-      if (!preserveTask) {
-        task.contractVersion++;
-        task.ownerEpoch++;
-      }
-      task.status = 'READY';
-      task.stopReason = 'COLLABORATION_CONFIGURED';
-      const workspace = this.workspace(task.id);
-      if (workspace && !preserveTask) {
-        workspace.review = null;
-        this.store.putRecord('user-workspace', task.id, workspace);
-      }
-      const plan = CollaborationPlanSchema.parse({
-        id,
-        taskId: task.id,
-        revision: 1,
-        policyVersion: 'sequential-review-v1',
-        configArtifactHash: artifact.hash,
-        createdAt,
-        reason: input.reason,
-        primary,
-        reviewer,
-        rounds: input.rounds,
-        state: this.freshCollaborationState(task, 1),
-      });
-      this.store.putRecord('user-collaboration', id, plan);
-      this.store.putRecord('user-state', task.id, state);
-      this.save(task, 'UserCollaborationConfigured', {
-        planId: id,
-        configArtifactHash: artifact.hash,
-      });
-      return this.view(task.id);
-    });
-  }
-  userCollaborationDisable(raw: unknown): TaskView {
-    const input = DisableUserCollaborationInputSchema.parse(raw);
-    if (this.store.getRecord('task-resources', input.taskId))
-      this.fail('RESOURCE_STRATEGY_FROZEN', 'Resource-based review is frozen for this task');
-    return this.userWrite(() => {
-      const task = this.task(input.taskId),
-        state = this.userState(task.id);
-      this.fence(task, { ownerEpoch: task.ownerEpoch, expectedRevision: input.expectedRevision });
-      const blocker = this.userMigrationBlocker(task);
-      if (blocker) this.fail(blocker, 'Pause and reconcile before disabling collaboration');
-      const plan = this.collaboration(task.id, false);
-      if (!plan) this.fail('COLLABORATION_REQUIRED', 'No collaboration is configured');
-      // A quiescent review recipe change does not change the user's contract,
-      // workspace, candidate or already granted run allowance.
-      delete state.collaborationId;
-      task.ownerEpoch++;
-      task.status = state.candidate ? 'VERIFYING' : 'READY';
-      task.stopReason = state.candidate ? 'HUMAN_REVIEW_REQUIRED' : 'COLLABORATION_DISABLED';
-      this.store.putRecord('user-state', task.id, state);
-      this.save(task, 'UserCollaborationDisabled', { planId: plan.id, reason: input.reason });
-      return this.view(task.id);
-    });
   }
 
   private subagents() {
@@ -3800,7 +3659,12 @@ export class Engine {
     );
   }
 
-  userCreate(taskId: string, raw: unknown, modelOnly = false): TaskView {
+  userCreate(
+    taskId: string,
+    raw: unknown,
+    modelOnly = false,
+    initialWebSearch: boolean | WebSearchProvider = false,
+  ): TaskView {
     const input = CreateUserTaskInputSchema.parse(raw);
     return this.userWrite(() => {
       const connection = this.store.getRecord<ConnectionRecord>('connection', input.connectionId);
@@ -3834,6 +3698,7 @@ export class Engine {
           ? input.acceptanceCriteria
           : [
               {
+                // Saved work packets reference this criterion by its original stable ID.
                 id: 'human-delivery',
                 text: 'The requested result is delivered in the form and location required by the user.',
               },
@@ -3847,7 +3712,17 @@ export class Engine {
         ? this.projectSummary(input.projectSnapshotId)
         : null;
       if (snapshot) this.projectManifest(snapshot);
+      const searchHost =
+        !modelOnly && initialWebSearch
+          ? initialWebSearchHost(
+              this.store,
+              connection,
+              initialWebSearch === true ? 'public' : initialWebSearch,
+            )
+          : null;
       buildUserContext({
+        ...rootContextBudget(root),
+        deliveryGuide: { outputTokens: root.maxOutputTokens, smallerEdits: 0 },
         taskId,
         turnId: 'preflight',
         turnOrdinal: 1,
@@ -3872,25 +3747,22 @@ export class Engine {
           budgetLimit: input.budgetMicroUsd,
           budgetUnit: profile.unit,
           modelBinding: binding,
-          allowedCapabilities: modelOnly
-            ? ['model.generate']
-            : snapshot
-              ? [
-                  'model.generate',
-                  'project.list',
-                  'project.read',
-                  'project.search',
-                  'browser.control',
-                  'agent.delegate',
-                ]
-              : ['model.generate', 'browser.control', 'agent.delegate'],
-          criteria: root.acceptanceCriteria
-            .map((c) => ({ ...c, description: c.text, checkerId: 'human.review' }))
-            .map(({ id, description, checkerId }) => ({ id, description, checkerId })),
+          allowedCapabilities: [
+            'model.generate',
+            ...(!modelOnly && snapshot ? ['project.list', 'project.read', 'project.search'] : []),
+            ...(!modelOnly ? ['browser.control', 'agent.delegate'] : []),
+            ...(searchHost ? ['net.search'] : []),
+          ],
+          criteria: root.acceptanceCriteria.map(({ id, text }) => ({
+            id,
+            description: text,
+            checkerId: 'delivery',
+          })),
         },
       };
-      this.command(creation, backendUsesLoopback(connection.backend));
+      this.command(creation, backendUsesLoopback(connection.backend, connection.baseUrl));
       this.store.putRecord('user-root', taskId, root);
+      if (searchHost) networkState.writeNetGrant(this.store, taskId, [], 1, searchHost);
       if (snapshot)
         this.store.putRecord('user-project-grant', taskId, {
           taskId,
@@ -4063,8 +3935,14 @@ export class Engine {
       this.store.putRecord('user-state', task.id, state);
       this.store.putRecord('user-handoff', handoff.id, handoff);
       this.save(task, 'UserStrategyMigrated', handoff);
+      this.syncModeMcp(task, handoff.from.mode);
       return this.view(task.id);
     });
+  }
+
+  private syncModeMcp(task: Task, previousMode: Task['mode']) {
+    if ((previousMode === 'research') !== (task.mode === 'research'))
+      new McpTaskGrants(this.store, this.owner, (id) => this.task(id)).syncModeDefaults(task);
   }
 
   selectedTaskView(taskId: string): TaskView {
@@ -4094,12 +3972,19 @@ export class Engine {
     const run = state.runId ? this.userRun(state.runId, input.taskId) : null;
     const attachmentAssociations = this.attachments().list(input.taskId);
     const readArtifacts = userReadArtifacts(this.artifacts);
+    const toolRequests = this.toolRequests(input.taskId);
+    const source = {
+      turn: (id: string) => this.store.getRecord<UserTurnRecord>('user-turn', id),
+      execution: (taskId: string, operationId: string) => this.modelGet({ taskId, operationId }),
+    };
+    const history = new HistoricalToolOutcome(this.store, readArtifacts, input.taskId);
     // Local reasoning shares sequence allocation, not the root's public page.
     // Select the tail only after filtering; sequence subtraction is not a count.
     const { page, messagePage, hasMore, totalMessages } = publicMessagePage(this.store, input);
     const messages = presentUserMessages(readArtifacts, view.task, page, attachmentAssociations, {
-      turn: (id) => this.store.getRecord<UserTurnRecord>('user-turn', id),
-      execution: (taskId, operationId) => this.modelGet({ taskId, operationId }),
+      ...source,
+      historicalToolMessage: (message) => history.message(message),
+      result: publicMessageResults(this.store, input.taskId, page),
       operation: (taskId, operationId) => this.op(taskId, operationId),
       fail: (code, message) => this.fail(code, message),
     });
@@ -4108,8 +3993,7 @@ export class Engine {
     const bounded =
       overBudget || view.budget.available < this.collaborationRequiredBudget(view.task);
     const { turns, total: totalTurns } = recentUserTurns(this.store, input.taskId);
-    const toolRequests = this.toolRequests(input.taskId),
-      scopedKnowledgePending = this.scopedKnowledgePending(input.taskId),
+    const scopedKnowledgePending = this.scopedKnowledgePending(input.taskId),
       grant = this.projectGrant(input.taskId),
       toolBudget = this.toolBudget(input.taskId);
     const pendingExecution = this.executions().pending(input.taskId).length > 0;
@@ -4131,6 +4015,8 @@ export class Engine {
     const { reviews, total: totalReviews } = recentHumanReviews(this.store, input.taskId);
     const shownOperations = new Set(turns.slice(-20).map((t) => t.operationId));
     const lastTurn = turns.at(-1);
+    // Correct legacy display without replaying the request or changing its immutable receipt.
+    const shownRun = run && history.run(run);
     const paymentRequired =
       view.task.stopReason === 'UNKNOWN_EFFECT_OR_BILL' &&
       run?.state === 'STOPPED' &&
@@ -4139,34 +4025,31 @@ export class Engine {
       lastTurn.contractVersion === view.task.contractVersion &&
       this.op(input.taskId, lastTurn.operationId).status === 'UNKNOWN' &&
       this.store.getRecord<ModelResultFacts>('model-result', lastTurn.operationId)?.paymentRequired;
-    const shownTools = presentTaskTools(readArtifacts, view.task, toolRequests);
     const instructionManifest = presentInstructionManifest(
       readArtifacts,
       input.taskId,
       turns.at(-1),
     );
+    const workPlan = new WorkPlanAuthority(this.store, this.artifacts);
     return {
+      ...this.chatModels(input.taskId, root),
       runtime: new RuntimeAuthority(this.store, this.artifacts).projection(input.taskId),
-      ...(new WorkPlanAuthority(this.store, this.artifacts).enabled(input.taskId) ||
-      new WorkPlanAuthority(this.store, this.artifacts).current(input.taskId)
-        ? {
-            coordination: new WorkPlanAuthority(this.store, this.artifacts).view(
-              this.task(input.taskId),
-            ),
-          }
+      ...(workPlan.enabled(input.taskId) || workPlan.current(input.taskId)
+        ? { coordination: workPlan.view(view.task) }
         : {}),
       candidatePortfolio: new CandidateAuthority(this.store, this.artifacts).portfolio(
         this.task(input.taskId),
       ),
       instructionManifest,
+      ...presentPaperSearchTurns(messages, toolRequests),
+      ...presentResearchAccess(this.store, view.task, !!state.lastHandoffId),
       reasoningAdvisories: this.reasonings().auto().advisories(input.taskId),
-      collaboration: this.collaborationView(input.taskId),
       view: { ...view, operations: view.operations.filter((o) => shownOperations.has(o.id)) },
       handoff: this.userHandoff(input.taskId),
       ...(paymentRequired && { paymentRequired }),
       root,
       state,
-      run,
+      run: shownRun,
       messages: withDialogueMessageSources(this.store, input.taskId, messages, {
         run,
         turn: lastTurn,
@@ -4204,7 +4087,7 @@ export class Engine {
       totalTools: toolRequests.filter(
         (request) => !['browser.control', 'agent.delegate'].includes(request.call.name),
       ).length,
-      toolRequests: shownTools,
+      toolRequests: presentTaskTools(readArtifacts, view.task, toolRequests),
       allowedActions: userReadActions(
         {
           task: view.task,
@@ -4226,11 +4109,6 @@ export class Engine {
           reasoningBlocked: () => this.reasonings().blocks(input.taskId),
           automaticReasoningPending: () => !!this.reasonings().auto().pending(input.taskId),
           inboxPending: () => this.inboxPending(input.taskId).length > 0,
-          collaborationComplete: () => this.collaboration(input.taskId)?.state.phase === 'COMPLETE',
-          collaborationAllowsReview: () => {
-            const plan = this.collaboration(input.taskId);
-            return !plan || plan.state.phase === 'COMPLETE';
-          },
           workspaceState: () => this.workspace(input.taskId)?.state,
           knowledgeActive: () => this.knowledge().grant(input.taskId)?.state === 'ACTIVE',
         },
@@ -4250,9 +4128,6 @@ export class Engine {
       ],
       configureCluster: (input) => {
         this.clusters().configure(input, true);
-      },
-      configureReview: (input) => {
-        this.userCollaborationConfigure(input, true, true);
       },
       abandonTool: (taskId, request) => {
         this.abandonToolReservation(taskId, request);
@@ -4346,6 +4221,8 @@ export class Engine {
         stopRun: (task, reason, cancelAdmitted) => this.stopUserRun(task, reason, cancelAdmitted),
         invalidateTools: (id, reason) => this.invalidateTools(id, reason),
         appendContent: (task, root, state, text) => this.appendUserContent(task, root, state, text),
+        enableProjectEdits: (taskId, expectedRevision) =>
+          this.userEnableWorkspace({ taskId, expectedRevision }, true),
         start: (input, fromInbox) => this.userStart(input, fromInbox),
       },
     );
@@ -4374,11 +4251,14 @@ export class Engine {
   userInboxResume(raw: unknown): UserSubmissionResult | null {
     return this.inboxAuthority().resume(raw);
   }
+  userInboxEditQueue(raw: unknown): UserInboxQueueView {
+    return this.inboxAuthority().editQueue(raw);
+  }
   userInboxApply(raw: unknown): UserSubmissionResult | null {
     return this.inboxAuthority().apply(raw);
   }
-  userStop(raw: unknown): TaskView {
-    return this.runControl().stop(raw);
+  userStop(raw: unknown, shutdown = false): TaskView {
+    return this.runControl().stop(raw, shutdown);
   }
   userAppend(raw: unknown): TaskView {
     const input = AppendUserMessageInputSchema.parse(raw);
@@ -4433,6 +4313,8 @@ export class Engine {
       contractVersion: m.contractVersion,
     }));
     buildUserContext({
+      ...rootContextBudget(root, text),
+      deliveryGuide: { outputTokens: root.maxOutputTokens, smallerEdits: 0 },
       taskId: task.id,
       turnId: 'preflight',
       turnOrdinal: state.nextTurnOrdinal,
@@ -4516,7 +4398,7 @@ export class Engine {
       toolResultDisclosable: (...args) => this.toolResultDisclosable(...args),
       costBoundViolated: (...args) => this.costBoundViolated(...args),
       workspace: (...args) => this.workspace(...args),
-      collaborationProposal: (...args) => this.collaborationProposal(...args),
+
       reasoningConsumer: (...args) => this.reasoningConsumer(...args),
     }).apply(taskId, operationId, facts);
   }
@@ -4593,7 +4475,7 @@ export class Engine {
       if (state.runId) {
         const run = this.userRun(state.runId, task.id);
         run.state = 'STOPPED';
-        run.reason = 'HUMAN_REVIEW_REQUIRED';
+        run.reason = 'DELIVERED';
         this.store.putRecord('user-run', run.id, run);
       }
       this.store.putRecord('user-state', task.id, state);
@@ -4606,147 +4488,12 @@ export class Engine {
         previousRevision: task.revision,
       };
       this.store.putRecord('candidate-selection', receipt.id, receipt);
-      task.status = 'VERIFYING';
-      task.stopReason = 'HUMAN_REVIEW_REQUIRED';
+      task.status = 'READY';
+      task.stopReason = null;
       this.save(task, 'CandidateSelected', receipt);
       return this.view(task.id);
     });
   }
-  userReview(raw: unknown): TaskView {
-    const input = ReviewUserTaskInputSchema.parse(raw);
-    return this.userWrite(() => {
-      const task = this.task(input.taskId),
-        state = this.userState(task.id);
-      this.fence(task, { ownerEpoch: task.ownerEpoch, expectedRevision: input.expectedRevision });
-      this.active(task);
-      if (this.reasonings().blocks(task.id))
-        this.fail(
-          'REASONING_DISPOSITION_REQUIRED',
-          'Dispose or cancel the linked reasoning result before final acceptance',
-        );
-      if (this.inboxPending(task.id).length)
-        this.fail(
-          'SUBMISSION_PENDING',
-          'Apply or resolve queued input before reviewing a candidate',
-        );
-      if (
-        this.collaboration(task.id, false) &&
-        this.collaboration(task.id, false)!.state.phase !== 'COMPLETE'
-      )
-        this.fail('COLLABORATION_INCOMPLETE', 'Only the final revised candidate can be accepted');
-      if (this.executions().pending(task.id).length)
-        this.fail(
-          'UNRESOLVED_EXECUTION',
-          'All execution containers and cleanup must settle before acceptance',
-        );
-      const candidate = state.candidate;
-      if (
-        !candidate ||
-        candidate.turnId !== input.turnId ||
-        candidate.artifactHash !== input.artifactHash ||
-        candidate.inputVersion !== task.inputVersion ||
-        candidate.contractVersion !== task.contractVersion
-      )
-        this.fail('STALE_INPUT', 'Review does not target the current candidate');
-      if (
-        this.operations(task.id).some((o) =>
-          ['ADMITTED', 'DISPATCHED', 'UNKNOWN'].includes(o.status),
-        )
-      )
-        this.fail('UNRESOLVED_OPERATION', 'All effects and costs must be resolved before review');
-      if (this.costBoundViolated(task.id) || task.spent > task.budgetLimit)
-        this.fail('BUDGET_EXCEEDED', 'Cannot approve a task with a cost-bound violation');
-      if (this.userToolPending({ taskId: task.id }).length)
-        this.fail('UNRESOLVED_TOOL', 'Tool work must settle before acceptance');
-      if (input.decision === 'APPROVE') {
-        const gaps = new WorkPlanAuthority(this.store, this.artifacts).deliveryGaps(task, false);
-        if (gaps.length)
-          this.fail(
-            'ROOT_OBLIGATION_UNCLOSED',
-            'Resolve the remaining obligations: ' + gaps.join(', '),
-          );
-        const version = new CandidateAuthority(this.store, this.artifacts)
-          .versions(task.id)
-          .find((c) => c.turnId === candidate.turnId && c.artifactHash === candidate.artifactHash);
-        if (
-          new CoordinationValidationAuthority(this.store, this.artifacts).checks(task, version)
-            .missing.length
-        )
-          this.fail(
-            'COMPOSITION_VALIDATION_REQUIRED',
-            'Validate the exact candidate combination before acceptance',
-          );
-      }
-      const workspace = this.workspace(task.id);
-      if (
-        input.decision === 'APPROVE' &&
-        new IntegrationAuthority(this.store, this.artifacts).required(
-          task,
-          workspace?.revisionHash ?? null,
-        )
-      )
-        this.fail(
-          'INTEGRATION_VALIDATION_REQUIRED',
-          'Run combined checks against the current assembled workspace before final acceptance',
-        );
-      if (input.decision === 'APPROVE' && workspace) this.verifyWorkspaceArtifacts(workspace);
-      if (input.decision === 'APPROVE' && requiresWorkspaceReview(task, workspace))
-        this.fail(
-          'WORKSPACE_REVIEW_REQUIRED',
-          'The current working copy changes require separate human review',
-        );
-      this.artifacts.read(candidate.artifactHash);
-      if (input.decision === 'APPROVE') this.verifyCollaborationArtifacts(task);
-      if (input.decision === 'APPROVE') this.clusters().verify(task);
-      if (input.decision === 'APPROVE') this.reasonings().verify(task);
-      const researchDelivery =
-        input.decision === 'APPROVE'
-          ? this.research().verifyDelivery(task, candidate, input.researchAcknowledgment)
-          : null;
-      const receipt: HumanReviewReceipt = {
-        ...(researchDelivery ? { researchDelivery } : {}),
-        unverifiedReasoningReportHashes: this.reasonings().auto().reportHashes(task.id),
-        id: randomUUID(),
-        taskId: task.id,
-        decision: input.decision,
-        turnId: input.turnId,
-        artifactHash: input.artifactHash,
-        inputVersion: task.inputVersion,
-        contractVersion: task.contractVersion,
-        source: 'desktop-user',
-        assurance: 'human-review-not-automated-proof',
-        createdAt: new Date().toISOString(),
-      };
-      this.store.putRecord('human-review', receipt.id, receipt);
-      new CandidateAuthority(this.store, this.artifacts).refresh(task);
-      if (input.decision === 'REJECT') {
-        this.appendUserContent(
-          task,
-          this.userRoot(task.id),
-          state,
-          `The user explicitly rejected candidate artifact ${candidate.artifactHash} from turn ${candidate.turnId}. Continue improving the work against the unchanged root goal, constraints, and acceptance criteria; this candidate was not accepted.`,
-          true,
-        );
-      }
-      task.status = input.decision === 'APPROVE' ? 'ACCEPTED' : 'READY';
-      task.stopReason = input.decision === 'APPROVE' ? null : 'HUMAN_REJECTED';
-      this.save(task, 'HumanReviewRecorded', {
-        receiptId: receipt.id,
-        decision: receipt.decision,
-        adjudicator: 'human-review-v1',
-        assurance: receipt.assurance,
-        ...(researchDelivery
-          ? {
-              researchVerificationUsage: researchDelivery.verificationUsage,
-              researchCheckId: researchDelivery.checkId,
-              researchDossier: researchDelivery.dossier,
-            }
-          : {}),
-      });
-      return this.view(task.id);
-    });
-  }
-
   recoverUserRuns(): void {
     // Host commands first, and outside `userWrite`: a record still ADMITTED or
     // RUNNING belongs to a process this instance cannot identify, so it becomes
@@ -4769,6 +4516,13 @@ export class Engine {
         if (legacyState?.candidate) {
           legacyState.candidate = null;
           this.store.putRecord('user-state', legacy.id, legacyState);
+        }
+        if (legacyState?.runId) {
+          const run = this.userRun(legacyState.runId, legacy.id);
+          if (run.reason === 'HUMAN_REVIEW_REQUIRED') {
+            run.reason = 'DELIVERED';
+            this.store.putRecord('user-run', run.id, run);
+          }
         }
         legacy.status = 'READY';
         legacy.stopReason = null;
@@ -4800,8 +4554,68 @@ export class Engine {
           this.save(task, 'UserRunRecoveryPaused', { runId: run.id });
         }
       }
+      this.retireChatReviews();
       this.toolAdmission().recover();
     });
+  }
+
+  private retireChatReviews(): void {
+    const reasons = [
+      'REASONING_PARTICIPATION_UNCONFIRMED',
+      'REASONING_DIALOGUE_REQUEST_IN_TEXT',
+      'REASONING_REPORT_USE_REQUIRED',
+      'REASONING_REPORT_RECEIPT_LIMIT',
+      'REASONING_REPORT_OUTPUT_LIMIT',
+      'HUMAN_REVIEW_REQUIRED',
+      'COLLABORATION_CONFIGURED',
+      'COLLABORATION_DISABLED',
+      'COLLABORATION_BUDGET_PROTECTED',
+      'COLLABORATION_PROTOCOL_ERROR',
+    ];
+    const rows = this.store.db
+      .prepare<[string], { taskId: string }>(
+        `WITH reasons(code) AS (SELECT value FROM json_each(?))
+       SELECT s.id taskId FROM records s JOIN records t ON t.kind='task' AND t.id=s.id
+       LEFT JOIN records r ON r.kind='user-run' AND r.id=json_extract(s.json,'$.runId')
+       WHERE s.kind='user-state' AND json_extract(t.json,'$.status') NOT IN ('ACCEPTED','CANCELLED')
+       AND (json_extract(s.json,'$.collaborationId') IS NOT NULL OR json_extract(s.json,'$.dialogueAttributionCorrection') IS NOT NULL
+         OR json_extract(t.json,'$.stopReason') IN (SELECT code FROM reasons)
+         OR json_extract(r.json,'$.reason') IN (SELECT code FROM reasons))`,
+      )
+      .all(JSON.stringify(reasons));
+    for (const { taskId } of rows) {
+      const task = this.task(taskId),
+        state = this.userState(taskId);
+      const run = state.runId ? this.userRun(state.runId, taskId) : null;
+      const gated = reasons.includes(task.stopReason ?? '');
+      const reviewRun = !!run && reasons.includes(run.reason ?? '');
+      const detached = !!state.collaborationId || !!state.dialogueAttributionCorrection;
+      const canReopen =
+        gated &&
+        !taskHasUnresolvedOperation(this.store, taskId, true) &&
+        !this.userToolPending({ taskId }).length;
+      if (!detached && !canReopen && !reviewRun) continue;
+      if (reviewRun) {
+        this.stopUserRun(task, 'REVIEW_REMOVED', true);
+        this.store.putRecord('user-run', run.id, {
+          ...this.userRun(run.id, taskId),
+          state: 'STOPPED',
+          reason: 'REVIEW_REMOVED',
+        });
+      }
+      if (detached) {
+        delete state.collaborationId;
+        delete state.dialogueAttributionCorrection;
+        this.store.putRecord('user-state', taskId, state);
+      }
+      if (canReopen) {
+        task.status = 'READY';
+        task.stopReason = null;
+        this.store.putRecord('task', taskId, task);
+      }
+      this.store.appendEvent({ taskId, type: 'ReviewGateRemoved', payload: {} });
+    }
+    this.reasonings().retireReviews();
   }
 
   private task(id: string): Task {
@@ -4950,7 +4764,7 @@ export class Engine {
           for (const record of this.inboxPending(current.id))
             this.inboxReject(record, 'TASK_STOPPED');
         },
-        collaboration: (current) => this.resetCollaboration(current),
+
         runtime: (current, sequence) =>
           new RuntimeAuthority(this.store, this.artifacts).observe(current, sequence),
         evaluation: (taskId) =>
@@ -5082,6 +4896,25 @@ export class Engine {
             ? this.store.getRecord<UserTurnRecord>('user-turn', execution.turnId)
             : undefined;
         const issuedTurn = clusterTurn ?? userTurn;
+        const checkMemory =
+          userTurn && !userTurn.reasoning && mayCarryGlobalMemory(execution.request.prompt);
+        if (
+          userTurn &&
+          checkMemory &&
+          !globalMemoryCurrent(this.store, task, execution.request.prompt)
+        ) {
+          if (yieldUnreleasedUserTurn(this.store, userTurn) && userTurn.reasoningAdvisory) {
+            // The pending report can only be assigned to one response. This
+            // response never left the host, so let its replacement claim it.
+            const pending = this.reasonings().auto().pending(task.id);
+            if (pending?.responseOperationId === userTurn.operationId)
+              this.store.putRecord('reasoning-auto-advisory', pending.triggerId, {
+                ...pending,
+                responseOperationId: null,
+              });
+          }
+          return { released: false, view: this.view(task.id), execution };
+        }
         if (
           issuedTurn &&
           (issuedTurn.dialogueReportWorkUnitId ||
@@ -5155,6 +4988,10 @@ export class Engine {
           true,
         );
         if (userTurn) {
+          if (checkMemory) {
+            const state = this.userState(task.id);
+            if (consumeRootRecall(state)) this.store.putRecord('user-state', task.id, state);
+          }
           userTurn.status = 'DISPATCHED';
           this.store.putRecord('user-turn', userTurn.id, userTurn);
         }
@@ -5223,9 +5060,11 @@ export class Engine {
         const turn = this.userTurns(task.id).find((t) => t.operationId === op.id);
         if (turn && state.runId === turn.runId) {
           const run = this.userRun(turn.runId, task.id);
-          run.state = 'STOPPED';
-          run.reason = input.reasonCode;
-          this.store.putRecord('user-run', run.id, run);
+          if (run.state === 'ACTIVE' || run.state === 'PAUSING') {
+            run.state = 'STOPPED';
+            run.reason = input.reasonCode;
+            this.store.putRecord('user-run', run.id, run);
+          }
         }
       }
       return this.view(task.id);

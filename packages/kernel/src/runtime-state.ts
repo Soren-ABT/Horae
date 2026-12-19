@@ -45,7 +45,7 @@ export class RuntimeAuthority {
         architecture,
         context: 'source-bound-continuous-v1',
         scheduler: architecture === 'SINGLE' ? 'continuous-v1' : 'dependency-budget-v1',
-        acceptance: 'human-review',
+        acceptance: 'delivery',
       }),
     );
     const binding: TaskRuntimeBinding = {

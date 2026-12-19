@@ -1,7 +1,7 @@
 import type { ClusterScope } from '../../../../../../packages/contracts/src/cluster.js';
 
 export type SideTab =
-  'changes' | 'explorer' | 'plan' | 'subagents' | 'sources' | 'terminal' | 'sidechat';
+  'changes' | 'explorer' | 'plan' | 'subagents' | 'sources' | 'terminal' | 'sidechat' | 'documents' | 'latex';
 
 export type Perform = (label: string, job: () => Promise<unknown>) => Promise<void>;
 
@@ -13,6 +13,8 @@ export const SIDE_TAB_TITLE: Record<SideTab, string> = {
   sources: '来源',
   terminal: '终端',
   sidechat: '侧边聊天',
+  documents: '文档预览',
+  latex: 'LaTeX 工作台',
 };
 
 export const statusCopy: Record<ClusterScope['state'], string> = {

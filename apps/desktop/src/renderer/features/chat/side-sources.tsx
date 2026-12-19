@@ -1,7 +1,9 @@
+import { fileIcon } from '../../file-icon.js';
+import { t } from '../../i18n.js';
 import type { UserTaskView } from '../../../../../../packages/contracts/src/user-task.js';
 import { useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
 import { Icon, type IconName } from '../../icons.js';
-import { AttachmentPreview } from '../../attachments-ui.js';
+import { AttachmentPreview } from '../../attachment-preview.js';
 import { KnowledgeDocuments } from '../../knowledge.js';
 import { ProjectSnapshotCard, taskProjectCapabilities } from '../../project.js';
 
@@ -24,28 +26,28 @@ export function sourceItems(task: UserTaskView) {
       id: 'project',
       icon: 'folder',
       label: task.projectSnapshot.label,
-      detail: task.projectSnapshot.roots?.map((root) => root.path).join(' · ') || '项目快照',
-      meta: task.projectGrant?.state === 'ACTIVE' ? '项目' : '已撤销',
+      detail: task.projectSnapshot.roots?.map((root) => root.path).join(' · ') || t('项目快照'),
+      meta: task.projectGrant?.state === 'ACTIVE' ? t('项目') : t('已撤销'),
       active: task.projectGrant?.state === 'ACTIVE',
     });
   }
   if (task.knowledgeCollection) {
     rows.push({
       id: 'knowledge',
-      icon: 'copy',
+      icon: 'library',
       label: task.knowledgeCollection.label,
-      detail: '资料集',
-      meta: task.knowledgeGrant?.state === 'ACTIVE' ? '资料' : '已撤销',
+      detail: t('资料集'),
+      meta: task.knowledgeGrant?.state === 'ACTIVE' ? t('资料') : t('已撤销'),
       active: task.knowledgeGrant?.state === 'ACTIVE',
     });
   }
   for (const root of task.workspace?.roots ?? []) {
     rows.push({
       id: 'root-' + root.alias,
-      icon: 'folder',
+      icon: 'folder-open',
       label: root.alias + '/',
       detail: root.path,
-      meta: task.workspace?.state === 'ACTIVE' ? '目录' : '已停用',
+      meta: task.workspace?.state === 'ACTIVE' ? t('目录') : t('已停用'),
       active: task.workspace?.state === 'ACTIVE',
     });
   }
@@ -53,13 +55,13 @@ export function sourceItems(task: UserTaskView) {
     for (const item of association.items) {
       rows.push({
         id: association.id + ':' + item.id,
-        icon: 'file',
+        icon: fileIcon(item.fileName, item.document.mediaType),
         label: item.fileName,
         detail:
           item.document.mediaType === 'application/pdf'
-            ? 'PDF 附件'
-            : item.document.mediaType || '文本附件',
-        meta: association.state === 'ACTIVE' ? '附件' : '已撤销',
+            ? t('PDF 附件')
+            : item.document.mediaType || t('文本附件'),
+        meta: association.state === 'ACTIVE' ? t('附件') : t('已撤销'),
         active: association.state === 'ACTIVE',
         attachment: { item, createdAt: association.createdAt },
       });
@@ -120,11 +122,11 @@ export function SourcesPanel({
   };
   if (selected && !selected.attachment)
     return (
-      <section className="side-sources" aria-label="来源详情">
+      <section className="side-sources" aria-label={t('来源详情')}>
         <div className="side-sources-scroll">
           <button className="side-back" type="button" data-dock-back ref={back} onClick={close}>
             <Icon name="arrow-left" size={15} />
-            返回来源
+            {t('返回来源')}
           </button>
           <header className="side-sources-head">
             <div>
@@ -141,7 +143,7 @@ export function SourcesPanel({
             />
           ) : (
             <button className="side-secondary" type="button" onClick={onFiles}>
-              浏览项目文件
+              {t('浏览项目文件')}
             </button>
           )}
         </div>
@@ -152,10 +154,15 @@ export function SourcesPanel({
       <div className="side-sources-scroll">
         <header className="side-sources-head">
           <div>
-            <h2>来源</h2>
-            <small>{sources.length} 项来源</small>
+            <h2>{t('来源')}</h2>
+            <small>{t('{count} 项来源', { count: sources.length })}</small>
           </div>
-          <button type="button" className="side-icon-button" aria-label="添加来源" onClick={onAdd}>
+          <button
+            type="button"
+            className="side-icon-button"
+            aria-label={t('添加来源')}
+            onClick={onAdd}
+          >
             <Icon name="plus" size={18} />
           </button>
         </header>
@@ -164,10 +171,10 @@ export function SourcesPanel({
             <span className="side-empty-icon">
               <Icon name="link" size={22} />
             </span>
-            <h3>还没有来源</h3>
-            <p>项目目录、资料集和附件会出现在这里。</p>
+            <h3>{t('还没有来源')}</h3>
+            <p>{t('项目目录、资料集和附件会出现在这里。')}</p>
             <button type="button" className="side-secondary" onClick={onAdd}>
-              添加来源
+              {t('添加来源')}
             </button>
           </div>
         ) : (
@@ -195,7 +202,7 @@ export function SourcesPanel({
         )}
       </div>
       <button type="button" className="side-agents-link" onClick={onAdd}>
-        管理来源与权限
+        {t('管理来源与权限')}
         <Icon name="chevron" size={13} />
       </button>
       {selected?.attachment && selection && (

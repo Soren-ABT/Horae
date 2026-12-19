@@ -1,10 +1,95 @@
+import { t } from '../../i18n.js';
 import { useEffect, useState } from 'react';
 import type { AssistantPreviewPage } from '../../../../../../packages/contracts/src/assistant-preview.js';
 import type {
   UserRunRecord,
   UserTaskView,
 } from '../../../../../../packages/contracts/src/user-task.js';
-import { ReadCoordinator } from '../../read-coordinator.js';
+import { Icon } from '../../icons.js';
+
+export function RateLimitWait({ retryAt }: { retryAt: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const tick = setInterval(() => {
+      const at = Date.now();
+      setNow(at);
+      if (at >= retryAt) clearInterval(tick);
+    }, 250);
+    return () => clearInterval(tick);
+  }, [retryAt]);
+  const seconds = Math.ceil((retryAt - now) / 1000);
+  return (
+    <div className="flow-head flow-note" role="status" aria-live="polite">
+      <Icon name="refresh" running size={17} />
+      <span>
+        {seconds > 0 ? t('模型服务限流，{seconds} 秒后重试', { seconds }) : t('正在重试模型请求')}
+      </span>
+    </div>
+  );
+}
+
+export function ToolPreparation({ count }: { count: number }) {
+  return (
+    <div className="flow-head flow-note" role="status">
+      <Icon name="work" running size={17} />
+      <span>{count > 1 ? t('正在准备 {count} 个工具调用', { count }) : t('正在准备工具调用')}</span>
+    </div>
+  );
+}
+
+export function previewNeedsBaseline(
+  current: AssistantPreviewPage | null,
+  page: AssistantPreviewPage,
+) {
+  if (page.reset) return false;
+  if (!current || current.operationId !== page.operationId) return true;
+  if (
+    page.reasoningSummaryPatch &&
+    page.nextSequence > current.nextSequence &&
+    (!current.reasoningSummary ||
+      current.reasoningSummarySequence !== page.reasoningSummaryPatch.fromSequence)
+  )
+    return true;
+  return (
+    page.nextSequence > current.nextSequence &&
+    page.fromSequence !== undefined &&
+    page.fromSequence !== current.nextSequence
+  );
+}
+
+export function mergeAssistantPreview(
+  current: AssistantPreviewPage | null,
+  page: AssistantPreviewPage,
+) {
+  if (previewNeedsBaseline(current, page)) return current;
+  // A retired operation's clearing frame cannot clear a newer operation.
+  if (
+    current &&
+    current.operationId !== page.operationId &&
+    !page.text &&
+    !page.preparingTools &&
+    !page.rateLimitWait &&
+    !page.reasoningSummary
+  )
+    return current;
+  if (current && current.operationId === page.operationId) {
+    if (page.nextSequence < current.nextSequence) return current;
+    if (!page.reset) {
+      if (page.nextSequence === current.nextSequence) return current;
+      const { reasoningSummaryPatch, ...next } = page;
+      page = {
+        ...next,
+        text: current.text + page.text,
+        ...(reasoningSummaryPatch && {
+          reasoningSummary: current.reasoningSummary! + reasoningSummaryPatch.text,
+        }),
+      };
+    }
+  }
+  return page.text || page.preparingTools || page.rateLimitWait || page.reasoningSummary
+    ? page
+    : null;
+}
 
 function useAnswerPreview(taskId: string, runId: string | undefined, active: boolean) {
   const [preview, setPreview] = useState<{
@@ -15,47 +100,76 @@ function useAnswerPreview(taskId: string, runId: string | undefined, active: boo
   useEffect(() => {
     if (!active || !runId) return;
     let current: AssistantPreviewPage | null = null;
-    let fastUntil = 0;
+    const readerId = crypto.randomUUID();
     let stopped = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const reads = new ReadCoordinator(
-      () =>
-        window.horae.readAssistantPreview({
-          taskId,
-          runId,
-          ...(current
-            ? { operationId: current.operationId, afterSequence: current.nextSequence }
-            : {}),
-        }),
-      (page) => {
-        if (!page) return;
-        if (page.text && !page.truncated) fastUntil = performance.now() + 650;
-        if (current?.operationId === page.operationId && !page.reset) {
-          const { text, nextSequence, truncated } = page;
-          if (!text && nextSequence === current.nextSequence && truncated === current.truncated)
-            return;
-          page = { ...page, text: current.text + text };
-        }
-        current = page.text ? page : null;
-        setPreview(current ? { taskId, runId, page: current } : null);
-      },
-    );
-    const refresh = () => {
-      const started = performance.now();
-      void reads
-        .refresh()
-        .catch(() => {})
-        .finally(() => {
-          if (stopped) return;
-          const cadence = performance.now() < fastUntil ? 100 : 250;
-          timer = setTimeout(refresh, Math.max(16, cadence - (performance.now() - started)));
-        });
+    let frame: number | undefined;
+    let painted: (() => void) | undefined;
+    let paintTimer: ReturnType<typeof setTimeout> | undefined;
+    let recovery: ReturnType<typeof setTimeout> | undefined;
+    let baseline = true;
+    const publish = () => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      clearTimeout(paintTimer);
+      frame = undefined;
+      if (!stopped) setPreview(current ? { taskId, runId, page: current } : null);
+      painted?.();
+      painted = undefined;
     };
-    refresh();
+    const refresh = async () => {
+      try {
+        while (!stopped) {
+          const cursor =
+            !baseline && current
+              ? {
+                  operationId: current.operationId,
+                  afterSequence: current.nextSequence,
+                  ...(current.reasoningSummarySequence && {
+                    afterReasoningSummarySequence: current.reasoningSummarySequence,
+                  }),
+                }
+              : {};
+          const page = await window.horae.readAssistantPreview({
+            taskId,
+            runId,
+            readerId,
+            includeReasoningSummary: true,
+            waitMs: 8000,
+            ...cursor,
+          });
+          if (stopped || !page) continue;
+          if (previewNeedsBaseline(current, page)) {
+            baseline = true;
+            continue;
+          }
+          baseline = false;
+          const next = mergeAssistantPreview(current, page);
+          if (next === current) continue;
+          current = next;
+          if (frame === undefined) {
+            frame = requestAnimationFrame(publish);
+            paintTimer = setTimeout(publish, 50);
+          }
+          // During a burst, read the next group of summary tokens together.
+          // A hidden window still flushes on the bounded paint timeout.
+          if (!page.text && next?.reasoningSummarySequence)
+            await new Promise<void>((resolve) => {
+              painted = resolve;
+            });
+        }
+      } catch {
+        if (!stopped) recovery = setTimeout(() => void refresh(), 500);
+      }
+    };
+    void refresh();
     return () => {
       stopped = true;
-      clearTimeout(timer);
-      reads.dispose();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      clearTimeout(paintTimer);
+      clearTimeout(recovery);
+      painted?.();
+      void window.horae
+        .readAssistantPreview({ taskId, runId, readerId, release: true })
+        .catch(() => {});
     };
   }, [taskId, runId, active]);
   return preview?.taskId === taskId && preview.runId === runId ? preview.page : null;
@@ -85,7 +199,7 @@ function awaitingMessage(operationId: string, task: UserTaskView, run: UserRunRe
 
 export type TranscriptEntry = UserTaskView['messages'][number] | AssistantPreviewPage;
 
-function transcriptEntryKey(entry: TranscriptEntry) {
+export function transcriptEntryKey(entry: TranscriptEntry) {
   if (!('id' in entry)) return 'operation:' + entry.operationId;
   if (
     entry.role === 'assistant' &&

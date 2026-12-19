@@ -1,3 +1,11 @@
+import { ModelParameterFields } from './model-parameter-fields.js';
+import { isDeepSeekAnthropic } from '../../../../packages/contracts/src/model-recommendation.js';
+import {
+  ContextTokenFields,
+  defaultContextTokens,
+  parseContextTokens,
+} from './context-token-fields.js';
+import { t } from './i18n.js';
 import { useEffect, useRef, useState } from 'react';
 import type { ConnectionInput, ConnectionSummary } from '../shared/types.js';
 import {
@@ -12,6 +20,7 @@ const probeLabels: Record<string, string> = {
   CONNECTED: '连接成功',
   OUTPUT_LIMIT: '已连通，响应达到测试上限',
   AUTHENTICATION: '密钥无效或无权限',
+  ACCOUNT_BUSY: '本地连接配额已占用，请查看同一连接的未结束请求',
   RATE_LIMIT: '已到请求限额',
   TIMEOUT: '连接超时',
   NETWORK: '网络连接失败',
@@ -68,13 +77,13 @@ export function ConnectionTest({
       if (generation.current !== current) return;
       setResult({
         text:
-          (probeLabels[response.code] ?? '测试未完成') +
+          t(probeLabels[response.code] ?? '测试未完成') +
           (response.status === 'SUCCESS' ? ` · ${(response.elapsedMs / 1000).toFixed(1)}s` : ''),
         status:
           response.status === 'SUCCESS' || response.status === 'REACHABLE' ? 'success' : 'error',
       });
     } catch {
-      if (generation.current === current) setResult({ text: '测试暂不可用', status: 'error' });
+      if (generation.current === current) setResult({ text: t('测试暂不可用'), status: 'error' });
     } finally {
       if (generation.current === current) {
         pending.current = false;
@@ -88,8 +97,8 @@ export function ConnectionTest({
         type="button"
         className="icon-button"
         disabled={disabled || !connection.hasCredential}
-        aria-label={running ? '取消连接测试' : '测试连接'}
-        title={running ? '取消连接测试' : '发送一次短请求，仅测试连接'}
+        aria-label={running ? t('取消连接测试') : t('测试连接')}
+        title={running ? t('取消连接测试') : t('发送一次短请求，仅测试连接')}
         onClick={() => {
           if (running)
             void window.horae
@@ -101,11 +110,11 @@ export function ConnectionTest({
           else void test();
         }}
       >
-        {running ? <span aria-hidden="true">■</span> : <Icon name="activity" size={17} />}
+        <Icon name={running ? 'stop' : 'plug'} size={17} />
       </button>
       {(running || result) && (
         <span className="connection-test-result" data-status={result?.status} role="status">
-          {running ? '连接中…' : result?.text}
+          {running ? t('连接中…') : result?.text}
         </span>
       )}
     </div>
@@ -127,10 +136,10 @@ export function ModelConnections({
   return (
     <section className="connections-view">
       <header className="settings-section-heading">
-        <h1>模型连接</h1>
+        <h1>{t('模型连接')}</h1>
         <button type="button" className="primary-button" onClick={() => setEditing(!editing)}>
           <Icon name="plus" size={16} />
-          添加模型
+          {t('添加模型')}
         </button>
       </header>
       <div className="connection-list">
@@ -149,8 +158,8 @@ export function ModelConnections({
             <button
               type="button"
               className="icon-button"
-              aria-label={`移除 ${connection.label}`}
-              title="移除"
+              aria-label={t('移除 {name}', { name: connection.label })}
+              title={t('移除')}
               disabled={!!busy}
               onClick={() =>
                 void perform('delete-connection', () =>
@@ -158,7 +167,7 @@ export function ModelConnections({
                 )
               }
             >
-              ×
+              <Icon name="trash" size={16} />
             </button>
           </article>
         ))}
@@ -173,7 +182,7 @@ export function ModelConnections({
           }}
         />
       )}
-      {!enabled && <p className="inline-error">系统凭证保护尚未就绪。</p>}
+      {!enabled && <p className="inline-error">{t('系统凭证保护尚未就绪。')}</p>}
     </section>
   );
 }
@@ -207,7 +216,6 @@ function credentialTarget(provider: ConnectionInput['provider'], baseUrl: string
   }
 }
 
-/** Shared by each role editor. Keys stay in memory until the protected save call. */
 export function ConnectionEditor({
   initial,
   disabled = false,
@@ -226,6 +234,9 @@ export function ConnectionEditor({
   );
   const [baseUrl, setBaseUrl] = useState(initial?.baseUrl ?? '');
   const [model, setModel] = useState(initial?.model ?? '');
+  const [contextTokens, setContextTokens] = useState(
+    String(initial?.contextTokens ?? defaultContextTokens),
+  );
   const [label, setLabel] = useState(initial?.label ?? '');
   const [apiKey, setApiKey] = useState('');
   const [parameters, setParameters] = useState<ModelParameters>(initial?.parameters ?? {});
@@ -236,27 +247,19 @@ export function ConnectionEditor({
     !!saved?.hasCredential &&
     credentialTarget(provider, baseUrl) !== null &&
     credentialTarget(provider, baseUrl) === credentialTarget(saved.provider, saved.baseUrl);
-  const changeParameter = (key: keyof ModelParameters, value: string) => {
-    setParameters((old) => {
-      const next = { ...old };
-      if (!value) delete next[key];
-      else
-        Object.assign(next, {
-          [key]: key === 'thinking' || key === 'reasoningEffort' ? value : Number(value),
-        });
-      if (key === 'thinking' && value !== 'enabled') delete next.thinkingBudgetTokens;
-      return next;
-    });
-  };
   const save = async () => {
     if (disabled || pendingSave.current) return;
     const parsed = ModelParametersSchema.safeParse(parameters);
-    if (!model.trim()) return setError('填写模型 ID。');
-    if (!parsed.success) return setError('模型参数超出有效范围。');
-    if (modelParameterIssue(provider, parsed.data)) return setError('所选协议不支持这组参数。');
+    if (!model.trim()) return setError(t('填写模型 ID。'));
+    const windowTokens = parseContextTokens(contextTokens);
+    if (windowTokens === null) return setError(t('请输入 1,024 到 10,000,000 之间的整数。'));
+    if (!parsed.success) return setError(t('模型参数超出有效范围。'));
+    if (modelParameterIssue(provider, parsed.data)) return setError(t('所选协议不支持这组参数。'));
     if (!apiKey.trim() && !sameCredentialTarget)
       return setError(
-        saved?.hasCredential ? '地址或协议已改变，请填写该服务的 API Key。' : '填写 API Key。',
+        saved?.hasCredential
+          ? t('地址或协议已改变，请填写该服务的 API Key。')
+          : t('填写 API Key。'),
       );
     pendingSave.current = true;
     setBusy(true);
@@ -268,6 +271,7 @@ export function ConnectionEditor({
         label: label.trim() || model.trim(),
         provider,
         model: model.trim(),
+        contextTokens: windowTokens,
         ...(baseUrl.trim() ? { baseUrl: baseUrl.trim() } : {}),
         ...(Object.keys(parsed.data).length ? { parameters: parsed.data } : {}),
         ...(apiKey ? { apiKey } : {}),
@@ -275,47 +279,27 @@ export function ConnectionEditor({
       setApiKey('');
       setSaved(connection);
       if (!connection.hasCredential) {
-        setError('请填写该服务的 API Key。');
+        setError(t('请填写该服务的 API Key。'));
         return;
       }
       try {
         await onSaved(connection);
       } catch {
-        setError('模型已保存，刷新配置后继续。');
+        setError(t('模型已保存，刷新配置后继续。'));
       }
     } catch {
       // Do not display an arbitrary backend message beside a credential input.
-      setError('连接未保存，请检查地址、凭证保护状态或重新载入当前配置。');
+      setError(t('连接未保存，请检查地址、凭证保护状态或重新载入当前配置。'));
     } finally {
       pendingSave.current = false;
       setBusy(false);
     }
   };
-  const numeric = (
-    key: 'temperature' | 'topP' | 'topK' | 'thinkingBudgetTokens',
-    text: string,
-    min: number,
-    max: number,
-    step: number,
-  ) => (
-    <label key={key}>
-      {text}
-      <input
-        type="number"
-        min={min}
-        max={max}
-        step={step}
-        placeholder="默认"
-        value={parameters[key] ?? ''}
-        onChange={(event) => changeParameter(key, event.target.value)}
-      />
-    </label>
-  );
   return (
-    <div className="connection-editor" aria-label="模型 API 配置">
+    <div className="connection-editor" aria-label={t('模型 API 配置')}>
       <fieldset disabled={disabled || busy}>
         {!initial && (
-          <div className="connection-services" aria-label="服务快捷配置">
+          <div className="connection-services" aria-label={t('服务快捷配置')}>
             {services.map((service) => (
               <button
                 key={service.label}
@@ -325,6 +309,7 @@ export function ConnectionEditor({
                   setProvider(service.provider);
                   setBaseUrl(service.baseUrl);
                   setModel(service.model);
+                  setContextTokens(String(defaultContextTokens));
                   setParameters({});
                   setApiKey('');
                   setError('');
@@ -337,9 +322,9 @@ export function ConnectionEditor({
         )}
         <div className="form-columns">
           <label>
-            协议
+            {t('协议')}
             <select
-              aria-label="协议"
+              aria-label={t('协议')}
               value={provider}
               onChange={(event) => {
                 setProvider(event.target.value as ConnectionInput['provider']);
@@ -353,24 +338,24 @@ export function ConnectionEditor({
             </select>
           </label>
           <label>
-            模型 ID
+            {t('模型 ID')}
             <input
               value={model}
               maxLength={200}
               autoComplete="off"
-              placeholder="模型名称"
+              placeholder={t('模型名称')}
               onChange={(event) => setModel(event.target.value)}
             />
           </label>
         </div>
         <label>
-          API 地址
+          {t('API 地址')}
           <input
             type="url"
             value={baseUrl}
             maxLength={2048}
             autoComplete="off"
-            placeholder="留空使用所选协议的官方地址"
+            placeholder={t('留空使用所选协议的官方地址')}
             onChange={(event) => setBaseUrl(event.target.value)}
           />
         </label>
@@ -381,78 +366,43 @@ export function ConnectionEditor({
             value={apiKey}
             maxLength={16384}
             autoComplete="off"
-            placeholder={sameCredentialTarget ? '已保存，留空保留' : '输入密钥'}
+            placeholder={sameCredentialTarget ? t('已保存，留空保留') : t('输入密钥')}
             onChange={(event) => setApiKey(event.target.value)}
           />
         </label>
+        <ContextTokenFields value={contextTokens} onChange={setContextTokens} />
         <details className="connection-parameters">
           <summary>
-            <Icon name="settings" size={15} />
-            模型参数
+            <Icon name="sliders" size={15} />
+            {t('模型参数')}
           </summary>
-          <div className="connection-parameter-grid">
-            {numeric('temperature', 'Temperature', 0, 2, 0.1)}
-            {numeric('topP', 'Top-P', 0, 1, 0.05)}
-            {provider !== 'openai' && numeric('topK', 'Top-K', 1, 1_000_000, 1)}
-            {provider !== 'openai' && (
-              <label>
-                思考模式
-                <select
-                  aria-label="思考模式"
-                  value={parameters.thinking ?? ''}
-                  onChange={(event) => changeParameter('thinking', event.target.value)}
-                >
-                  <option value="">模型默认</option>
-                  <option value="enabled">开启</option>
-                  <option value="disabled">关闭</option>
-                  {provider === 'anthropic' && <option value="adaptive">自适应</option>}
-                </select>
-              </label>
-            )}
-            {parameters.thinking === 'enabled' &&
-              numeric('thinkingBudgetTokens', '思考 token 上限', 1024, 1_000_000, 1)}
-            {provider !== 'google' && (
-              <label>
-                推理强度
-                <select
-                  aria-label="推理强度"
-                  value={parameters.reasoningEffort ?? ''}
-                  onChange={(event) => changeParameter('reasoningEffort', event.target.value)}
-                >
-                  <option value="">模型默认</option>
-                  {(provider === 'openai'
-                    ? ['minimal', 'low', 'medium', 'high', 'xhigh']
-                    : ['low', 'medium', 'high', 'max']
-                  ).map((level) => (
-                    <option key={level} value={level}>
-                      {level}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <label>
-              显示名称
-              <input
-                value={label}
-                maxLength={100}
-                placeholder="与模型相同"
-                onChange={(event) => setLabel(event.target.value)}
-              />
-            </label>
-          </div>
-          {baseUrl.startsWith('https://api.deepseek.com/anthropic') && (
-            <small>DeepSeek 会忽略 Top-K；思考模式下部分采样参数由服务端决定。</small>
+          <ModelParameterFields
+            provider={provider}
+            responses
+            value={parameters}
+            onChange={setParameters}
+          />
+          <label>
+            {t('显示名称')}
+            <input
+              value={label}
+              maxLength={100}
+              placeholder={t('与模型相同')}
+              onChange={(event) => setLabel(event.target.value)}
+            />
+          </label>
+          {isDeepSeekAnthropic({ provider, endpoint: baseUrl }) && (
+            <small>{t('DeepSeek 会忽略 Top-K；思考模式下部分采样参数由服务端决定。')}</small>
           )}
         </details>
         <div className="connection-editor-actions">
           {onCancel && (
             <button className="text-button" type="button" onClick={onCancel}>
-              取消
+              {t('取消')}
             </button>
           )}
           <button className="primary-button" type="button" onClick={() => void save()}>
-            {busy ? '保存中…' : '保存模型'}
+            {busy ? t('保存中…') : t('保存模型')}
           </button>
         </div>
       </fieldset>

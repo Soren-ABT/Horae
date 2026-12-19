@@ -28,6 +28,46 @@ function serial(server: PipeAuthenticator) {
 afterEach(() => vi.restoreAllMocks());
 
 describe('short authenticated exchanges for pending local work', () => {
+  it('keeps the same paper import receipt across a slow download and PDF indexing', async () => {
+    const key = randomBytes(32);
+    const gate = barrier();
+    let calls = 0,
+      polls = 0;
+    const server = new PipeAuthenticator(key, identity, async () => {
+      calls++;
+      await gate.work;
+      return { pdfState: 'saved' };
+    });
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    const transport = async (bytes: Uint8Array) => {
+      if (JSON.parse(Buffer.from(bytes).toString()).kind === 'poll') {
+        polls++;
+        if (polls === 1) clock.mockReturnValue(now + 45000);
+        if (polls === 2) {
+          gate.release();
+          await new Promise<void>((done) => setImmediate(done));
+        }
+      }
+      return server.handle(bytes);
+    };
+    try {
+      await expect(
+        authenticatedRequest(
+          key,
+          identity,
+          transport,
+          'desktop.savePaper',
+          {},
+          'paper-import',
+          options,
+        ),
+      ).resolves.toEqual({ pdfState: 'saved' });
+      expect(calls).toBe(1);
+    } finally {
+      gate.release();
+    }
+  });
   it('serves queries and cancellation on a single serial bridge while long work is pending', async () => {
     const key = randomBytes(32),
       blocked = barrier(),

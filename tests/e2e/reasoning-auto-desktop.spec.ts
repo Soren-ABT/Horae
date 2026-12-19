@@ -220,7 +220,7 @@ test('automatic reasoning policy persists without dispatch, returns unverified a
     })) as UserTaskView;
     expect(initial.run?.maxSteps).toBe(6);
     const identity = {
-      protocolVersion: 1,
+      protocolVersion: 1 as const,
       instanceId: randomUUID(),
       dataDirHash: dataDirectoryHash(dataDir),
       ownerEpoch: (await kernel.info()).ownerEpoch,
@@ -254,7 +254,11 @@ test('automatic reasoning policy persists without dispatch, returns unverified a
       args: [resolve('apps/desktop')],
       cwd: resolve('.'),
       env: {
-        ...process.env,
+        ...Object.fromEntries(
+          Object.entries(process.env).filter(
+            (entry): entry is [string, string] => typeof entry[1] === 'string',
+          ),
+        ),
         HORAE_E2E: '1',
         HORAE_DATA_DIR: dataDir,
         HORAE_ELECTRON_USER_DATA: join(directory, 'chromium'),
@@ -310,7 +314,7 @@ test('automatic reasoning policy persists without dispatch, returns unverified a
     await waitForCalls(3);
     const reasoningRow = page.locator('.reasoning-status-line');
     await expect(reasoningRow).toContainText('自动推理');
-    await expect(reasoningRow.locator('.hp-path-loader[data-shape="triangle"]')).toBeVisible();
+    await expect(reasoningRow.locator('[data-icon="reasoning"][data-running]')).toBeVisible();
     await expect(input).toBeFocused();
     expect(await page.getByRole('complementary', { name: '深入推理', exact: true }).count()).toBe(
       0,
@@ -319,7 +323,7 @@ test('automatic reasoning policy persists without dispatch, returns unverified a
     releaseHelper();
     await service.drain();
     await waitForCalls(4);
-    await expect(reasoningRow.locator('.hp-path-loader')).toHaveCount(0);
+    await expect(reasoningRow.locator('[data-icon="reasoning"][data-running]')).toHaveCount(0);
     let state = await page.evaluate(
       (taskId) => window.horae.getUserTask({ taskId }),
       created.task.id,
@@ -329,7 +333,7 @@ test('automatic reasoning policy persists without dispatch, returns unverified a
     expect(state!.run?.stepsAllocated).toBe(4);
     expect(state!.view.budget).toMatchObject({ spent: 40, reserved: 0, unknown: 0 });
     state = await selectDeliveredCandidate(service, created.task.id);
-    expect(state!.view.task.status).toBe('VERIFYING');
+    expect(state!.view.task.status).toBe('READY');
     expect(state!.view.evidence).toHaveLength(0);
     const advisory = state!.reasoningAdvisories[0]!;
     expect(advisory).toMatchObject({
@@ -360,35 +364,34 @@ test('automatic reasoning policy persists without dispatch, returns unverified a
     await capture('advisory');
     await page.getByRole('button', { name: '关闭工作面板', exact: true }).click();
     await openTaskPanel(page, '证据与验收');
-    await page.getByRole('button', { name: '查看待审阅候选 ↗', exact: true }).click();
+    await page
+      .getByRole('complementary', { name: '证据与验收', exact: true })
+      .getByRole('button', { name: '查看当前答复 ↗', exact: true })
+      .click();
     const rootReader = page.getByRole('complementary', { name: '保存的公开内容', exact: true });
     await rootReader.getByRole('button', { name: '切换文档源码', exact: true }).click();
     await expect(
       rootReader.getByRole('region', { name: '文档原文内容', exact: true }),
     ).toContainText('reasoningDisposition');
     await page.getByRole('button', { name: '关闭工作面板', exact: true }).click();
-    await page.getByRole('button', { name: '确认完成此版本', exact: true }).click();
-    await expect
-      .poll(() =>
-        page.evaluate(
-          (taskId) => window.horae.getUserTask({ taskId }).then((value) => value?.view.task.status),
-          created.task.id,
-        ),
-      )
-      .toBe('ACCEPTED');
+    await expect(page.getByRole('button', { name: '确认完成此版本', exact: true })).toHaveCount(0);
     state = await page.evaluate((taskId) => window.horae.getUserTask({ taskId }), created.task.id);
-    expect(state!.reviews.at(-1)?.unverifiedReasoningReportHashes).toContain(
-      advisory.reportArtifactHash,
-    );
+    expect(state!.run?.reason).toBe('DELIVERED');
+    expect(state!.reviews).toHaveLength(0);
+    expect(state!.reasoningAdvisories[0]).toMatchObject({
+      reportArtifactHash: advisory.reportArtifactHash,
+      assurance: 'UNVERIFIED_ADVISORY',
+      checkCoverage: 'NONE',
+    });
     expect(state!.view.evidence).toHaveLength(0);
     expect(calls).toBe(4);
-    await capture('human-accepted');
+    await capture('delivered');
     const remainingPanel = page.getByRole('button', { name: '关闭工作面板', exact: true });
     if (await remainingPanel.count()) await remainingPanel.click();
     await openTaskPanel(page, '运行记录');
     await page.getByLabel('自动推进步数', { exact: true }).fill('4');
     await page.getByRole('button', { name: '关闭工作面板', exact: true }).click();
-    await input.fill('继续检查新的条件 D，明确这是对已接受版本之后的新输入。');
+    await input.fill('继续检查新的条件 D，明确这是对已交付版本之后的新输入。');
     await page.getByRole('button', { name: '提交并推进', exact: true }).click();
     await waitForCalls(7);
     await service.drain();
@@ -427,11 +430,11 @@ test('automatic reasoning policy persists without dispatch, returns unverified a
       reason: 'EXISTING_RUN_ALLOWANCE_REQUIRED',
       workUnitId: null,
     });
-    await page.getByRole('button', { name: '添加上下文', exact: true }).click();
-    await page.getByRole('menuitem', { name: /深入推理/ }).click();
-    const history = page.getByText('自动触发记录', { exact: true });
+    await openTaskPanel(page, '深入推理');
+    const dock = page.getByRole('complementary', { name: '深入推理', exact: true });
+    const history = dock.getByText('自动触发记录', { exact: true });
     await history.click();
-    const skipped = page.locator('[data-reason="EXISTING_RUN_ALLOWANCE_REQUIRED"]');
+    const skipped = dock.locator('[data-reason="EXISTING_RUN_ALLOWANCE_REQUIRED"]');
     await expect(skipped).toContainText('未触发');
     await expect(skipped).toContainText('已授权步数不足');
     await capture('skipped');

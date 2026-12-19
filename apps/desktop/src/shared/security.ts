@@ -29,6 +29,7 @@ import {
   TestModelEntryInputSchema,
 } from '../../../../packages/contracts/src/model-resources.js';
 import { z } from 'zod';
+import { DesktopGoalCommandSchema } from '../../../../packages/contracts/src/session-goal.js';
 import { DesktopReadInputSchema } from '../../../../packages/contracts/src/desktop-read.js';
 import { IdentifierSchema as id } from '../../../../packages/contracts/src/index.js';
 import { TaskDiagnosticsInputSchema } from '../../../../packages/contracts/src/task-diagnostics.js';
@@ -82,6 +83,7 @@ import { QueryProjectFileNamesInputSchema } from '../../../../packages/contracts
 import { QueryKnowledgeLibraryInputSchema } from '../../../../packages/contracts/src/knowledge-library.js';
 import {
   GetUserApprovalsInputSchema,
+  GetApprovalEditPreviewInputSchema,
   ConfigureUserApprovalInputSchema,
   DecideUserApprovalInputSchema,
 } from '../../../../packages/contracts/src/approval.js';
@@ -168,6 +170,7 @@ import {
   RevokeNetworkInputSchema,
   RunNetFetchInputSchema,
 } from '../../../../packages/contracts/src/net.js';
+import { ConfigureWebSearchSchema } from '../../../../packages/contracts/src/web-search.js';
 import {
   ConnectionInputSchema,
   TestConnectionInputSchema,
@@ -176,19 +179,17 @@ import { CreateModelTaskInputSchema } from '../../../../packages/contracts/src/m
 import {
   CreateUserTaskInputSchema,
   MigrateUserTaskInputSchema,
-  ConfigureUserCollaborationInputSchema,
-  DisableUserCollaborationInputSchema,
   GetUserCollaborationStagesInputSchema,
   StartUserTaskInputSchema,
   AppendUserMessageInputSchema,
   SubmitUserMessageInputSchema,
   StopUserTaskInputSchema,
   GetUserInboxInputSchema,
+  EditUserInboxQueueInputSchema,
   GetUserSubmissionInputSchema,
   ApplyUserInboxInputSchema,
   PauseUserTaskInputSchema,
   ResumeUserTaskInputSchema,
-  ReviewUserTaskInputSchema,
   GetUserTaskInputSchema,
   GetProjectSnapshotInputSchema,
   BindUserProjectInputSchema,
@@ -203,7 +204,23 @@ import {
 } from '../../../../packages/contracts/src/user-task.js';
 
 const connection = ConnectionInputSchema;
+import { PaperCardsQuery, PaperHeadersQuery, SavePaperSchema } from '../../../../packages/contracts/src/paper-search.js';
+import { SaveMcpServerSchema, McpServerRevisionSchema, McpServerRefSchema, McpTaskScopeSchema, McpGrantChangeSchema } from '../../../../packages/contracts/src/mcp-registry.js';
 export const DesktopCallSchema = z.discriminatedUnion('method', [
+  z.strictObject({method:z.literal('paperCards'), args:PaperCardsQuery}),
+  z.strictObject({method:z.literal('paperCardHeaders'), args:PaperHeadersQuery}),
+  z.strictObject({method:z.enum(['savePaper','attachPaperPdf']), args:SavePaperSchema}),
+  z.strictObject({method:z.literal('documentWorkbench'),args:DocumentCommandSchema}),
+  z.strictObject({method:z.literal('checkPaper'),args:PaperSelectionSchema}),
+  z.strictObject({method:z.literal('mcpServers')}),
+  z.strictObject({method:z.literal('agentMd'),args:AgentMdCommandSchema}),
+  z.strictObject({method:z.literal('globalMemory'),args:GlobalMemoryCommandSchema}),
+  z.strictObject({method:z.literal('contextSummary'),args:ContextSummaryQuery}),
+  z.strictObject({method:z.literal('saveMcpServer'), args:SaveMcpServerSchema}),
+  z.strictObject({method:z.enum(['disableMcpServer','refreshMcpServer','authorizeMcpServer']), args:McpServerRevisionSchema}),
+  z.strictObject({method:z.literal('mcpAuthorization'), args:McpServerRefSchema}),
+  z.strictObject({method:z.literal('mcpTaskGrants'), args:McpTaskScopeSchema}),
+  z.strictObject({method:z.literal('changeMcpGrant'), args:McpGrantChangeSchema}),
   z.strictObject({
     method: z.literal('windowEdit'),
     args: z.strictObject({
@@ -225,6 +242,12 @@ export const DesktopCallSchema = z.discriminatedUnion('method', [
   z.strictObject({
     method: z.literal('prepareAttachments'),
     args: PrepareAttachmentsInputSchema,
+  }),
+  z.strictObject({
+    method: z.literal('prepareDroppedAttachments'),
+    args: PrepareAttachmentsInputSchema.extend({
+      filePaths: z.array(z.string().min(1).max(32_768)).min(1).max(16),
+    }),
   }),
   z.strictObject({
     method: z.literal('prepareRegisteredAttachments'),
@@ -300,6 +323,10 @@ export const DesktopCallSchema = z.discriminatedUnion('method', [
   z.strictObject({
     method: z.literal('queryProjectFileNames'),
     args: QueryProjectFileNamesInputSchema,
+  }),
+  z.strictObject({
+    method: z.literal('getApprovalEditPreview'),
+    args: GetApprovalEditPreviewInputSchema,
   }),
   z.strictObject({
     method: z.literal('getUserApprovals'),
@@ -562,6 +589,11 @@ export const DesktopCallSchema = z.discriminatedUnion('method', [
     method: z.literal('enableUserNetwork'),
     args: EnableNetworkInputSchema,
   }),
+  z.strictObject({ method: z.literal('getWebSearchSettings') }),
+  z.strictObject({
+    method: z.literal('configureWebSearch'),
+    args: ConfigureWebSearchSchema,
+  }),
   z.strictObject({
     method: z.literal('revokeUserNetwork'),
     args: RevokeNetworkInputSchema,
@@ -658,14 +690,6 @@ export const DesktopCallSchema = z.discriminatedUnion('method', [
     method: z.literal('migrateUserTask'),
     args: MigrateUserTaskInputSchema,
   }),
-  z.strictObject({
-    method: z.literal('configureUserCollaboration'),
-    args: ConfigureUserCollaborationInputSchema,
-  }),
-  z.strictObject({
-    method: z.literal('disableUserCollaboration'),
-    args: DisableUserCollaborationInputSchema,
-  }),
   z.strictObject({ method: z.literal('getUserTask'), args: GetUserTaskInputSchema }),
   z.strictObject({ method: z.literal('readAssistantPreview'), args: ReadAssistantPreviewSchema }),
   z.strictObject({ method: z.literal('exportTaskDiagnostics'), args: TaskDiagnosticsInputSchema }),
@@ -701,6 +725,14 @@ export const DesktopCallSchema = z.discriminatedUnion('method', [
   z.strictObject({
     method: z.literal('getUserInbox'),
     args: GetUserInboxInputSchema,
+  }),
+  z.strictObject({
+    method: z.literal('sessionGoal'),
+    args: DesktopGoalCommandSchema,
+  }),
+  z.strictObject({
+    method: z.literal('editUserInboxQueue'),
+    args: EditUserInboxQueueInputSchema,
   }),
   z.strictObject({
     method: z.literal('getUserSubmission'),
@@ -742,10 +774,6 @@ export const DesktopCallSchema = z.discriminatedUnion('method', [
   z.strictObject({
     method: z.literal('selectCandidate'),
     args: SelectCandidateSchema,
-  }),
-  z.strictObject({
-    method: z.literal('reviewUserTask'),
-    args: ReviewUserTaskInputSchema,
   }),
   z.strictObject({
     method: z.literal('reconcileUserTask'),
@@ -868,3 +896,7 @@ export const DesktopCallSchema = z.discriminatedUnion('method', [
 ]);
 
 export { isTrustedDocument, rendererCsp } from './renderer-security.js';
+import { DocumentCommandSchema } from './document-workbench.js';
+import { PaperSelectionSchema } from '../../../../packages/contracts/src/paper-search.js';
+import { AgentMdCommandSchema } from '../../../../packages/contracts/src/agent-md.js';
+import { ContextSummaryQuery, GlobalMemoryCommandSchema } from '../../../../packages/contracts/src/global-memory.js';

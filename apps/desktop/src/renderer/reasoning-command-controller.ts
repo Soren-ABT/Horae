@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import type { Dispatch, SetStateAction } from 'react';
 import type {
   StartUserReasoningInput,
@@ -90,10 +91,10 @@ export function createReasoningCommands({
         if (confirmed) {
           rejectedRef.current = confirmed[1]!;
           setRejectedCode(confirmed[1]!);
-          setError('这次推理未创建。请核对当前任务状态、问题和授权，再重新确认。');
+          setError(t('这次推理未创建。请核对当前任务状态、问题和授权，再重新确认。'));
           return;
         }
-        setError('未收到推理回执。核对并重试沿用同一份问题与授权，不另建推理或额度。');
+        setError(t('未收到推理回执。核对并重试沿用同一份问题与授权，不另建推理或额度。'));
         throw e;
       }
     });
@@ -101,7 +102,7 @@ export function createReasoningCommands({
   const reconfirmRejected = () => {
     if (!rejectedCode) return;
     if (clearPendingReasoning(taskId)) {
-      setError('已确认请求被拒绝，但本机记录尚未清理；请保留问题并重试清理。');
+      setError(t('已确认请求被拒绝，但本机记录尚未清理；请保留问题并重试清理。'));
       return;
     }
     pendingRef.current = null;
@@ -127,7 +128,7 @@ export function createReasoningCommands({
         await refresh();
       } catch (e) {
         if (!scope.current(token)) return;
-        setError(e instanceof Error ? e.message : '推理操作未完成。');
+        setError(e instanceof Error ? e.message : t('推理操作未完成。'));
         throw e;
       }
     });

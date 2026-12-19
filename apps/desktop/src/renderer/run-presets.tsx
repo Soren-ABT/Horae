@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { useRef, useState } from 'react';
 import type { ConnectionSummary, Mode } from '../shared/types.js';
 import type { CreateModelTaskInput } from '../../../../packages/contracts/src/model-task-plan.js';
@@ -18,20 +19,23 @@ import './run-presets.css';
 
 export const collaborationLabels = {
   SINGLE: '单执行者',
-  PAIRED: '额外审阅',
+  PAIRED: '单执行者',
   DELEGATED: '历史协作',
   ULTRA: 'Ultra',
 };
 export const presetGroups = [
   { id: 'SINGLE', label: '单执行者' },
-  { id: 'PAIRED', label: '额外审阅' },
   { id: 'DELEGATED', label: '历史协作' },
   { id: 'ULTRA', label: 'Ultra' },
   { id: 'REASONING', label: '推理模型' },
 ] as const;
 type PresetGroup = (typeof presetGroups)[number]['id'];
 export const presetGroup = (preset: RunPresetVersion): PresetGroup =>
-  preset.purpose === 'REASONING' ? 'REASONING' : preset.collaboration.kind;
+  preset.purpose === 'REASONING'
+    ? 'REASONING'
+    : preset.collaboration.kind === 'PAIRED'
+      ? 'SINGLE'
+      : preset.collaboration.kind;
 export const slotInput = (slot: FrozenPresetSlot) => ({
   connectionId: slot.modelBinding.connectionId,
   connectionRevision: slot.modelBinding.connectionRevision,
@@ -66,27 +70,21 @@ function PresetGlyph({ group }: { group: PresetGroup }) {
   const points =
     group === 'SINGLE'
       ? [[24, 24]]
-      : group === 'PAIRED'
+      : group === 'DELEGATED'
         ? [
-            [12, 24],
-            [36, 24],
+            [24, 10],
+            [10, 36],
+            [38, 36],
           ]
-        : group === 'DELEGATED'
-          ? [
-              [24, 10],
-              [10, 36],
-              [38, 36],
-            ]
-          : [
-              [24, 24],
-              [24, 5],
-              [43, 24],
-              [24, 43],
-              [5, 24],
-            ];
+        : [
+            [24, 24],
+            [24, 5],
+            [43, 24],
+            [24, 43],
+            [5, 24],
+          ];
   return (
     <svg width="48" height="48" viewBox="0 0 48 48" fill="none" aria-hidden="true">
-      {group === 'PAIRED' && <path d="M17 24h14" stroke="currentColor" strokeWidth="1.5" />}
       {group === 'DELEGATED' && (
         <path d="M24 15v8H10v8m14-8h14v8" stroke="currentColor" strokeWidth="1.5" />
       )}
@@ -132,10 +130,11 @@ export function RunPresetSettings({
   const selected = group ? presetGroups.find((item) => item.id === group)! : null;
   const presets = navigation.presets.filter((preset) => presetGroup(preset) === group);
   return (
-    <section className="preset-settings" aria-label="运行预设">
-      <header className="settings-section-heading">
-        <h1>{selected?.label ?? '运行预设'}</h1>
-        {group && (
+    <details className="preset-settings">
+      <summary>{t('运行预设')}</summary>
+      {group && (
+        <header className="settings-section-heading">
+          <h2>{t(selected?.label ?? '')}</h2>
           <button
             className="text-button"
             onClick={() => {
@@ -144,10 +143,10 @@ export function RunPresetSettings({
               setEditing(undefined);
             }}
           >
-            ← 全部模式
+            {t('← 全部模式')}
           </button>
-        )}
-      </header>
+        </header>
+      )}
       {!group ? (
         <div className="preset-mode-grid">
           {presetGroups.map((item) => {
@@ -169,9 +168,9 @@ export function RunPresetSettings({
                 <span className="preset-mode-glyph">
                   <PresetGlyph group={item.id} />
                 </span>
-                <strong>{item.label}</strong>
+                <strong>{t(item.label)}</strong>
                 {count > 0 && (
-                  <span className="preset-mode-count" aria-label={count + ' 个配置'}>
+                  <span className="preset-mode-count" aria-label={t('{count} 个配置', { count })}>
                     {count}
                   </span>
                 )}
@@ -189,7 +188,7 @@ export function RunPresetSettings({
                 setEditing(null);
               }}
             >
-              <Icon name="plus" size={16} /> 新建配置
+              <Icon name="compose" size={16} /> {t('新建配置')}
             </button>
           </div>
           <div className="preset-list">
@@ -198,26 +197,28 @@ export function RunPresetSettings({
                 <div>
                   <h2>
                     {preset.name}
-                    {navigation.preferences.defaultPresetId === preset.id && <small>默认</small>}
+                    {navigation.preferences.defaultPresetId === preset.id && (
+                      <small>{t('默认')}</small>
+                    )}
                   </h2>
                   <p>
                     {preset.primary.modelBinding.model} ·{' '}
                     {preset.purpose === 'REASONING'
-                      ? '任务内推理'
+                      ? t('任务内推理')
                       : modePresentation(preset.mode).title}
                   </p>
                 </div>
                 <div className="row-actions">
                   <button
                     className="icon-button"
-                    aria-label={'编辑 ' + preset.name}
-                    title="编辑"
+                    aria-label={t('编辑 {name}', { name: preset.name })}
+                    title={t('编辑')}
                     onClick={() => {
                       editorGeneration.current++;
                       setEditing(preset);
                     }}
                   >
-                    <Icon name="settings" size={17} />
+                    <Icon name="edit" size={17} />
                   </button>
                   {preset.purpose !== 'REASONING' && (
                     <button
@@ -229,7 +230,7 @@ export function RunPresetSettings({
                       }
                       onClick={() => void onDefault(preset.id)}
                     >
-                      设为默认
+                      {t('设为默认')}
                     </button>
                   )}
                   <button
@@ -237,7 +238,7 @@ export function RunPresetSettings({
                     disabled={!!busy}
                     onClick={() => void onDelete(preset)}
                   >
-                    删除
+                    {t('删除')}
                   </button>
                 </div>
               </article>
@@ -264,7 +265,7 @@ export function RunPresetSettings({
           }}
         />
       )}
-    </section>
+    </details>
   );
 }
 
@@ -301,15 +302,7 @@ function RunPresetEditor({
   const [primary, setPrimary] = useState<CreateModelTaskInput | null>(() =>
     preset ? configuration(preset.primary, preset.budgetMicroUsd) : null,
   );
-  const [kind, setKind] = useState<RunPresetInput['collaboration']['kind']>(
-    reasoning ? (previous?.kind === 'PAIRED' ? 'PAIRED' : 'SINGLE') : group,
-  );
-  const [reviewer, setReviewer] = useState<CreateModelTaskInput | null>(() =>
-    previous?.kind === 'PAIRED' ? configuration(previous.reviewer, preset!.budgetMicroUsd) : null,
-  );
-  const [rounds, setRounds] = useState(
-    previous?.kind === 'PAIRED' ? Math.min(previous.rounds, reasoning ? 4 : 8) : 1,
-  );
+  const kind = reasoning ? 'SINGLE' : group;
   const previousCluster =
     previous && (previous.kind === 'DELEGATED' || previous.kind === 'ULTRA')
       ? previous.cluster
@@ -321,7 +314,7 @@ function RunPresetEditor({
         model: editableModel(slot),
       })) ?? [],
   );
-  const [editingSlot, setEditingSlot] = useState<'primary' | 'reviewer' | 'role' | null>(
+  const [editingSlot, setEditingSlot] = useState<'primary' | 'role' | null>(
     primary ? null : 'primary',
   );
   const [roleId, setRoleId] = useState<string | null>(null);
@@ -347,8 +340,7 @@ function RunPresetEditor({
     Number.isInteger(Number(steps)) &&
     Number(steps) >= 1 &&
     Number(steps) <= 200 &&
-    (!reasoning || kind !== 'PAIRED' || Number(steps) >= 1 + 2 * rounds) &&
-    (kind === 'SINGLE' || (kind === 'PAIRED' ? !!reviewer : roles.length > 0 && clusterReady)) &&
+    (kind === 'SINGLE' || (roles.length > 0 && clusterReady)) &&
     (!cluster ||
       (Number.isInteger(maxScopes) &&
         maxScopes >= 1 &&
@@ -360,8 +352,6 @@ function RunPresetEditor({
     if (!valid || !primary || savingRef.current || busy) return;
     let collaboration: RunPresetInput['collaboration'];
     if (kind === 'SINGLE') collaboration = { kind };
-    else if (kind === 'PAIRED' && reviewer)
-      collaboration = { kind, reviewer: modelInput(reviewer), rounds };
     else if (kind === 'DELEGATED' || kind === 'ULTRA')
       collaboration = {
         kind,
@@ -413,68 +403,38 @@ function RunPresetEditor({
   const currentConfig =
     editingSlot === 'primary'
       ? primary
-      : editingSlot === 'reviewer'
-        ? reviewer
-        : editingRole
-          ? { ...editingRole.model, budgetMicroUsd: primary?.budgetMicroUsd ?? 100 }
-          : undefined;
-  const modelName = (input: CreateModelTaskInput | null) => input?.priceProfile.model ?? '选择模型';
+      : editingRole
+        ? { ...editingRole.model, budgetMicroUsd: primary?.budgetMicroUsd ?? 100 }
+        : undefined;
+  const modelName = (input: CreateModelTaskInput | null) =>
+    input?.priceProfile.model ?? t('选择模型');
   return (
     <div className="preset-editor">
       <div className="preset-editor-heading">
         <button className="text-button" onClick={onBack}>
-          ← 已保存配置
+          {t('← 已保存配置')}
         </button>
         <label className="preset-name">
-          <span className="sr-only">预设名称</span>
+          <span className="sr-only">{t('预设名称')}</span>
           <input
             value={name}
             maxLength={256}
             onChange={(event) => setName(event.target.value)}
-            aria-label="预设名称"
+            aria-label={t('预设名称')}
           />
         </label>
       </div>
-      {reasoning && (
-        <div className="preset-reasoning-kind" role="group" aria-label="推理执行方式">
-          <button type="button" aria-pressed={kind === 'SINGLE'} onClick={() => setKind('SINGLE')}>
-            <PresetGlyph group="SINGLE" />
-            <span>单模型</span>
-          </button>
-          <button type="button" aria-pressed={kind === 'PAIRED'} onClick={() => setKind('PAIRED')}>
-            <PresetGlyph group="PAIRED" />
-            <span>多模型审阅</span>
-          </button>
-        </div>
-      )}
       <div className="preset-role-flow">
         <button
           className="preset-role-node"
           type="button"
           onClick={() => setEditingSlot('primary')}
-          aria-label={reasoning ? '配置推理模型' : '配置主执行模型'}
+          aria-label={reasoning ? t('配置推理模型') : t('配置主执行模型')}
         >
           <Icon name={reasoning ? 'reasoning' : 'activity'} size={24} />
-          <span>{reasoning ? '推理' : '主执行'}</span>
+          <span>{reasoning ? t('推理') : t('主执行')}</span>
           <strong>{modelName(primary)}</strong>
         </button>
-        {kind === 'PAIRED' && (
-          <>
-            <span className="preset-flow-arrow" aria-hidden="true">
-              ⇄
-            </span>
-            <button
-              className="preset-role-node"
-              type="button"
-              onClick={() => setEditingSlot('reviewer')}
-              aria-label={reasoning ? '配置批判模型' : '配置审阅模型'}
-            >
-              <Icon name="shield" size={24} />
-              <span>{reasoning ? '批判' : '审阅'}</span>
-              <strong>{modelName(reviewer)}</strong>
-            </button>
-          </>
-        )}
       </div>
       {cluster && (
         <section className="preset-cluster-roles">
@@ -485,7 +445,7 @@ function RunPresetEditor({
                   className="preset-role-node"
                   type="button"
                   onClick={() => openRole(role)}
-                  aria-label={'配置角色 ' + role.label}
+                  aria-label={t('配置角色 {name}', { name: t(role.label) })}
                 >
                   <Icon name="cluster" size={22} />
                   <span>{role.label}</span>
@@ -494,7 +454,7 @@ function RunPresetEditor({
                 <button
                   className="icon-button"
                   type="button"
-                  aria-label={'移除角色 ' + role.label}
+                  aria-label={t('移除角色 {name}', { name: t(role.label) })}
                   onClick={() => setRoles((old) => old.filter((item) => item.id !== role.id))}
                 >
                   ×
@@ -508,36 +468,32 @@ function RunPresetEditor({
               onClick={() => openRole()}
             >
               <Icon name="plus" size={22} />
-              <span>添加 Agent</span>
+              <span>{t('添加 Agent')}</span>
             </button>
           </div>
           {!clusterReady && (
             <p className="model-reason" role="status">
-              集群暂不可用。
+              {t('集群暂不可用。')}
             </p>
           )}
         </section>
       )}
       {editingSlot && (
-        <section className="preset-model-editor" aria-label="预设模型配置">
+        <section className="preset-model-editor" aria-label={t('预设模型配置')}>
           <header>
             <h2>
               {editingSlot === 'primary'
                 ? reasoning
-                  ? '推理模型'
-                  : '主执行模型'
-                : editingSlot === 'reviewer'
-                  ? reasoning
-                    ? '批判模型'
-                    : '审阅模型'
-                  : roleId
-                    ? '编辑 Agent'
-                    : '添加 Agent'}
+                  ? t('推理模型')
+                  : t('主执行模型')
+                : roleId
+                  ? t('编辑 Agent')
+                  : t('添加 Agent')}
             </h2>
             <button
               type="button"
               className="icon-button"
-              aria-label="关闭模型配置"
+              aria-label={t('关闭模型配置')}
               onClick={() => setEditingSlot(null)}
             >
               ×
@@ -546,18 +502,18 @@ function RunPresetEditor({
           {editingSlot === 'role' && (
             <>
               <label>
-                角色名称
+                {t('角色名称')}
                 <input
                   value={roleLabel}
                   maxLength={128}
                   onChange={(event) => setRoleLabel(event.target.value)}
-                  placeholder="例如：反例审阅"
+                  placeholder={t('例如：反例审阅')}
                 />
               </label>
               <details className="model-advanced">
-                <summary>工具与范围</summary>
+                <summary>{t('工具与范围')}</summary>
                 <fieldset>
-                  <legend className="sr-only">可申请的工具</legend>
+                  <legend className="sr-only">{t('可申请的工具')}</legend>
                   <div className="tool-check-grid">
                     {ClusterToolNameSchema.options.map((tool) => (
                       <label key={tool}>
@@ -578,12 +534,12 @@ function RunPresetEditor({
                   </div>
                 </fieldset>
                 <label>
-                  允许写路径
+                  {t('允许写路径')}
                   <textarea
                     value={roleWrites}
                     onChange={(event) => setRoleWrites(event.target.value)}
                     rows={2}
-                    placeholder="每行一个相对路径"
+                    placeholder={t('每行一个相对路径')}
                   />
                 </label>
                 <label className="inline-check">
@@ -592,7 +548,7 @@ function RunPresetEditor({
                     checked={roleCanSpawn}
                     onChange={(event) => setRoleCanSpawn(event.target.checked)}
                   />
-                  允许继续派发
+                  {t('允许继续派发')}
                 </label>
               </details>
             </>
@@ -611,10 +567,9 @@ function RunPresetEditor({
                 })}
             canSubmit={editingSlot !== 'role' || !!roleLabel.trim()}
             onConnections={onConnections}
-            submitLabel="使用此模型"
+            submitLabel={t('使用此模型')}
             onCreate={async (input) => {
               if (editingSlot === 'primary') setPrimary(input);
-              else if (editingSlot === 'reviewer') setReviewer(input);
               else {
                 const role = {
                   id: roleId ?? crypto.randomUUID(),
@@ -637,13 +592,13 @@ function RunPresetEditor({
         </section>
       )}
       <details className="model-advanced preset-runtime-options">
-        <summary>运行选项</summary>
+        <summary>{t('运行选项')}</summary>
         <div className="form-columns">
           {!reasoning && (
             <label>
-              工作模式
+              {t('工作模式')}
               <select
-                aria-label="工作模式"
+                aria-label={t('工作模式')}
                 value={mode}
                 onChange={(event) => setMode(event.target.value as Mode)}
               >
@@ -656,7 +611,7 @@ function RunPresetEditor({
             </label>
           )}
           <label>
-            每次推进最多轮数
+            {t('每次推进最多轮数')}
             <input
               type="number"
               min={1}
@@ -665,26 +620,10 @@ function RunPresetEditor({
               onChange={(event) => setSteps(event.target.value)}
             />
           </label>
-          {kind === 'PAIRED' && (
-            <label>
-              审阅修订轮数
-              <select
-                aria-label="审阅修订轮数"
-                value={rounds}
-                onChange={(event) => setRounds(Number(event.target.value))}
-              >
-                {Array.from({ length: reasoning ? 4 : 8 }, (_, i) => (
-                  <option key={i + 1} value={i + 1}>
-                    {i + 1}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
           {cluster && (
             <>
               <label>
-                并行调用
+                {t('并行调用')}
                 <select
                   value={maxActive}
                   onChange={(event) => setMaxActive(Number(event.target.value))}
@@ -695,7 +634,7 @@ function RunPresetEditor({
                 </select>
               </label>
               <label>
-                工作包上限
+                {t('工作包上限')}
                 <input
                   type="number"
                   min={1}
@@ -705,7 +644,7 @@ function RunPresetEditor({
                 />
               </label>
               <label>
-                派发深度
+                {t('派发深度')}
                 <select
                   value={maxDepth}
                   onChange={(event) => setMaxDepth(Number(event.target.value))}
@@ -716,7 +655,7 @@ function RunPresetEditor({
                 </select>
               </label>
               <label>
-                每工作包轮数
+                {t('每工作包轮数')}
                 <input
                   type="number"
                   min={1}
@@ -736,16 +675,16 @@ function RunPresetEditor({
                 checked={workspaceEdits}
                 onChange={(event) => setWorkspaceEdits(event.target.checked)}
               />
-              允许修改项目目录
+              {t('允许修改项目目录')}
             </label>
             <label>
-              工具动作审批
+              {t('工具动作审批')}
               <select
                 value={approvalMode}
                 onChange={(event) => setApprovalMode(event.target.value as 'ASK' | 'AUTO')}
               >
-                <option value="ASK">请求批准</option>
-                <option value="AUTO">已授权范围内自动执行</option>
+                <option value="ASK">{t('请求批准')}</option>
+                <option value="AUTO">{t('已授权范围内自动执行')}</option>
               </select>
             </label>
           </>
@@ -757,7 +696,7 @@ function RunPresetEditor({
           disabled={!valid || !!busy || saving || !!editingSlot}
           onClick={() => void save()}
         >
-          {saving ? '正在保存…' : '保存配置'}
+          {saving ? t('正在保存…') : t('保存配置')}
         </button>
       </div>
       {saveError && (

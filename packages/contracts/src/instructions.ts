@@ -1,5 +1,6 @@
 import { Sha256HexSchema as Hash } from './protocol-primitives.js';
 import { z } from 'zod';
+import { AgentMdManifestSchema } from './agent-md.js';
 import { IdentifierSchema, RevisionSchema } from './index.js';
 import { ProjectPathSchema } from './project.js';
 export const ProjectInstructionSchema = z.strictObject({
@@ -26,6 +27,7 @@ export const InstructionManifestSchema = z.strictObject({
   reconstruction: z.literal('external-authority-every-turn'),
   providerRoleBoundary: z.literal('application-serialized-text'),
   rootContractHash: Hash,
+  agentMd: AgentMdManifestSchema.optional(),
   modules: z
     .array(
       z.strictObject({

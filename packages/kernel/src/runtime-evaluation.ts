@@ -1,4 +1,9 @@
 import { z } from 'zod';
+import {
+  summarizeAgentMd,
+  validateManualArms,
+  verifyManualReceipt,
+} from './evaluation-agent-md.js';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { canonicalJson, HoraeError } from '../../contracts/src/index.js';
@@ -19,7 +24,7 @@ import {
   EvaluationGraderSchema,
   type EvaluationTrial,
 } from './evaluation-trials.js';
-import { familyInterval } from './evaluation-statistics.js';
+import { familyInterval, trialCoverage } from './evaluation-statistics.js';
 import { semanticGrader, validateGraderArtifacts } from './evaluation-grading.js';
 import { evaluationBuild, protocolVerified } from './evaluation-protocol.js';
 import {
@@ -109,6 +114,11 @@ export class RuntimeEvaluationAuthority {
       throw new HoraeError('EVAL_SPLIT_REQUIRED', 'Both independent splits are required');
     this.artifacts.read(pack.resourcesHash);
     if (pack.harnessComparison) {
+      validateManualArms(
+        pack.harnessComparison,
+        this.artifacts,
+        (h) => new HarnessPolicyAuthority(this.store, this.artifacts).get(h).manifest,
+      );
       this.artifacts.read(pack.harnessComparison.hypothesisHash);
       for (const arm of pack.harnessComparison.armBindings) {
         const policy = new HarnessPolicyAuthority(this.store, this.artifacts).get(arm.policyHash);
@@ -683,6 +693,7 @@ export class RuntimeEvaluationAuthority {
         'EVAL_RUN_BINDING',
         'Submitted output or costs differ from the real trial ledger',
       );
+    verifyManualReceipt(pack, c, trial);
     const grader = new EvaluationTrialAuthority(this.store, this.artifacts);
     const grade = trial && pack.version === 3 ? grader.gradeResult(input.receiptHash, c) : null;
     let status: EvaluationOutcome['status'] =
@@ -951,6 +962,7 @@ export class RuntimeEvaluationAuthority {
         : o.status !== 'PENDING',
     ).length;
     const reasonCodes: string[] = [];
+    if (pack.harnessComparison?.axis === 'AGENT_MD') reasonCodes.push('MANUAL_REVIEW_ONLY');
     if (pack.purpose !== 'MODEL_QUALITY') reasonCodes.push('MECHANISM_ONLY_NOT_MODEL_QUALITY');
     if (!outcomes.every((o) => !!o.trialId)) reasonCodes.push('REAL_RUN_COVERAGE_INCOMPLETE');
     if (pending) reasonCodes.push('TRIALS_PENDING');
@@ -990,24 +1002,16 @@ export class RuntimeEvaluationAuthority {
       reasonCodes.push('DELEGATION_BASELINES_UNCONFIRMED');
     const eligibleForDefault = reasonCodes.length === 0;
     const report: EvaluationReport = {
+      ...summarizeAgentMd(pack, outcomes, e.baselineHash, (h) =>
+        new EvaluationTrialAuthority(this.store, this.artifacts).receipt(h),
+      ),
       ...(pack.version === 3 ? { prefixPreparationCost } : {}),
       ...(pack.version === 3
         ? {
             version: 3 as const,
             confirmationDesign: pack.confirmationDesign!,
             protocolVerified: verifiedProtocol,
-            coverage: {
-              planned: outcomes.length,
-              started: outcomes.filter((o) => !!o.trialId).length,
-              terminal: terminalCount,
-              graded: outcomes.filter((o) => !!o.gradeHash).length,
-              pending,
-              infrastructureFailed: outcomes.filter((o) => o.status === 'HARNESS_ERROR').length,
-              passed: outcomes.filter((o) => o.status === 'PASS').length,
-              successLower: outcomes.filter((o) => o.status === 'PASS').length / outcomes.length,
-              successUpper:
-                (outcomes.filter((o) => o.status === 'PASS').length + pending) / outcomes.length,
-            },
+            coverage: trialCoverage(outcomes, terminalCount, pending),
           }
         : {}),
       reasonCodes,

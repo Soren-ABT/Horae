@@ -53,6 +53,7 @@ interface Stamp {
   generation: number;
 }
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+const attachmentOnlyGoal = '请查看附件。';
 const refusedCodes: Record<Refusal['outcome'], readonly string[]> = {
   PROJECT_REJECTED: ['PROJECT_VERSION_CONFLICT', 'PROJECT_NOT_FOUND'],
   RESOURCE_REJECTED: [
@@ -82,20 +83,25 @@ function refusalMessage(result: Refusal): string {
 }
 function createInput(context: FirstSendContext, uuid: () => string): ResourceInput | null {
   const { draft, resources, project } = context;
-  if (!draft.rootGoal.trim() || !resources || !context.resourcesReady || !context.attachmentsReady)
-    return null;
+  const goal = draft.rootGoal.trim() || (context.selections.length ? attachmentOnlyGoal : '');
+  if (!goal || !resources || !context.resourcesReady || !context.attachmentsReady) return null;
   return copy({
     requestId: uuid(),
     taskId: uuid(),
     expectedResourcesRevision: resources.revision,
+    useDefaultMcp: true,
+    desktopMemory: draft.pauseGlobalMemory ? 'PAUSE' : 'ALLOW',
+    initialWebSearch: 'public',
     strategy: resources.preferences.strategy,
     executorPool: resources.preferences.executorPool,
     pinnedModelEntryId: resources.preferences.pinnedModelEntryId,
-    extraReview: resources.preferences.extraReview,
-    goal: draft.rootGoal.trim(),
+    ...(draft.initialReasoning && { initialReasoning: draft.initialReasoning }),
+    goal,
     mode: newWorkMode(draft.mode),
     ...(context.selections.length ? { attachments: context.selections } : {}),
-    ...(project ? { projectId: project.id, projectRevision: project.revision } : {}),
+    ...(project
+      ? { projectId: project.id, projectRevision: project.revision, enableProjectEdits: true }
+      : {}),
     hardConstraints: draft.hardConstraints
       .map((text) => text.trim())
       .filter(Boolean)
@@ -111,13 +117,17 @@ export function completeFirstSendDraft(
   replace: (draft: GoalDraft) => void,
 ): string {
   if (
-    draft.rootGoal.trim() !== input.goal ||
+    (draft.rootGoal.trim() || (input.attachments?.length ? attachmentOnlyGoal : '')) !==
+      input.goal ||
     JSON.stringify(draft.hardConstraints.map((text) => text.trim()).filter(Boolean)) !==
       JSON.stringify(input.hardConstraints?.map((item) => item.text) ?? []) ||
-    newWorkMode(draft.mode) !== newWorkMode(input.mode ?? draft.mode)
+    newWorkMode(draft.mode) !== newWorkMode(input.mode ?? draft.mode) ||
+    !!draft.pauseGlobalMemory !== ('desktopMemory' in input && input.desktopMemory === 'PAUSE') ||
+    JSON.stringify(draft.initialReasoning) !== JSON.stringify('initialReasoning' in input ? input.initialReasoning : undefined)
   )
     return '';
-  const next = { ...draft, rootGoal: '', hardConstraints: [] };
+  const { pauseGlobalMemory: _pause, initialReasoning: _reasoning, ...defaults } = draft;
+  const next = { ...defaults, rootGoal: '', hardConstraints: [] };
   const issue = save(next);
   if (issue) return '文本草稿尚未清理，原提交身份已保留。' + issue;
   replace(next);
@@ -299,8 +309,11 @@ export class FirstSendController {
         this.change({ error: '附件草稿尚未恢复，原首次提交身份已保留。' });
         return;
       }
+      const { pauseGlobalMemory: _pause, initialReasoning: _reasoning, ...defaults } = draft;
       const recovered = {
-        ...draft,
+        ...defaults,
+        ...('initialReasoning' in input && input.initialReasoning ? { initialReasoning: input.initialReasoning } : {}),
+        ...('desktopMemory' in input && input.desktopMemory === 'PAUSE' ? {pauseGlobalMemory:true} : {}),
         mode: newWorkMode(input.mode ?? preset?.mode ?? draft.mode),
         rootGoal: input.goal,
         hardConstraints: input.hardConstraints?.map((item) => item.text) ?? [],

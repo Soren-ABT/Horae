@@ -815,6 +815,82 @@ describe('same-root research dossier authority', () => {
       }).dossier!.previousDossier,
     ).not.toBeNull();
   });
+  it('binds the projected comparison to a checked dossier revision and keeps judgments separate from arithmetic', () => {
+    const e = fixture();
+    e.enable();
+    const draft = e.draft(),
+      claim = draft.claims[0]!;
+    const labels = {
+      dataset: 'sample-v1',
+      split: 'dev',
+      metric: 'loss',
+      aggregation: 'equal',
+      unit: 'scalar',
+      budget: 'same',
+    };
+    claim.comparison = { baseline: labels, candidate: labels, direction: 'LOWER' };
+    claim.qualifiedConclusion = 'Only these two paired records.';
+    const pending = e.propose(draft, e.model());
+    expect(pending.claimReview).toMatchObject({ checked: false, unassessed: 1 });
+    const checked = e.check();
+    expect(checked.check?.deliveryEligible).toBe(true);
+    expect(checked.claimReview).toMatchObject({
+      checked: true,
+      unassessed: 0,
+      limited: 0,
+      pendingIds: [],
+    });
+    expect(e.authority.read({ taskId: 'task', section: 'assessments' }).items).toMatchObject([
+      {
+        claimId: 'difference',
+        status: 'DECLARED_SUPPORT',
+        dossierSubmittedBy: 'ROOT_MODEL',
+        program: { direction: 'MATCH', comparability: 'LABELS_MATCH', evidence: 'PASSED_SCOPE' },
+        semanticEntailment: 'NOT_CHECKED',
+        qualifiedConclusion: claim.qualifiedConclusion,
+      },
+    ]);
+    const relabelled = e.patch({
+      upsertClaims: [{ ...claim, comparison: { ...claim.comparison, direction: 'HIGHER' } }],
+    });
+    expect(relabelled.check).toBeNull();
+    expect(relabelled.claimReview?.checked).toBe(false);
+    expect(e.authority.read({ taskId: 'task', section: 'checks' }).total).toBe(0);
+    const conflict = e.check();
+    expect(conflict.check?.items).toContainEqual(
+      expect.objectContaining({
+        coverage: 'DECLARED_DIRECTION',
+        status: 'FAIL',
+        targetId: 'difference',
+      }),
+    );
+    expect(conflict.claimReview).toMatchObject({ conflicts: 1, pendingIds: ['difference'] });
+    expect(conflict.check?.deliveryEligible).toBe(false);
+    const candidate = e.candidate();
+    expect(() => e.authority.verifyDelivery(e.task(), candidate, e.ack())).toThrow(
+      /Declared evidence/,
+    );
+    e.update({ inputVersion: e.task().inputVersion + 1 });
+    expect(e.get().claimReview).toBeUndefined();
+    expect(e.get().assessments).toBeUndefined();
+  });
+  it('keeps competing records on the page and withholds a projection when a receipt is corrupt', () => {
+    const e = fixture();
+    e.enable();
+    const draft = e.draft();
+    draft.links.push({ ...draft.links[0]!, id: 'counter', relation: 'CONTRADICTS' });
+    e.propose(draft);
+    const checked = e.check();
+    expect(checked.check?.deliveryEligible).toBe(true);
+    expect(checked.assessments?.[0]).toMatchObject({
+      status: 'CONFLICT',
+      declared: { contradicts: 1, supports: 1 },
+      program: { evidence: 'PASSED_SCOPE' },
+    });
+    unlinkSync(e.artifacts.pathFor(checked.check!.artifactHash));
+    expect(e.get().check).toBeNull();
+    expect(e.get().assessments?.[0]?.program.evidence).toBe('NOT_CHECKED');
+  });
   it('checks real user-data negative differences with limited coverage and never copies resolver source text into receipts', () => {
     const e = fixture();
     e.enable();

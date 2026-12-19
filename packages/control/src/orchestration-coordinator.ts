@@ -18,6 +18,7 @@ interface OrchestrationPorts {
   desktop(method: string, input?: unknown, requestId?: string): Promise<unknown>;
   preflight(current: UserTaskView): Promise<void>;
   launch(view: TaskView, runId: string): void;
+  reconcileGoalExecutions(taskId: string): void;
   changed(): void;
 }
 
@@ -37,6 +38,8 @@ export class OrchestrationCoordinator {
   private pass: Promise<void> | undefined;
   private unsubscribe?: () => void;
   private admitting = false;
+  private closed = false;
+  private foreground?: Set<string>;
   private readonly workflows: WorkflowCoordinator;
   private readonly idleCapacity = IdleCapacitySchema.shape.capacity.parse(
     Number(process.env.HORAE_IDLE_CAPACITY ?? '1'),
@@ -49,7 +52,12 @@ export class OrchestrationCoordinator {
     this.workflows = new WorkflowCoordinator(client, ports.desktop, ports.changed);
   }
 
-  start(): void {
+  start(background = true): void {
+    // A stdio desktop owns only the goals explicitly started in this process.
+    if (!background) {
+      this.foreground = new Set();
+      return;
+    }
     this.admitting = true;
     this.unsubscribe = this.client.onStopped(() => this.stopAdmitting());
     this.timer = setInterval(() => void this.wake(), 1_000);
@@ -111,13 +119,31 @@ export class OrchestrationCoordinator {
   }
 
   private async manageGoal(input: GoalCommand) {
-    const reads = input.action === 'get' || input.action === 'list';
-    if (!reads && !this.admitting) throw new Error('SERVICE_STOPPING');
-    const result = await this.client.request('orchestration.goal', input);
-    if (!reads) {
-      this.ports.changed();
-      void this.wake();
+    if (input.action === 'get' || input.action === 'list')
+      return this.client.request('orchestration.goal', input);
+    if (this.closed || (!this.admitting && !this.foreground)) throw new Error('SERVICE_STOPPING');
+    const before = input.action === 'cancel' ? await this.task(input.taskId) : null;
+    if (this.closed) throw new Error('SERVICE_STOPPING');
+    const result = await this.client.request<SessionGoal>('orchestration.goal', input);
+    if (
+      result.state === 'CANCELLED' &&
+      before?.run &&
+      before.run.id === result.managedRunId &&
+      before.run.state !== 'STOPPED'
+    )
+      // The kernel already revoked admission for this run. Leave a dispatched
+      // model request connected until it reports its outcome and actual usage.
+      this.ports.reconcileGoalExecutions(input.taskId);
+    if (this.foreground) {
+      if (result.state === 'ACTIVE') this.foreground.add(input.taskId);
+      else this.foreground.delete(input.taskId);
+      if (!this.closed && this.foreground.size && !this.timer) {
+        this.timer = setInterval(() => void this.wake(), 1_000);
+        this.timer.unref();
+      }
     }
+    this.ports.changed();
+    void this.wake();
     return result;
   }
 
@@ -180,7 +206,7 @@ export class OrchestrationCoordinator {
   }
 
   wake(): Promise<void> {
-    if (!this.admitting) return Promise.resolve();
+    if (this.closed || (!this.admitting && !this.foreground?.size)) return Promise.resolve();
     this.pass ??= this.scan()
       .catch(() => {})
       .finally(() => {
@@ -190,6 +216,16 @@ export class OrchestrationCoordinator {
   }
 
   private async scan(): Promise<void> {
+    if (this.foreground) {
+      for (const taskId of this.foreground) {
+        if (this.closed) return;
+        if (this.ports.busy(taskId)) continue;
+        const goal = await this.currentGoal(taskId);
+        if (goal?.state === 'ACTIVE') await this.advanceGoal(goal).catch(() => {});
+        else this.foreground.delete(taskId);
+      }
+      return;
+    }
     await this.workflows.tick().catch(() => {});
     const idle = await this.client.request<{ offers: IdleTicket[]; recovery: IdleTicket[] }>(
       'orchestration.idleTick',
@@ -210,11 +246,19 @@ export class OrchestrationCoordinator {
     }
   }
 
+  private currentGoal(taskId: string) {
+    return this.client.request<SessionGoal | null>('orchestration.goal', { action: 'get', taskId });
+  }
+
+  private tracks(taskId: string) {
+    return !this.closed && (this.admitting || this.foreground?.has(taskId));
+  }
+
   private async advanceGoal(goal: SessionGoal): Promise<void> {
     const current = await this.task(goal.taskId);
-    if (!current || !this.admitting || this.ports.busy(goal.taskId)) return;
+    if (!current || !this.tracks(goal.taskId) || this.ports.busy(goal.taskId)) return;
     const preflightError = await this.ports.preflight(current).then(() => undefined, codeOf);
-    if (!this.admitting || this.ports.busy(goal.taskId)) return;
+    if (!this.tracks(goal.taskId) || this.ports.busy(goal.taskId)) return;
     const started = await this.client.request<OrchestrationRun | null>(
       'orchestration.goalAdvance',
       {
@@ -224,12 +268,13 @@ export class OrchestrationCoordinator {
         ...(preflightError ? { preflightError } : {}),
       },
     );
-    if (started && this.admitting) this.ports.launch(started.view, started.runId);
+    if (started && this.tracks(goal.taskId)) this.ports.launch(started.view, started.runId);
     this.ports.changed();
   }
 
   stopAdmitting(): void {
     this.admitting = false;
+    this.closed = true;
     clearInterval(this.timer);
     this.unsubscribe?.();
     this.workflows.stop();
@@ -237,6 +282,20 @@ export class OrchestrationCoordinator {
 
   async suspend(): Promise<Set<string>> {
     await this.pass;
+    if (this.foreground) {
+      for (const taskId of this.foreground) {
+        const goal = await this.currentGoal(taskId).catch(() => null);
+        if (goal?.state === 'ACTIVE')
+          await this.client
+            .request('orchestration.goal', {
+              action: 'pause',
+              taskId,
+              expectedRevision: goal.revision,
+            })
+            .catch(() => {});
+      }
+      return new Set();
+    }
     await this.workflows.drain();
     return new Set(await this.client.request<string[]>('orchestration.suspend'));
   }

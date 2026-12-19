@@ -7,8 +7,11 @@ import {
   groupHeadline,
   rowsOf,
   verbOf,
+  withApprovalStatus,
 } from '../apps/desktop/src/renderer/features/chat/activity-format.js';
 import type { ActivityEntry } from '../packages/contracts/src/activity.js';
+import type { ApprovalRequest } from '../packages/contracts/src/approval.js';
+import { setInterfaceLanguage } from '../apps/desktop/src/renderer/i18n.js';
 import { activityStreamSummary } from '../apps/desktop/src/renderer/features/chat/activity-stream.js';
 import { activitiesForMessages } from '../apps/desktop/src/renderer/workspace-transcript-state.js';
 
@@ -40,10 +43,10 @@ describe('groupByTurn', () => {
   it('uses the same action glyph for proposals, receipts and file rows', () => {
     const read = entry({ id: 'read', tool: 'project.read' });
     const list = entry({ id: 'list', tool: 'project.list' });
-    expect(rowsOf(read)[0]?.icon).toBe('file');
+    expect(rowsOf(read)[0]?.icon).toBe('book-open');
     expect(activityIcon(list)).toBe('folder');
-    expect(activityIcon({ kind: 'file-edit', tool: 'workspace.edit' })).toBe('compose');
-    expect(activityIcon({ kind: 'command', tool: 'workspace.run' })).toBe('terminal');
+    expect(activityIcon({ kind: 'file-edit', tool: 'workspace.edit' })).toBe('pencil');
+    expect(activityIcon({ kind: 'command', tool: 'workspace.run' })).toBe('monitor-run');
   });
 
   it('keeps the receipt on its own tool-only turn when the answer is in a later turn', () => {
@@ -149,6 +152,58 @@ describe('groupHeadline', () => {
 });
 
 describe('verbOf', () => {
+  it('labels only the exact queued tool awaiting user confirmation, including the run panel', () => {
+    const hold = entry({
+      id: 'edit',
+      tool: 'workspace.edit',
+      kind: 'file-create',
+      status: 'RUNNING',
+      pendingState: 'QUEUED',
+    });
+    const other = { ...hold, id: 'queued' };
+    const approval = {
+      taskId: hold.taskId,
+      status: 'PENDING',
+      descriptor: { actionId: hold.id, sourceTurnId: hold.turnId, call: { name: hold.tool } },
+    } as ApprovalRequest;
+    const entries = withApprovalStatus([hold, other], [approval]);
+    expect(activityHeadline({ turnId: 'turn-1', entries: [entries[0]!] })).toBe(
+      '等待确认 demo.txt',
+    );
+    expect(groupHeadline(entries)).toBe('1 项等待确认，1 项已排队');
+    expect(entries.flatMap(rowsOf).map((row) => row.verb)).toEqual(['等待确认', '已排队']);
+    expect(
+      activityStreamSummary(
+        {
+          taskId: hold.taskId,
+          entries: [hold, other],
+          running: 2,
+          total: 2,
+          pendingCounts: { QUEUED: 2, DISPATCHED: 0, RECOVERY_REQUIRED: 0 },
+        },
+        entries,
+      ),
+    ).toBe('1 项等待确认 · 1 项已排队 · 共 2 项');
+    expect(rowsOf(hold)[0]?.verb).toBe('已排队');
+    for (const mismatch of [
+      { ...hold, taskId: 'other' },
+      { ...hold, turnId: 'next' },
+      { ...hold, tool: 'workspace.run' },
+    ]) {
+      expect(withApprovalStatus([mismatch], [approval]).flatMap(rowsOf)[0]?.verb).toBe('已排队');
+    }
+    expect(
+      withApprovalStatus([hold], [{ ...approval, status: 'APPROVED' }]).flatMap(rowsOf)[0]?.verb,
+    ).toBe('已排队');
+    const dispatched = { ...hold, pendingState: 'DISPATCHED' as const };
+    expect(withApprovalStatus([dispatched], [approval]).flatMap(rowsOf)[0]?.verb).toBe('正在创建');
+    try {
+      setInterfaceLanguage('en-US');
+      expect(rowsOf(entries[0]!)[0]?.verb).toBe('Awaiting confirmation');
+    } finally {
+      setInterfaceLanguage('zh-CN');
+    }
+  });
   it('shows pending receipts without describing queued or interrupted work as executing', () => {
     const queued = entry({ id: 'a', kind: 'command', status: 'RUNNING', pendingState: 'QUEUED' });
     const running = entry({

@@ -1,19 +1,16 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {
   canonicalJson,
   HoraeError,
   type ModelExecutionRecord,
   type Operation,
 } from '../../contracts/src/index.js';
-import type { CollaborationSlot } from '../../contracts/src/collaboration.js';
 import type {
   ReasoningExecutionPlan,
   ReasoningExecutionState,
-  ReasoningExecutionMarker,
   ReasoningStage,
   ReasoningStageHistoryItem,
   ReasoningWorkUnit,
-  StartUserReasoningInput,
 } from '../../contracts/src/reasoning-assist.js';
 import {
   WorkProposalSchema,
@@ -21,42 +18,13 @@ import {
   type UserTurnRecord,
 } from '../../contracts/src/user-task.js';
 import type { ArtifactStore, Store } from '../../storage/src/index.js';
-import { estimateReservation } from '../../providers/src/billing.js';
 import { parseDialogueSubmission } from './reasoning-dialogue.js';
 
 const hash = (v: unknown) => createHash('sha256').update(canonicalJson(v)).digest('hex');
 function fail(message: string): never {
   throw new HoraeError('REASONING_STAGE_INVALID', message);
 }
-export function createReasoningPlan(
-  input: StartUserReasoningInput,
-  freeze: (raw: unknown, role?: 'SOLVER' | 'CRITIC' | 'SYNTHESIS') => CollaborationSlot,
-  artifacts: ArtifactStore,
-): ReasoningExecutionPlan | null {
-  const e = input.execution;
-  if (e?.kind !== 'SEQUENTIAL_REVIEW') return null;
-  if (input.maxCalls < 1 + 2 * e.rounds)
-    throw new HoraeError(
-      'REASONING_CALL_ALLOWANCE_REQUIRED',
-      'The work-unit cap must cover solver and every critic/synthesis round',
-    );
-  const solver = freeze(e.solver, 'SOLVER'),
-    critic = freeze(e.critic, 'CRITIC'),
-    synthesis = 'reuse' in e.synthesis ? solver : freeze(e.synthesis, 'SYNTHESIS');
-  const body = {
-    id: randomUUID(),
-    version: 'reasoning-sequential-v1' as const,
-    taskId: input.taskId,
-    workUnitId: input.workUnitId,
-    solver,
-    critic,
-    synthesis,
-    rounds: e.rounds,
-    reason: e.reason,
-  };
-  return { ...body, configArtifactHash: artifacts.put(canonicalJson(body)).hash };
-}
-export function initialReasoningState(
+function initialArchiveState(
   plan: ReasoningExecutionPlan,
   lineageStartOrdinal = 0,
 ): ReasoningExecutionState {
@@ -74,98 +42,8 @@ export function initialReasoningState(
     synthesisRef: null,
   };
 }
-export function reasoningSlot(unit: ReasoningWorkUnit): CollaborationSlot {
-  const p = unit.executionPlan,
-    s = unit.executionState;
-  if (!p || !s) return unit.slot;
-  return s.phase === 'CRITIQUE' ? p.critic : s.phase === 'SYNTHESIZE' ? p.synthesis : p.solver;
-}
-export function remainingReasoningSlots(unit: ReasoningWorkUnit): CollaborationSlot[] {
-  const p = unit.executionPlan,
-    s = unit.executionState;
-  if (!p || !s)
-    return ['RETURNED', 'FAILED', 'CANCELLED', 'STALE'].includes(unit.state) ? [] : [unit.slot];
-  if (s.phase === 'COMPLETE' || ['RETURNED', 'FAILED', 'CANCELLED', 'STALE'].includes(unit.state))
-    return [];
-  const slots: CollaborationSlot[] = [];
-  if (s.phase === 'SOLVE') slots.push(p.solver, p.critic, p.synthesis);
-  else if (s.phase === 'CRITIQUE') slots.push(p.critic, p.synthesis);
-  else slots.push(p.synthesis);
-  for (let r = s.round + 1; r <= p.rounds; r++) slots.push(p.critic, p.synthesis);
-  return slots;
-}
-export function remainingReasoningBudget(unit: ReasoningWorkUnit) {
-  return remainingReasoningSlots(unit).reduce(
-    (n, s) => n + estimateReservation(s.priceProfile).reserveMicroUsd,
-    0,
-  );
-}
-export function reasoningStageMarker(
-  unit: ReasoningWorkUnit,
-): ReasoningExecutionMarker | undefined {
-  const p = unit.executionPlan,
-    s = unit.executionState;
-  if (!p || !s || s.phase === 'COMPLETE') return undefined;
-  return {
-    planId: p.id,
-    configArtifactHash: p.configArtifactHash,
-    phaseGeneration: s.phaseGeneration,
-    phase: s.phase,
-    round: s.round,
-    role: s.phase === 'SOLVE' ? 'SOLVER' : s.phase === 'CRITIQUE' ? 'CRITIC' : 'SYNTHESIS',
-    attempt: s.phaseCallsAllocated + 1,
-    slotHash: hash(reasoningSlot(unit)),
-  };
-}
-export function validateReasoningStage(
-  unit: ReasoningWorkUnit,
-  turn: UserTurnRecord,
-  store: Store,
-  artifacts: ArtifactStore,
-) {
-  const p = unit.executionPlan,
-    s = unit.executionState,
-    m = turn.reasoning?.execution;
-  if (!p && !s && !m) return;
-  if (!p || !s || !m || s.phase === 'COMPLETE')
-    fail('A local stage requires the exact registered execution plan');
-  verifyReasoningPlanSources(unit, artifacts, store);
-  const expected = reasoningStageMarker(unit)!;
-  const exists = !!store.getRecord('model-execution', turn.operationId);
-  expected.attempt = s.phaseCallsAllocated + (exists ? 0 : 1);
-  if (canonicalJson(m) !== canonicalJson(expected))
-    fail('The issued role, phase, round, attempt or slot changed');
-}
-function full(artifacts: ArtifactStore, ref: { turnId: string; artifactHash: string } | null) {
-  return ref ? { ...ref, content: artifacts.read(ref.artifactHash).toString('utf8') } : null;
-}
-export function reasoningExecutionContext(
-  unit: ReasoningWorkUnit,
-  artifacts: ArtifactStore,
-  store: Store,
-) {
-  const p = unit.executionPlan,
-    s = unit.executionState,
-    m = reasoningStageMarker(unit);
-  if (!p || !s || !m) return null;
-  verifyReasoningPlanSources(unit, artifacts, store);
-  const slot = reasoningSlot(unit);
-  return {
-    ...m,
-    rounds: p.rounds,
-    modelSource: {
-      provider: slot.modelBinding.provider,
-      model: slot.modelBinding.model,
-      connectionId: slot.modelBinding.connectionId,
-      connectionRevision: slot.modelBinding.connectionRevision,
-    },
-    candidate: full(artifacts, s.actorCandidateRef),
-    review: s.phase === 'SYNTHESIZE' ? full(artifacts, s.critiqueRef) : null,
-    initialCandidate: full(artifacts, s.initialCandidateRef),
-  };
-}
-/** Returns true only for an intermediate transition; final candidate still uses the R1 evidence gate. */
-export function advanceReasoningStage(
+/** Reads old receipts to verify the lineage of a previously recorded review. */
+function replayArchivedStage(
   unit: ReasoningWorkUnit,
   turn: UserTurnRecord,
   proposal: WorkProposal,
@@ -329,7 +207,7 @@ export function verifyReasoningPlanSources(
       fail('Historical stage identity differs from its immutable issued context or request');
   }
   const replay = structuredClone(unit);
-  replay.executionState = initialReasoningState(
+  replay.executionState = initialArchiveState(
     unit.executionPlan,
     unit.executionState?.lineageStartOrdinal ?? 0,
   );
@@ -358,7 +236,7 @@ export function verifyReasoningPlanSources(
     )
       fail('Accepted local stages do not form the registered round/phase lineage');
     const turn = store.getRecord<UserTurnRecord>('user-turn', stage.turnId)!;
-    advanceReasoningStage(
+    replayArchivedStage(
       replay,
       turn,
       WorkProposalSchema.parse(JSON.parse(artifacts.read(stage.artifactHash!).toString('utf8'))),
@@ -579,7 +457,7 @@ export function localReasoningPages(
       fail('Local recall offset is not an authorized UTF-8 boundary');
     let end = Math.min(bytes.length, r.offsetBytes + r.maxBytes);
     while (end < bytes.length && end > r.offsetBytes && (bytes[end]! & 0xc0) === 0x80) end--;
-    const content = new TextDecoder('utf-8', { fatal: true }).decode(
+    const content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
       bytes.subarray(r.offsetBytes, end),
     );
     return {

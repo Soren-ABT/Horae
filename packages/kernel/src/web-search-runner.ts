@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { canonicalJson, HoraeError } from '../../contracts/src/index.js';
 import type { UserToolNextResult } from '../../contracts/src/user-task.js';
+import type { NetSearchResult } from '../../contracts/src/net.js';
 import {
   type WebSearchToolDescriptor,
   type WebSearchToolResult,
@@ -10,6 +11,10 @@ import { searchPublicWeb } from './net-search.js';
 
 export interface WebSearchExecutionPort {
   credential(reference: string): Promise<string>;
+  searchExa?: (
+    input: WebSearchToolDescriptor['call']['arguments'],
+    signal?: AbortSignal,
+  ) => Promise<NetSearchResult>;
   fetch?: typeof fetch;
 }
 
@@ -25,29 +30,37 @@ export async function executeReleasedWebSearch(
   let result: WebSearchToolResult;
   try {
     options.signal?.throwIfAborted();
-    if (!options.webSearch)
-      throw new HoraeError('NET_SEARCH_EXECUTOR_REQUIRED', 'Search requires a configured vault');
-    const credential = await options.webSearch.credential(webSearch.credentialRef);
+    const executor = options.webSearch;
+    if (!executor)
+      throw new HoraeError('NET_SEARCH_EXECUTOR_REQUIRED', 'Search requires an execution service');
+    const credential = webSearch.credentialRef
+      ? await executor.credential(webSearch.credentialRef)
+      : null;
     const current = await client.request<WebSearchToolDescriptor['webSearch'] | null>(
       'network.searchLease',
       identity,
     );
     if (
       current?.profileRevision !== webSearch.profileRevision ||
+      current.provider !== webSearch.provider ||
       current.credentialRef !== webSearch.credentialRef
     )
       throw new HoraeError(
         'NET_SEARCH_AUTHORIZATION_CHANGED',
         'The search release is no longer current',
       );
-    result = {
-      name: 'net.search',
-      status: 'OK',
-      payload: await searchPublicWeb(descriptor.call.arguments, credential, {
-        ...(options.signal ? { signal: options.signal } : {}),
-        ...(options.webSearch.fetch ? { fetch: options.webSearch.fetch } : {}),
-      }),
-    };
+    const input = descriptor.call.arguments;
+    if (webSearch.provider === 'exa' && !executor.searchExa)
+      throw new HoraeError('NET_SEARCH_EXECUTOR_REQUIRED', 'Public search is unavailable');
+    const payload =
+      webSearch.provider === 'exa'
+        ? await executor.searchExa!(input, options.signal)
+        : await searchPublicWeb(input, credential ?? '', {
+            provider: webSearch.provider,
+            ...(options.signal ? { signal: options.signal } : {}),
+            ...(executor.fetch ? { fetch: executor.fetch } : {}),
+          });
+    result = { name: 'net.search', status: 'OK', payload };
   } catch (error) {
     result = {
       name: 'net.search',
@@ -59,7 +72,7 @@ export async function executeReleasedWebSearch(
   const receipt = await client.putArtifact(
     canonicalJson({
       version: 1,
-      executorVersion: 'brave-search-v1',
+      executorVersion: webSearch.provider + '-search-v1',
       requestId,
       attemptId,
       argsHash,

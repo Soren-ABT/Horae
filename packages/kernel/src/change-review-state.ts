@@ -104,6 +104,7 @@ export interface ChangeReviewWorkspace {
 }
 
 export interface ChangeReviewHost {
+  replyEdits?(taskId: string, messageIds: readonly string[]): ReadonlyMap<string, string>;
   /** Current working-copy pointer, or `null` when the task has no working copy. */
   workspace(taskId: string): ChangeReviewWorkspace | null;
   /** Absolute directory holding the content-addressed artifacts. */
@@ -115,6 +116,54 @@ export interface ChangeReviewHost {
 interface ChainEntry {
   hash: string;
   revision: WorkspaceRevision;
+  messageId?: string;
+  revisionCount?: number;
+}
+
+function mergeChanges(entries: ChainEntry[]): ChainEntry {
+  const paths = new Map<string, WorkspaceChange>();
+  for (const entry of entries) {
+    for (const change of entry.revision.changes) {
+      const prior = paths.get(change.path);
+      paths.set(change.path, prior ? { ...change, beforeHash: prior.beforeHash } : change);
+    }
+  }
+  const last = entries[entries.length - 1]!;
+  const changes = [...paths.values()].filter((file) => file.beforeHash !== file.afterHash);
+  return {
+    hash: last.hash,
+    revisionCount: entries.length,
+    revision: {
+      ...last.revision,
+      parentRevisionHash: entries[0]!.revision.parentRevisionHash,
+      changes,
+    },
+  };
+}
+
+/** Unattributed revisions split a range so reviewing or undoing it never includes other writes. */
+function replyRanges(chain: ChainEntry[], owners: ReadonlyMap<string, string>): ChainEntry[] {
+  const ranges: ChainEntry[] = [];
+  let start = 0;
+  while (start < chain.length) {
+    const messageId = owners.get(chain[start]!.hash);
+    let end = start + 1;
+    while (end < chain.length && owners.get(chain[end]!.hash) === messageId) end++;
+    if (messageId) {
+      const range = mergeChanges(chain.slice(start, end));
+      if (range.revision.changes.length) ranges.push({ ...range, messageId });
+    }
+    start = end;
+  }
+  return ranges;
+}
+
+function fixedRange(chain: ChainEntry[], base: string, end: string): ChainEntry[] {
+  const start = chain.findIndex((entry) => entry.hash === base);
+  const stop = chain.findIndex((entry) => entry.hash === end);
+  if (start < 0 || stop <= start) return [];
+  const entries = chain.slice(start + 1, stop + 1);
+  return [mergeChanges(entries)].filter((entry) => entry.revision.changes.length > 0);
 }
 
 function fail(code: string, message: string): never {
@@ -146,7 +195,12 @@ export class ChangeReviewAuthority {
       });
     // Only revisions that actually changed something are change sets; the branch
     // root (sequence 0) is a manifest, and listing it would add an empty card.
-    const sets = this.chain(workspace).filter((entry) => entry.revision.changes.length > 0);
+    const chain = this.chain(workspace);
+    const sets = input.range
+      ? fixedRange(chain, input.range.base, input.range.end)
+      : input.messageIds
+        ? replyRanges(chain, this.host.replyEdits?.(input.taskId, input.messageIds) ?? new Map())
+        : chain.filter((entry) => entry.revision.changes.length > 0);
     const before = input.beforeSequence ?? Number.MAX_SAFE_INTEGER;
     const remaining = sets
       .filter((entry) => entry.revision.sequence < before)
@@ -276,6 +330,8 @@ export class ChangeReviewAuthority {
     }
     return ChangeSetViewSchema.parse({
       taskId,
+      ...(entry.messageId ? { messageId: entry.messageId } : {}),
+      ...(entry.revisionCount ? { revisionCount: entry.revisionCount } : {}),
       revisionHash: entry.hash,
       parentRevisionHash: entry.revision.parentRevisionHash,
       sequence: entry.revision.sequence,
@@ -283,7 +339,7 @@ export class ChangeReviewAuthority {
       hiddenFiles: entry.revision.changes.length - files.length,
       totalAdded,
       totalRemoved,
-      partial,
+      partial: partial || entry.revision.changes.length > files.length,
     });
   }
 

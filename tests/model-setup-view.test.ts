@@ -73,7 +73,7 @@ describe('model setup without pricing forms', () => {
       '配置已更新，请返回列表重新打开。',
     );
   });
-  it('provides five graphical entry points without exposing the underlying configuration on the home view', () => {
+  it('provides four graphical entry points without exposing the underlying configuration on the home view', () => {
     const html = renderToStaticMarkup(
       createElement(RunPresetSettings, {
         navigation: {
@@ -88,8 +88,8 @@ describe('model setup without pricing forms', () => {
         onConnections: noop,
       }),
     );
-    expect(html.match(/data-run-entry=/g)).toHaveLength(5);
-    for (const entry of ['SINGLE', 'PAIRED', 'DELEGATED', 'ULTRA', 'REASONING'])
+    expect(html.match(/data-run-entry=/g)).toHaveLength(4);
+    for (const entry of ['SINGLE', 'DELEGATED', 'ULTRA', 'REASONING'])
       expect(html).toContain('data-run-entry="' + entry + '"');
     expect(html).not.toMatch(forbidden);
     expect(html).not.toContain('<form');
@@ -104,7 +104,7 @@ describe('model setup without pricing forms', () => {
     ).toBe('REASONING');
     expect(
       presetGroup({ mode: 'research', collaboration: { kind: 'PAIRED' } } as RunPresetVersion),
-    ).toBe('PAIRED');
+    ).toBe('SINGLE');
   });
   it('allows a selected model to be used without entering any price and exposes a separate connection test', () => {
     const html = modelForm();

@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import type { ReasoningWorkUnit } from '../../../../packages/contracts/src/reasoning-assist.js';
 export const states: Record<ReasoningWorkUnit['state'], string> = {
   QUEUED: '等待推理边界',
@@ -11,7 +12,7 @@ export const states: Record<ReasoningWorkUnit['state'], string> = {
 };
 export const waits = {
   INPUT: '需要补充信息',
-  CHECK: '等待人工检查',
+  CHECK: '旧版报告已保存',
   APPROVAL: '等待操作批准',
   DEPENDENCY: '等待依赖',
   BUDGET: '剩余额度不足',
@@ -30,7 +31,7 @@ export const decisions = {
 };
 export const reasonLabels: Record<string, string> = {
   NEEDS_INPUT: '等待补充这次推理需要的前提。',
-  INDEPENDENT_CHECK_REQUIRED: '候选已保存，等待独立的人工检查记录。',
+  INDEPENDENT_CHECK_REQUIRED: '旧版报告已保存。',
   USER_PAUSED: '已按要求暂停本次推理的新派发。',
   USER_CANCELLED: '已取消本次推理，历史产物和调用记录保留。',
   ROOT_PAUSED: '根任务已暂停，不能隐式恢复。',
@@ -49,7 +50,8 @@ export const reasonLabels: Record<string, string> = {
 };
 export const reasoningQuestionLabel = (
   unit: Pick<ReasoningWorkUnit, 'question' | 'origin'> & { dialogue?: object | undefined },
-) => (unit.origin === 'AUTO' && !unit.dialogue ? '重复推进后，分析可验证的下一步' : unit.question);
+) =>
+  unit.origin === 'AUTO' && !unit.dialogue ? t('重复推进后，分析可验证的下一步') : unit.question;
 export const phaseLabels = {
   SOLVE: '独立求解',
   CRITIQUE: '定向批判',
@@ -67,10 +69,14 @@ export const executionLabel = (unit: ReasoningWorkUnit) =>
     ? unit.dialogue.verification &&
       unit.dialogue.outcome?.kind === 'CONVERGED' &&
       !unit.dialogue.reportArtifactHash
-      ? '独立复核'
-      : dialoguePhaseLabels[unit.dialogue.phase]
+      ? t('独立复核')
+      : t(dialoguePhaseLabels[unit.dialogue.phase]!)
     : unit.executionState
-      ? `${phaseLabels[unit.executionState.phase]} · 第 ${unit.executionState.round}/${unit.executionPlan?.rounds ?? unit.executionState.round} 轮`
+      ? t('{value1} · 第 {round}/{value3} 轮', {
+          value1: String(t(phaseLabels[unit.executionState.phase]!)),
+          round: String(unit.executionState.round),
+          value3: String(unit.executionPlan?.rounds ?? unit.executionState.round),
+        })
       : null;
 export const executionModel = (unit: ReasoningWorkUnit) => {
   if (unit.dialogue)

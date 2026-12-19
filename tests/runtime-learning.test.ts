@@ -108,6 +108,27 @@ function setup() {
   return { store, artifacts, task, attach, memories, project, policies, note, propose };
 }
 describe('project experience and frozen policies', () => {
+  it('does not treat an ask-only edit capability as approval to publish shared project memory', () => {
+    const e = setup();
+    const proposal = e.propose(e.note(null, 'local'));
+    e.store.putRecord('permission-state', e.task.id, {
+      taskId: e.task.id,
+      revision: 1,
+      sandbox: 'read-only',
+      approval: 'ask',
+      updatedAt: new Date().toISOString(),
+      dangerAcknowledgedAt: null,
+    });
+    const action = {
+      action: 'ACCEPT' as const,
+      proposalId: proposal.proposalId,
+      proposalHash: proposal.proposalHash,
+    };
+    expect(e.project.apply(e.task, null, 'model-review', [action])).toMatchObject([
+      { reason: 'EXPERIENCE_WRITE_REQUIRED' },
+    ]);
+    expect(e.store.listRecords('project-memory')).toHaveLength(0);
+  });
   it('keeps worker notes private, requires root content review, then shares only the accepted version', () => {
     const e = setup();
     e.store.putRecord('cluster-scope', 'worker', {
@@ -257,22 +278,20 @@ describe('project experience and frozen policies', () => {
     ).toThrow();
   });
   it('uses conditional budget order without changing eligibility or dependencies', () => {
-    const scopes = [
-      {
-        id: 'long',
+    const ready = (id: string, estimatedRemainingTurns: number, readySequence: number) => {
+      const scope: Pick<
+        ClusterScope,
+        'id' | 'dependencies' | 'state' | 'estimatedRemainingTurns' | 'readySequence'
+      > = {
+        id,
         dependencies: [],
         state: 'READY',
-        estimatedRemainingTurns: 8,
-        readySequence: 1,
-      },
-      {
-        id: 'short',
-        dependencies: [],
-        state: 'READY',
-        estimatedRemainingTurns: 2,
-        readySequence: 2,
-      },
-    ] as ClusterScope[];
+        estimatedRemainingTurns,
+        readySequence,
+      };
+      return scope as ClusterScope;
+    };
+    const scopes = [ready('long', 8, 1), ready('short', 2, 2)];
     expect(orderReadyWork(scopes, () => true)[0]!.scopeId).toBe('long');
     expect(
       orderReadyWork(scopes, () => true, { mode: 'CONDITIONAL', availableTurns: 3 })[0]!.scopeId,

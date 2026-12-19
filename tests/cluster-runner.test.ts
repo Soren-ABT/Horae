@@ -400,44 +400,9 @@ describe('real cluster supervisor and native SDKs over offline injected HTTP', (
               proposal('candidate', 'Worker contribution under C.'),
             );
           }
-          if (p.reasoning?.execution) {
-            const phase = p.reasoning.execution;
-            localCalls.push(phase.phase);
-            if (phase.phase === 'SOLVE')
-              return response(
-                'anthropic',
-                body.model,
-                proposal('candidate', 'Local intermediate result.', {
-                  reasoningReport: localReport,
-                }),
-              );
-            if (phase.phase === 'CRITIQUE')
-              return response(
-                'anthropic',
-                body.model,
-                proposal('review', 'The same conditional scope must be preserved.', {
-                  review: {
-                    candidateTurnId: phase.candidate.turnId,
-                    candidateArtifactHash: phase.candidate.artifactHash,
-                    findings: [
-                      { id: 'scope', kind: 'REFINE', message: 'Retain assumption C explicitly.' },
-                    ],
-                  },
-                }),
-              );
-            return response(
-              'anthropic',
-              body.model,
-              proposal('candidate', 'Keep the intermediate result conditional on C.', {
-                reasoningReport: localReport,
-                reviewResponse: {
-                  reviewArtifactHash: phase.review.artifactHash,
-                  responses: [
-                    { id: 'scope', disposition: 'ACCEPT', reason: 'C remains in the report.' },
-                  ],
-                },
-              }),
-            );
+          if (p.reasoning) {
+            localCalls.push(body.model);
+            return response('anthropic', body.model, proposal('candidate', 'Local intermediate result.', { reasoningReport: localReport }));
           }
           ordinaryRootCalls++;
           return response(
@@ -496,7 +461,7 @@ describe('real cluster supervisor and native SDKs over offline injected HTTP', (
                 taskId: e.taskId,
                 workUnitId: 'local-under-cluster',
               })) as UserReasoningView
-            ).unit.waitReason === 'CHECK',
+            ).unit.state === 'RETURNED',
         );
         const local = (await e.service.handle('desktop.getUserReasoning', {
           taskId: e.taskId,
@@ -504,12 +469,12 @@ describe('real cluster supervisor and native SDKs over offline injected HTTP', (
         })) as UserReasoningView;
         const after = await state(e),
           q = await cluster(e);
-        expect(localCalls).toEqual(['SOLVE', 'CRITIQUE', 'SYNTHESIZE']);
+        expect(localCalls).toEqual(['cluster-worker-b']);
         expect(ordinaryRootCalls).toBe(0);
         expect(local.unit.sourceRunId).toBe(before.run!.id);
         expect(local.unit.checks).toEqual([]);
-        expect(local.usage).toMatchObject({ spent: 90, reserved: 0, unknown: 0 });
-        expect(after.view.budget).toMatchObject({ spent: 90, reserved: 20, unknown: 0 });
+        expect(local.usage).toMatchObject({ spent: 30, reserved: 0, unknown: 0 });
+        expect(after.view.budget).toMatchObject({ spent: 30, reserved: 20, unknown: 0 });
         expect(after.state.frontier).toEqual(before.state.frontier);
         expect(after.state.candidate).toEqual(before.state.candidate);
         expect(q.plan!.id).toBe(originalCluster.plan!.id);

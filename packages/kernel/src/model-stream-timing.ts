@@ -1,8 +1,6 @@
 import { performance } from 'node:perf_hooks';
-import {
-  startsStructuredOutput,
-  type ModelStreamTiming,
-} from '../../contracts/src/session-timing.js';
+import type { ModelStreamTiming } from '../../contracts/src/session-timing.js';
+import { AnswerTextStream } from '../../contracts/src/answer-text-stream.js';
 import type { ProviderEvent } from '../../providers/src/types.js';
 
 const now = () => performance.timeOrigin + performance.now();
@@ -15,20 +13,28 @@ export class ModelStreamClock {
     firstEffectiveOutputAt: null,
     firstAnswerTextAt: null,
   };
-  private structured = false;
+  private readonly answer: AnswerTextStream;
+
+  constructor(literalDialogueRequests = false, nativeTools = false) {
+    this.answer = new AnswerTextStream(literalDialogueRequests, nativeTools);
+  }
 
   observe(event: ProviderEvent) {
     const timing = this.timing;
     if (event.type === 'native') timing.providerFirstEventAt ??= now();
-    if (event.type === 'tool' && event.complete && event.name) {
+    if (event.type === 'tool' && event.name) {
       timing.firstEffectiveOutputAt ??= now();
-      this.structured = true;
+      return;
     }
-    if (event.type !== 'text' || this.structured || timing.firstAnswerTextAt !== null) return;
-    const text = event.delta.trimStart();
-    if (!text) return;
-    this.structured = startsStructuredOutput(text);
-    if (this.structured) return;
+    if (timing.firstAnswerTextAt !== null) return;
+    const text =
+      event.type === 'text'
+        ? this.answer.push(event.delta)
+        : event.type === 'finish' && event.reason === 'complete'
+          ? this.answer.finish()
+          : '';
+    if (this.answer.preparingTool) timing.firstEffectiveOutputAt ??= now();
+    if (!text.trim()) return;
     timing.firstAnswerTextAt = now();
     timing.firstEffectiveOutputAt ??= timing.firstAnswerTextAt;
   }

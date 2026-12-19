@@ -25,6 +25,15 @@ function fork(e: ReturnType<typeof setup>, extra = {}) {
 }
 
 describe('independent read-only conversation forks', () => {
+  it('keeps an existing conversation readable when its legacy model configuration needs repair', () => {
+    const e = setup();
+    const { fork: child } = fork(e);
+    expect(e.current(child.taskId).modelAvailability?.primary).toBe('AVAILABLE');
+    e.store.putRecord('connection', 'model', { id: 'model', revision: 1, model: 42 });
+    const old = e.current(child.taskId);
+    expect(old.root.goal).toBe(e.current().root.goal);
+    expect(old.modelAvailability?.primary).toBe('CONNECTION_CHANGED');
+  });
   it('copies an exact public prefix, records its source hash and leaves the parent byte-for-byte unchanged', () => {
     const e = setup();
     e.start();

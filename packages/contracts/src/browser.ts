@@ -92,6 +92,36 @@ export type BrowserKey = z.infer<typeof BrowserKeySchema>;
 
 const Tab = { tabId: BrowserTabIdSchema };
 
+const WaitCondition = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('url'),
+    url: BrowserUrlSchema,
+    match: z.enum(['exact', 'prefix']),
+  }),
+  z.strictObject({
+    kind: z.literal('text'),
+    text: z.string().trim().min(1).max(300),
+    state: z.enum(['present', 'absent']),
+  }),
+  z.strictObject({
+    kind: z.literal('element'),
+    role: z.enum([
+      'button',
+      'link',
+      'textbox',
+      'searchbox',
+      'combobox',
+      'checkbox',
+      'radio',
+      'switch',
+      'tab',
+    ]),
+    name: z.string().trim().min(1).max(200).optional(),
+    state: z.enum(['visible', 'enabled', 'hidden']),
+  }),
+]);
+export type BrowserWaitCondition = z.infer<typeof WaitCondition>;
+
 export const BrowserCommandSchema = z.discriminatedUnion('command', [
   z.strictObject({
     command: z.literal('open'),
@@ -108,6 +138,21 @@ export const BrowserCommandSchema = z.discriminatedUnion('command', [
     command: z.literal('snapshot'),
     ...Tab,
   }),
+  z
+    .strictObject({
+      command: z.literal('wait'),
+      ...Tab,
+      condition: WaitCondition,
+      timeoutMs: z.number().int().min(1).max(30000).optional(),
+      stableForMs: z.number().int().min(0).max(5000).optional(),
+    })
+    .refine(
+      (v) => (v.stableForMs ?? 0) <= (v.timeoutMs ?? 10000),
+      'Stability must fit within timeout',
+    )
+    .describe(
+      'Wait for a URL, visible text or named control in the top-level document. Default timeout 10s. On timeout inspect the observation before repeating an action.',
+    ),
   z.strictObject({
     command: z.literal('click'),
     ...Tab,
@@ -226,6 +271,7 @@ export const BROWSER_COMMANDS = [
   'open',
   'navigate',
   'snapshot',
+  'wait',
   'click',
   'type',
   'press',
@@ -261,6 +307,7 @@ export const BrowserToolResultSchema = z
     scannedBytes: z.number().int().min(0).max(BROWSER_LIMITS.snapshotBytes),
     elapsedMs: z.number().int().min(0).max(600_000),
     message: z.string().max(2_048).nullable(),
+    userFeedback: z.string().max(2_048).optional(),
   })
   .refine(
     (value) => new TextEncoder().encode(JSON.stringify(value)).length <= BROWSER_LIMITS.resultBytes,

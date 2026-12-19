@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { KnowledgeRankingSchema } from '../../contracts/src/knowledge.js';
 import { McpToolReceiptSchema, McpToolResultSchema } from '../../contracts/src/mcp-tool.js';
 import { ProjectToolResultSchema } from '../../contracts/src/project.js';
 import { WorkspaceToolResultSchema } from '../../contracts/src/workspace.js';
@@ -123,6 +124,10 @@ export function toolCallRetention(raw: unknown): UserRetentionResult {
 export function userToolRequestRetention(raw: unknown): UserRetentionResult {
   const value = closedObject(raw, USER_RECORD_FIELDS['user-tool-request']!, 'user-tool-request');
   const call = WorkProposalSchema.shape.tool.unwrap().parse(value.call);
+  if (value.knowledgeRanking !== undefined) {
+    if (call.name !== 'knowledge.search') throw new Error('UNEXPECTED_KNOWLEDGE_RANKING');
+    KnowledgeRankingSchema.parse(value.knowledgeRanking);
+  }
   const edges = referencedArtifacts(value, [
     ['sourceProposalHash', 'model-output'],
     ['revisionHash', 'workspace-revision'],
@@ -388,6 +393,17 @@ export function userToolArtifactRetention(
   }
   if (format === 'object-tool-result') return objectToolResultRetention(raw);
   if (format === 'delegate-tool-result') {
+    // A denied admission has no child session or answer artifact to retain.
+    if (
+      z
+        .strictObject({
+          status: z.literal('INVALID_REQUEST'),
+          code: z.string(),
+          message: z.string(),
+        })
+        .safeParse(raw).success
+    )
+      return retentionResult();
     const value = z
       .strictObject({
         status: z.enum(['OK', 'ERROR']),

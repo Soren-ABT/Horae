@@ -17,6 +17,7 @@ import {
   type ScheduledState,
   type ScheduledTask,
   type ScheduledTaskView,
+  needsScheduledInput,
   type ScheduledTemplate,
 } from '../../contracts/src/scheduled-task.js';
 import type { Store } from '../../storage/src/index.js';
@@ -28,7 +29,8 @@ import {
   quarantinedSchedules,
   readScheduledRun,
   readScheduledTask,
-  scheduledApprovalPending,
+  requireRetryableScheduledRun,
+  assertScheduledCanResume,
   scheduledApprovalRequired,
 } from './scheduled-records.js';
 import {
@@ -92,7 +94,9 @@ export function groupOf(state: ScheduledState): ScheduledGroup {
 export function viewOf(task: ScheduledTask): ScheduledTaskView {
   return {
     ...task,
-    group: groupOf(task.state),
+    group: task.state === 'COMPLETED' && task.lastStatus === 'BLOCKED'
+      ? 'paused'
+      : groupOf(task.state),
     canResume: task.state === 'PAUSED' || task.state === 'BLOCKED',
     canRunNow: task.state === 'ACTIVE' || task.state === 'PAUSED' || task.state === 'BLOCKED',
   };
@@ -205,6 +209,7 @@ export interface UpdateScheduledTaskState {
   intensity?: ScheduledTask['intensity'] | undefined;
   maxRuns?: number | null | undefined;
   threadTaskId?: string | null | undefined;
+  resumeAfterUpdate?: true | undefined;
 }
 
 export function updateScheduledTask(
@@ -215,8 +220,10 @@ export function updateScheduledTask(
   const task = requireTask(store, input.id);
   editable(task);
   fence(task, input.expectedRevision);
+  if (input.resumeAfterUpdate) assertScheduledCanResume(store, task);
   const next: ScheduledTask = {
     ...task,
+    ...(input.resumeAfterUpdate ? { state: 'ACTIVE', pauseReason: null } : {}),
     ...(input.title !== undefined ? { title: input.title } : {}),
     ...(input.recurrence !== undefined
       ? { recurrence: withAnchor(input.recurrence, input.timeZone ?? task.timeZone, now) }
@@ -274,10 +281,7 @@ export function resumeScheduledTask(
   const task = requireTask(store, input.id);
   editable(task);
   fence(task, input.expectedRevision);
-  if (task.state !== 'PAUSED' && task.state !== 'BLOCKED')
-    throw new HoraeError('SCHEDULED_STATE_INVALID', 'Only a paused schedule can resume');
-  if (task.pauseReason === 'WAITING_APPROVAL' && scheduledApprovalPending(store, task.lastRunId))
-    throw scheduledApprovalRequired();
+  assertScheduledCanResume(store, task);
   const at = firstOccurrenceAfter(task.recurrence, task.timeZone, now.getTime());
   return write(store, {
     ...task,
@@ -337,6 +341,7 @@ export function runScheduledTaskNow(
   requested?: (run: ScheduledRun) => void,
 ): ScheduledRun {
   const task = requireTask(store, input.id);
+  const retryOf = input.missedRunId ?? input.retryRunId;
   const id =
     'run-manual-' +
     createHash('sha256')
@@ -344,27 +349,20 @@ export function runScheduledTaskNow(
       .digest('hex');
   const existing = readScheduledRun(store, id);
   if (existing) {
-    if (existing.retryOf !== input.missedRunId)
+    if (existing.retryOf !== retryOf)
       throw new HoraeError('ID_CONFLICT', 'This request already targets a different occurrence');
     return existing;
   }
-  if (task.state === 'DELETED' || (task.state === 'COMPLETED' && !input.missedRunId))
+  if (task.state === 'DELETED' || (task.state === 'COMPLETED' && !retryOf))
     throw new HoraeError('SCHEDULED_STATE_INVALID', 'This schedule cannot run now');
   if (task.pauseReason === 'WAITING_APPROVAL') throw scheduledApprovalRequired();
-  if (input.missedRunId) {
-    const missed = readScheduledRun(store, input.missedRunId);
-    if (missed?.scheduleId !== task.id || missed.status !== 'MISSED')
-      throw new HoraeError(
-        'SCHEDULED_RETRY_INVALID',
-        'Choose a missed occurrence from this schedule',
-      );
-  }
+  if (retryOf) requireRetryableScheduledRun(store, task.id, retryOf, !!input.missedRunId);
   const at = now.toISOString();
   const run = writeRun(store, {
     id,
     scheduleId: task.id,
     scheduledFor: at,
-    ...(input.missedRunId ? { retryOf: input.missedRunId } : {}),
+    ...(retryOf ? { retryOf } : {}),
     trigger: 'MANUAL',
     status: 'PENDING',
     attempt: 0,
@@ -640,13 +638,16 @@ export function settleScheduledRun(
   const runCount = succeeded ? task.runCount + 1 : task.runCount;
   const reachedLimit = task.maxRuns !== null && runCount >= task.maxRuns;
   let state: ScheduledState = task.state;
-  let pauseReason = task.pauseReason;
+  let pauseReason =
+    succeeded && needsScheduledInput(task.pauseReason) ? 'USER_PAUSED' : task.pauseReason;
   if (task.state === 'ACTIVE' && reachedLimit) state = 'COMPLETED';
   if (blocked && state === 'ACTIVE') {
     state = 'PAUSED';
     // A run parked on an approval must not be retried around the person; the
     // schedule stays down until they answer and explicitly resume it.
-    pauseReason = settled.errorCode === 'WAITING_APPROVAL' ? 'WAITING_APPROVAL' : 'NEEDS_INPUT';
+    pauseReason = settled.errorCode === 'WAITING_APPROVAL' || settled.errorCode === 'WEB_SEARCH_NOT_CONFIGURED'
+      ? settled.errorCode
+      : 'NEEDS_INPUT';
   } else if (!succeeded && failureStreak >= 3 && state === 'ACTIVE') {
     state = 'PAUSED';
     pauseReason = 'REPEATED_FAILURE';

@@ -74,17 +74,21 @@ export function awaitsSupersededSeatReceipt(
   );
 }
 
-export function observeExecutionTurn(handle: ExecutionAbort) {
+export function observeExecutionTurn(handle: ExecutionAbort, changed?: () => void) {
   return (
     turn: UserTurnRecord | null,
     abort?: () => void,
     operationId?: string,
+    literalDialogueRequests = false,
+    nativeTools = false,
   ): ModelStreamObserver | void => {
     if (!turn) {
       if (operationId) handle.modelTurns?.delete(operationId);
       else handle.modelTurns?.clear();
-      if (!operationId || operationId === handle.previewOperationId)
+      if (!operationId || operationId === handle.previewOperationId) {
         delete handle.previewOperationId;
+        changed?.();
+      }
       return;
     }
     const modelTurn: ModelTurnHandle = {
@@ -101,7 +105,10 @@ export function observeExecutionTurn(handle: ExecutionAbort) {
     };
     const turns = (handle.modelTurns ??= new Map());
     turns.set(modelTurn.operationId, modelTurn);
-    if (allowsAssistantPreview(turn)) handle.previewOperationId = modelTurn.operationId;
+    if (allowsAssistantPreview(turn)) {
+      handle.previewOperationId = modelTurn.operationId;
+      changed?.();
+    }
     return (event, sequence) => {
       if (
         turns.get(modelTurn.operationId) !== modelTurn ||
@@ -109,7 +116,14 @@ export function observeExecutionTurn(handle: ExecutionAbort) {
         handle.controller.signal.aborted
       )
         return;
-      (modelTurn.preview ??= new AssistantPreview(modelTurn.operationId)).observe(event, sequence);
+      const preview = (modelTurn.preview ??= new AssistantPreview(
+        modelTurn.operationId,
+        literalDialogueRequests,
+        nativeTools,
+      ));
+      const previous = preview.sequence;
+      preview.observe(event, sequence);
+      if (previous !== preview.sequence) changed?.();
     };
   };
 }
@@ -124,6 +138,7 @@ export function readExecutionPreview(
     // The run advanced. Invalidate the old cursor before the client reads the next turn.
     return {
       operationId: input.operationId,
+      fromSequence: 0,
       nextSequence: input.afterSequence ?? 0,
       text: '',
       reset: true,

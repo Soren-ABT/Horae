@@ -35,7 +35,7 @@ export interface ResourcesRequestsPorts {
     | 'markTest'
     | 'legacySaved'
   >;
-  resourceQuota: Pick<ResourceQuotaAuthority, 'acquire' | 'settleExternal' | 'cooldown'>;
+  resourceQuota: Pick<ResourceQuotaAuthority, 'acquire' | 'settleExternal' | 'cooldown' | 'retry'>;
   controlReceipt: (raw: unknown) => { found: false } | { found: true; result: unknown };
 }
 
@@ -129,6 +129,9 @@ async function handleResourcesCommand(
       case 'quota.cooldown':
         ports.resourceQuota.cooldown(input.input.operationId);
         value = null;
+        break;
+      case 'quota.retry':
+        value = ports.resourceQuota.retry(input.input, ports.owner.epoch);
         break;
       default:
         throw new Error('UNKNOWN_RESOURCE_OPERATION');

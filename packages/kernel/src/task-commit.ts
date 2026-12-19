@@ -11,7 +11,6 @@ export interface TaskCommitPorts {
   cluster(task: Task): void;
   reasoning(task: Task): void;
   cancelledInbox(task: Task): void;
-  collaboration(task: Task): void;
   runtime(task: Task, sequence: number): void;
   evaluation(taskId: string): void;
 }
@@ -42,7 +41,6 @@ export function commitTask(
   ports.cluster(task);
   ports.reasoning(task);
   if (task.status === 'CANCELLED') ports.cancelledInbox(task);
-  ports.collaboration(task);
   task.revision++;
   task.updatedAt = new Date().toISOString();
   store.putRecord('task', task.id, task);

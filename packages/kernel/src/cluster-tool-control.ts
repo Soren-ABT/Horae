@@ -1,4 +1,5 @@
 import { pendingArchitectureSwitch } from './runtime-switch.js';
+import { scopedRequestId } from './native-call-plan.js';
 import { ProcedureValidationAuthority } from './procedure-validation.js';
 import {
   canonicalJson,
@@ -21,14 +22,19 @@ import { type ExecutionJob } from '../../contracts/src/user-execution.js';
 import { KnowledgeAuthority } from './knowledge-state.js';
 import { type KnowledgeBinding } from '../../contracts/src/knowledge.js';
 import { type Store, type ArtifactStore } from '../../storage/src/index.js';
-import { ApprovalAuthority } from './approval-state.js';
-import { ApprovalDescriptor, ApprovalRequest } from '../../contracts/src/approval.js';
+import { ApprovalAuthority, approvalDenialCode } from './approval-state.js';
+import {
+  userDenialFeedback,
+  type ApprovalDescriptor,
+  type ApprovalRequest,
+} from '../../contracts/src/approval.js';
 import { putScopeToolResult } from './scope-tool-history.js';
 import type { ClusterHost, ClusterPorts, PendingClusterTool } from './cluster-types.js';
 import { digest, fail } from './cluster-invariants.js';
 import { findToolAsk } from './tool-rule-matching.js';
 import { toolRuleView } from './tool-rule-state.js';
 import { readPermissionState } from './permission-state.js';
+import { resolveSandbox } from './sandbox-policy.js';
 
 export class ClusterToolControl {
   constructor(
@@ -115,7 +121,7 @@ export class ClusterToolControl {
     this.port.put(p, s);
   }
   toolId(turnId: string, callIndex = 0): string {
-    return 'cluster-tool-' + digest(callIndex === 0 ? { turnId } : { turnId, callIndex });
+    return scopedRequestId(turnId, callIndex);
   }
   approveTool(
     t: Task,
@@ -153,8 +159,16 @@ export class ClusterToolControl {
       planRevision: p.revision,
       resourceRevisionHash: s.workspaceRevisionHash,
     };
-    const ask = !!findToolAsk(toolRuleView(this.store, t.id), call);
-    if (ask && readPermissionState(this.store, t.id).approval === 'never')
+    // Worker tools address a revision or isolated execution environment, never
+    // a host path. Neither the legacy AUTO policy nor scope delegation can widen it.
+    const permission = readPermissionState(this.store, t.id);
+    const boundary = resolveSandbox(
+      { mode: permission.sandbox, approval: permission.approval, roots: [] },
+      { kind: call.name === 'workspace.edit' ? 'workspace-write' : 'execution-environment' },
+    );
+    if (boundary.verdict === 'denied') fail('SANDBOX_DENIED', boundary.reason);
+    const ask = boundary.verdict === 'ask' || !!findToolAsk(toolRuleView(this.store, t.id), call);
+    if (ask && permission.approval === 'never')
       fail('TOOL_RULE_APPROVAL_DISABLED', 'A tool rule requires approval for this action');
     const approvals = new ApprovalAuthority(this.store, {
         task: (taskId) => this.host.task(taskId),
@@ -236,7 +250,7 @@ export class ClusterToolControl {
       request.status === 'APPROVED'
         ? null
         : request.status === 'DENIED'
-          ? 'APPROVAL_DENIED'
+          ? approvalDenialCode(request)
           : 'APPROVAL_STALE';
     if (request.status !== 'APPROVED') {
       const pending = this.store.getRecord<PendingClusterTool>('cluster-pending-tool', d.actionId);
@@ -244,6 +258,7 @@ export class ClusterToolControl {
         pending.state = request.status === 'DENIED' ? 'DENIED' : 'STALE';
         this.store.putRecord('cluster-pending-tool', d.actionId, pending);
       }
+      const feedback = userDenialFeedback(request);
       const artifact = this.artifacts.put(
         canonicalJson({
           status: 'INVALID_REQUEST',
@@ -252,6 +267,7 @@ export class ClusterToolControl {
             kind: 'error',
             code: s.reason,
             message: 'The exact effect was not released; no write or execution job occurred.',
+            ...(feedback ? { userFeedback: feedback } : {}),
           },
         }),
       );
@@ -287,6 +303,7 @@ export class ClusterToolControl {
       { scopeId: s.id, approvalId: request.id, reason: s.reason, effectReleased: false },
       s.epoch,
     );
+    return true;
   }
   toolCurrent(task: Task, request: UserToolRequest): boolean | null {
     const m = this.store.getRecord<{ scopeId: string; scopeEpoch: number; planId: string }>(

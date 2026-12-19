@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { useId } from 'react';
 import type { ClusterScope } from '../../../../packages/contracts/src/cluster.js';
 import { Icon } from './icons.js';
@@ -5,19 +6,19 @@ import './ultra-graph.css';
 
 export function scopeStatusLabel(scope: ClusterScope): string {
   if (scope.state === 'CANDIDATE' && scope.resolution)
-    return { INCLUDE: '已纳入汇合', REJECT: '不采纳', DEFER: '保留争议' }[
+    return { INCLUDE: t('已纳入汇合'), REJECT: t('不采纳'), DEFER: t('保留争议') }[
       scope.resolution.disposition
     ];
   return {
-    READY: '待推进',
-    RUNNING: '执行中',
-    WAITING: '等待依赖',
-    PAUSED: '已暂停',
-    CANDIDATE: '待汇合',
-    FAILED: '失败',
-    CANCELLED: '已取消',
-    CLOSED: '已收束',
-    BLOCKED: '阻塞',
+    READY: t('待推进'),
+    RUNNING: t('执行中'),
+    WAITING: t('等待依赖'),
+    PAUSED: t('已暂停'),
+    CANDIDATE: t('待汇合'),
+    FAILED: t('失败'),
+    CANCELLED: t('已取消'),
+    CLOSED: t('已收束'),
+    BLOCKED: t('阻塞'),
   }[scope.state];
 }
 
@@ -63,11 +64,11 @@ export function UltraGraph({
     return (
       <div className="ultra-graph-empty">
         <Icon name="cluster" size={28} />
-        <span>等待派发</span>
+        <span>{t('等待派发')}</span>
       </div>
     );
   return (
-    <div className="ultra-graph-scroll" aria-label="Ultra 工作依赖图">
+    <div className="ultra-graph-scroll" role="group" aria-label={t('Ultra 工作依赖图')}>
       <div className="ultra-graph-board" style={{ width, height }}>
         <svg className="ultra-graph-edges" width={width} height={height} aria-hidden="true">
           <defs>
@@ -99,6 +100,7 @@ export function UltraGraph({
             style={{ left: x, top: y }}
             data-state={scope.state}
             aria-pressed={selected === scope.id}
+            title={`${scope.packet.goal}\n${scope.slot.modelBinding.model} · ${scopeStatusLabel(scope)}`}
             aria-label={`${scope.packet.goal} · ${scopeStatusLabel(scope)}`}
             onClick={() => onSelect(scope.id)}
           >

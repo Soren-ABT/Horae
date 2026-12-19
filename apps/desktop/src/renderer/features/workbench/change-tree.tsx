@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import type { ChangeFile } from '../../../../../../packages/contracts/src/review.js';
 import { Icon } from '../../icons.js';
 import { FileGlyph } from './file-glyph.js';
@@ -103,11 +104,11 @@ export function TreeNodeRow<T extends FileTreeEntry>({
       <small>
         {!!file.added && <span className="is-added">+{file.added}</span>}
         {!!file.removed && <span className="is-removed">-{file.removed}</span>}
-        {file.lines === 'limit' && <span className="is-muted">大</span>}
+        {file.lines === 'limit' && <span className="is-muted">{t('大')}</span>}
         {showStatus && file.status && (
           <abbr
             className={'bench-status is-' + file.status}
-            title={{ added: '新增', modified: '修改', deleted: '删除' }[file.status]}
+            title={{ added: t('新增'), modified: t('修改'), deleted: t('删除') }[file.status]}
           >
             {{ added: 'A', modified: 'M', deleted: 'D' }[file.status]}
           </abbr>

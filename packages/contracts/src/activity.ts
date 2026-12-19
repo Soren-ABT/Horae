@@ -44,7 +44,15 @@ export type ActivityKind = z.infer<typeof ActivityKindSchema>;
  * `DENIED` is separate from `FAILED` on purpose: a refusal is a decision, not a
  * defect, and conflating them is what makes a policy look like a bug.
  */
-export const ACTIVITY_STATUSES = ['RUNNING', 'OK', 'FAILED', 'DENIED', 'CANCELLED'] as const;
+export const ACTIVITY_STATUSES = [
+  'RUNNING',
+  'OK',
+  'FAILED',
+  'DENIED',
+  'CANCELLED',
+  'STALE',
+  'UNCONFIRMED',
+] as const;
 export const ActivityStatusSchema = z.enum(ACTIVITY_STATUSES);
 export type ActivityStatus = z.infer<typeof ActivityStatusSchema>;
 export const ActivityPendingStateSchema = z.enum(['QUEUED', 'DISPATCHED', 'RECOVERY_REQUIRED']);
@@ -73,6 +81,8 @@ export const ActivityEntrySchema = z
     /** Command line, file path or search query; never a synthesized summary. */
     target: z.string().max(ACTIVITY_LIMITS.target).nullable(),
     status: ActivityStatusSchema,
+    /** Destination of a settled edit, determined by its immutable revision. */
+    writeScope: z.enum(['PROJECT_DIRECTORY', 'WORKING_COPY']).optional(),
     /** The status of the unsettled request. Earlier projections only carried RUNNING. */
     pendingState: ActivityPendingStateSchema.optional(),
     startedAt: Stamp.nullable(),

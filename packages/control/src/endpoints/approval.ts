@@ -1,8 +1,10 @@
 import {
   GetUserApprovalsInputSchema,
+  GetApprovalEditPreviewInputSchema,
   ConfigureUserApprovalInputSchema,
   DecideUserApprovalInputSchema,
   type ApprovalDecisionResult,
+  type UserApprovalView,
 } from '../../../contracts/src/approval.js';
 import {
   ApprovalReviewRefSchema,
@@ -19,7 +21,7 @@ import type { Identity, Applied, Receipt } from '../endpoint-types.js';
 export interface ApprovalPorts {
   client: Pick<KernelClient, 'request'>;
   receipt: (identity: Identity) => Promise<Receipt>;
-  wakeApprovedWork: (taskId: string) => Promise<void>;
+  wakeApprovedWork: (taskId: string, expectedRunId?: string) => Promise<void>;
   changed: () => void;
   afterUserApproval: (result: ApprovalDecisionResult) => Promise<void>;
   requireNative: () => void;
@@ -41,7 +43,15 @@ export async function scheduleReviewer(
     ports.scheduleUserTask(current.view, true, current.run.id);
 }
 async function handleGetUserApprovals(ports: ApprovalPorts, raw: unknown): Promise<unknown> {
-  return ports.client.request('control.userApprovals', GetUserApprovalsInputSchema.parse(raw));
+  const input = GetUserApprovalsInputSchema.parse(raw);
+  const { wakeExpiredRunId, ...view } = await ports.client.request<
+    UserApprovalView & { wakeExpiredRunId?: string }
+  >('control.userApprovals', input);
+  if (wakeExpiredRunId) {
+    await ports.wakeApprovedWork(input.taskId, wakeExpiredRunId);
+    ports.changed();
+  }
+  return view;
 }
 async function handleConfigureUserApproval(
   ports: ApprovalPorts,
@@ -125,6 +135,8 @@ export const ApprovalEndpoints = {
     return review;
   },
   'desktop.getUserApprovals': handleGetUserApprovals,
+  'desktop.getApprovalEditPreview': (ports: ApprovalPorts, raw: unknown) =>
+    ports.client.request('control.approvalEditPreview', GetApprovalEditPreviewInputSchema.parse(raw)),
   'desktop.configureUserApproval': handleConfigureUserApproval,
   'desktop.decideUserApproval': handleDecideUserApproval,
 };

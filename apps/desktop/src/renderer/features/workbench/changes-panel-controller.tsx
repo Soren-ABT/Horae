@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import { type RevisionDiff } from './revision-diff-types.js';
 import { useRef } from 'react';
 import { PanelReadOwner } from '../../panel-read-owner.js';
@@ -76,7 +77,7 @@ export function useChangesPanelController({
         setDiffBusy(false);
         setDiffError('');
       },
-      (failure) => setError(failure instanceof Error ? failure.message : '无法读取变更'),
+      (failure) => setError(failure instanceof Error ? failure.message : t('无法读取变更')),
     );
   }, [active, scopeIdentity, task.view.task.revision, task.workspace?.revisionHash]);
   const head = changeHead(view);
@@ -107,7 +108,7 @@ export function useChangesPanelController({
         setDiffBusy(false);
       },
       (failure) => {
-        setDiffError(failure instanceof Error ? failure.message : '无法读取差异');
+        setDiffError(failure instanceof Error ? failure.message : t('无法读取差异'));
         setDiffBusy(false);
       },
     );
@@ -118,7 +119,7 @@ export function useChangesPanelController({
     if (!target) return;
     if (
       !globalThis.confirm(
-        '撤销这次修改？\n\n工作副本将恢复为修改前的内容，并生成一个新版本；当前内容仍留在历史里。',
+        t('撤销这次修改？ 工作副本将恢复为修改前的内容，并生成一个新版本；当前内容仍留在历史里。'),
       )
     )
       return;
@@ -130,7 +131,7 @@ export function useChangesPanelController({
         revisionHash: target,
         reason: '从变更侧栏撤销最后一次修改',
       });
-      toast({ title: '已撤销这次修改', tone: 'success' });
+      toast({ title: t('已撤销这次修改'), tone: 'success' });
     });
   };
   return {

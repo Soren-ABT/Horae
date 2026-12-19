@@ -130,6 +130,24 @@ afterEach(async () => {
 });
 
 describe('bounded connection probe', () => {
+  it('distinguishes an occupied local account from a provider rate limit before making a request', async () => {
+    const fetch = vi.fn();
+    const coordinator = new ConnectionProbeCoordinator({
+      read: async () => record,
+      credential: async () => 'fixture',
+      available: () => true,
+      fetch,
+      begin: async () => {
+        throw Object.assign(new Error('Occupied'), { code: 'MODEL_ACCOUNT_BUSY' });
+      },
+    });
+    const result = await coordinator.test({
+      connectionId: record.id,
+      expectedRevision: record.revision,
+    });
+    expect(result.code).toBe('ACCOUNT_BUSY');
+    expect(fetch).not.toHaveBeenCalled();
+  });
   it.each(['openai', 'anthropic', 'google'] as const)(
     'requires matching native model identity for %s even when the reply is complete',
     async (provider) => {

@@ -12,7 +12,6 @@ export function reasoningHandlers(
     | 'listUserReasoning'
     | 'getUserReasoningHistory'
     | 'controlUserReasoning'
-    | 'checkUserReasoning'
     | 'handoffUserReasoning'
     | 'adoptUserReasoning'
     | 'disableUserCluster'
@@ -30,7 +29,6 @@ export function reasoningHandlers(
   | 'listUserReasoning'
   | 'getUserReasoningHistory'
   | 'controlUserReasoning'
-  | 'checkUserReasoning'
   | 'handoffUserReasoning'
   | 'adoptUserReasoning'
   | 'disableUserCluster'
@@ -63,9 +61,6 @@ export function reasoningHandlers(
     getUserReasoningHistory: (call) => controller.getUserReasoningHistory(call.args),
     controlUserReasoning: async (call) => {
       return await controller.controlUserReasoning(call.args);
-    },
-    checkUserReasoning: async (call) => {
-      return await controller.checkUserReasoning(call.args);
     },
     handoffUserReasoning: async (call) => {
       return await controller.handoffUserReasoning(call.args);

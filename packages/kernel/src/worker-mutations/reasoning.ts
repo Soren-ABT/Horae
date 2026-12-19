@@ -6,7 +6,6 @@ export interface ReasoningMutationsPorts {
     Engine,
     | 'userReasoningStart'
     | 'userReasoningControl'
-    | 'userReasoningCheck'
     | 'userReasoningHandoff'
     | 'userReasoningAdopt'
     | 'userReasoningPolicyConfigure'
@@ -18,8 +17,6 @@ export const ReasoningMutations = {
     ports.engine.userReasoningStart(input.input),
   'control.userReasoningControl': (ports: ReasoningMutationsPorts, input: ControlMutationInput) =>
     ports.engine.userReasoningControl(input.input),
-  'control.userReasoningCheck': (ports: ReasoningMutationsPorts, input: ControlMutationInput) =>
-    ports.engine.userReasoningCheck(input.input),
   'control.userReasoningHandoff': (ports: ReasoningMutationsPorts, input: ControlMutationInput) =>
     ports.engine.userReasoningHandoff(input.input),
   'control.userReasoningAdopt': (ports: ReasoningMutationsPorts, input: ControlMutationInput) =>

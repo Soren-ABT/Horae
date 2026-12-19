@@ -4,8 +4,8 @@ import { lstatSync } from 'node:fs';
 import { Client } from '@modelcontextprotocol/client';
 import { DEFAULT_INHERITED_ENV_VARS } from '@modelcontextprotocol/client/stdio';
 import { withMcpStdioSession } from './mcp-stdio-session.js';
-import { canonicalJson } from '../../contracts/src/index.js';
-import { ArtifactStore } from '../../storage/src/index.js';
+import { canonicalJson } from '../../contracts/src/canonical-json.js';
+import { ArtifactStore } from '../../storage/src/artifacts.js';
 import {
   KNOWLEDGE_LIMITS,
   KNOWLEDGE_PROTOCOL,
@@ -13,6 +13,7 @@ import {
   KnowledgeToolCallSchema,
   KnowledgeToolResultSchema,
   type KnowledgeBinding,
+  type KnowledgeRanking,
   type KnowledgeCatalog,
   type KnowledgeToolCall,
   type KnowledgeToolResult,
@@ -32,15 +33,19 @@ function environment(): Record<string, string> {
 export interface KnowledgeServiceOptions {
   signal?: AbortSignal;
   documentIds?: string[];
+  ranking?: KnowledgeRanking;
 }
 async function withService<T>(
   dataDir: string,
   generationHash: string,
   action: (client: Client, signal: AbortSignal) => Promise<T>,
   options: KnowledgeServiceOptions = {},
+  expectedCollectionId?: string,
 ): Promise<T> {
   options.signal?.throwIfAborted();
-  loadKnowledgeGeneration(dataDir, generationHash);
+  const generation = loadKnowledgeGeneration(dataDir, generationHash);
+  if (expectedCollectionId !== undefined && generation.collectionId !== expectedCollectionId)
+    throw new Error('KNOWLEDGE_COLLECTION_MISMATCH');
   const server = fileURLToPath(new URL('./server.js', import.meta.url));
   if (!lstatSync(server).isFile()) throw new Error('KNOWLEDGE_SERVICE_BUILD_REQUIRED');
   const scopeArtifacts = options.documentIds === undefined ? undefined : new ArtifactStore(dataDir);
@@ -61,6 +66,9 @@ async function withService<T>(
         '--generation',
         generationHash,
         ...(scopeHash ? ['--scope', scopeHash] : []),
+        ...(options.ranking === 'research-v1' || options.ranking === 'research-v2'
+          ? ['--' + options.ranking]
+          : []),
       ],
       cwd: dirname(server),
       env: environment(),
@@ -129,10 +137,6 @@ export async function executeKnowledgeTool(
 ): Promise<KnowledgeToolResult> {
   const binding = KnowledgeBindingSchema.parse(rawBinding),
     call = KnowledgeToolCallSchema.parse(rawCall);
-  if (
-    loadKnowledgeGeneration(dataDir, binding.generationHash).collectionId !== binding.collectionId
-  )
-    throw new Error('KNOWLEDGE_COLLECTION_MISMATCH');
   return withService(
     dataDir,
     binding.generationHash,
@@ -169,5 +173,6 @@ export async function executeKnowledgeTool(
       ...options,
       ...(binding.documentIds === undefined ? {} : { documentIds: binding.documentIds }),
     },
+    binding.collectionId,
   );
 }

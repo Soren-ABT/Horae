@@ -7,6 +7,7 @@ import { canonicalJson } from '../packages/contracts/src/index.js';
 import {
   ProjectManifestSchema,
   ProjectSnapshotSummarySchema,
+  PROJECT_LIMITS,
 } from '../packages/contracts/src/project.js';
 import {
   WorkspaceToolCallSchema,
@@ -95,6 +96,120 @@ afterEach(() => {
 });
 
 describe('immutable workspace revisions', () => {
+  it('chains chunks from immutable receipts, preserving old bytes and rejecting stale retries', () => {
+    const f = setup(),
+      path = 'draft.tex',
+      initial = '\uFEFF标题\r\n第一段';
+    const first = f.edit([{ op: 'create', path, expectedHash: null, content: initial }]).payload;
+    if (first.kind !== 'edit') throw Error('EXPECTED_EDIT');
+    const expectedHash = first.changes[0]!.afterHash!;
+    const chunk = { op: 'append' as const, path, expectedHash, content: '末尾\n第二段' };
+    const second = f.edit([chunk], first.nextRevisionHash);
+    const result = second.payload;
+    if (result.kind !== 'edit') throw Error('EXPECTED_EDIT');
+    const combined = initial + '末尾\r\n第二段';
+    const afterHash = createHash('sha256').update(combined).digest('hex');
+    expect(second.sourceRefs).toEqual([{ path, artifactHash: expectedHash }]);
+    expect(second.scannedBytes).toBe(Buffer.byteLength(initial));
+    expect(result.writtenBytes).toBe(Buffer.byteLength(combined));
+    expect(result.changes).toEqual([{ path, beforeHash: expectedHash, afterHash }]);
+    expect(f.artifacts.read(expectedHash).toString('utf8')).toBe(initial);
+    expect(f.artifacts.read(afterHash).toString('utf8')).toBe(combined);
+    expect(f.edit([chunk], first.nextRevisionHash)).toEqual(second);
+    expect(f.edit([chunk], result.nextRevisionHash).payload).toMatchObject({
+      code: 'WORKSPACE_FILE_CONFLICT',
+    });
+    expect(
+      executeWorkspaceTool(f.data, result.nextRevisionHash, {
+        name: 'workspace.edit',
+        arguments: { edits: [chunk], expectedRevisionHash: first.nextRevisionHash },
+      }).payload,
+    ).toMatchObject({ code: 'WORKSPACE_REVISION_CONFLICT' });
+    const third = f.edit(
+      [{ ...chunk, expectedHash: afterHash, content: '\n\\end{document}\n' }],
+      result.nextRevisionHash,
+    ).payload;
+    if (third.kind !== 'edit') throw Error('EXPECTED_EDIT');
+    expect(f.artifacts.read(third.changes[0]!.afterHash!).toString('utf8')).toBe(
+      combined + '\r\n\\end{document}\r\n',
+    );
+  });
+
+  it.each([
+    ['', 'abc', 'abc'],
+    ['\uFEFFx\r\ny\n', 'z\r\n', '\uFEFFx\r\ny\nz\n'],
+    ['x\r\ny\r', '\nz\n', 'x\r\ny\r\nz\r\n'],
+    ['x\r\n', '\uFEFFnext\n', 'x\r\nnext\r\n'],
+  ])(
+    'appends without inserting a separator or restyling the prefix %j',
+    (before, content, after) => {
+      const f = setup({ a: before });
+      const result = f.edit([{ op: 'append', path: 'a', expectedHash: f.fileHash('a'), content }]);
+      if (result.payload.kind !== 'edit') throw Error('EXPECTED_EDIT');
+      expect(f.artifacts.read(result.payload.changes[0]!.afterHash!)).toEqual(Buffer.from(after));
+    },
+  );
+
+  it('refuses missing, invalid or duplicate append targets and meters full output bytes', () => {
+    const f = setup({ a: 'a'.repeat(PROJECT_LIMITS.fileBytes - 1), b: 'b' });
+    const chunk = { op: 'append' as const, path: 'a', expectedHash: f.fileHash('a'), content: 'x' };
+    const before = fs.readdirSync(f.artifacts.directory);
+    for (const edits of [
+      [{ ...chunk, expectedHash: null }],
+      [{ ...chunk, content: '' }],
+      [{ ...chunk, content: '\0' }],
+      [{ ...chunk, content: '\ud800' }],
+      [{ ...chunk, path: '../a' }],
+      [chunk, { ...chunk, path: 'A' }],
+    ]) {
+      expect(
+        executeWorkspaceTool(f.data, f.revisionHash, {
+          name: 'workspace.edit',
+          arguments: { expectedRevisionHash: f.revisionHash, edits },
+        }).status,
+      ).toBe('INVALID_REQUEST');
+    }
+    expect(f.edit([{ ...chunk, path: 'absent' }]).payload).toMatchObject({
+      code: 'WORKSPACE_FILE_CONFLICT',
+    });
+    expect(f.edit([{ ...chunk, content: '😀'.repeat(20000) }]).payload).toMatchObject({
+      code: 'WORKSPACE_CALL_LIMIT',
+    });
+    expect(f.edit([{ ...chunk, content: '好' }]).payload).toMatchObject({
+      code: 'WORKSPACE_WRITE_LIMIT',
+    });
+    expect(
+      f.edit([chunk, { ...chunk, path: 'b', expectedHash: f.fileHash('b') }]).payload,
+    ).toMatchObject({
+      code: 'WORKSPACE_WRITE_LIMIT',
+    });
+    expect(fs.readdirSync(f.artifacts.directory)).toEqual(before);
+  });
+
+  it('publishes appended content to a direct project only after disk revalidation', () => {
+    const f = setup({ a: 'original' });
+    const sourceRoot = fs.mkdtempSync(join(tmpdir(), 'horae-workspace-test-'));
+    roots.push(sourceRoot);
+    const target = join(sourceRoot, 'a');
+    fs.writeFileSync(target, 'original');
+    const direct = createWorkspaceRevision(f.data, 'workspace-append', f.base, sourceRoot);
+    const chunk = { op: 'append' as const, path: 'a', expectedHash: f.fileHash('a'), content: '+' };
+    const result = f.edit([chunk], direct.revisionHash).payload;
+    if (result.kind !== 'edit') throw Error('EXPECTED_EDIT');
+    expect(fs.readFileSync(target, 'utf8')).toBe('original');
+    fs.writeFileSync(target, 'external');
+    expect(f.edit([chunk], direct.revisionHash).payload).toMatchObject({
+      code: 'WORKSPACE_DISK_CONFLICT',
+    });
+    expect(() =>
+      materializeWorkspaceRevision(f.data, direct.revisionHash, result.nextRevisionHash),
+    ).toThrow('WORKSPACE_DISK_CONFLICT');
+    expect(fs.readFileSync(target, 'utf8')).toBe('external');
+    fs.writeFileSync(target, 'original');
+    materializeWorkspaceRevision(f.data, direct.revisionHash, result.nextRevisionHash);
+    expect(fs.readFileSync(target, 'utf8')).toBe('original+');
+  });
+
   it('preserves a BOM and CRLF line endings when a direct edit is written', () => {
     const original = Buffer.from('\uFEFFconst answer = 1;\r\n// crlf-marker\r\n');
     const f = setup({
@@ -507,12 +622,13 @@ describe('immutable workspace revisions', () => {
     );
     expect(page2.changes).toEqual([{ path: 'b', beforeHash: f.fileHash('b'), afterHash: null }]);
     expect(page2.hasMore).toBe(false);
-    expect(() =>
-      getWorkspaceChanges(f.data, { ...f.base, id: 'other' }, second.payload.nextRevisionHash),
-    ).toThrow('WORKSPACE_BASE_MISMATCH');
-    expect(() =>
-      getWorkspaceChanges(f.data, f.base, second.payload.nextRevisionHash, 'absent'),
-    ).toThrow('INVALID_DIFF_CURSOR');
+    const revision = second.payload.nextRevisionHash;
+    expect(() => getWorkspaceChanges(f.data, { ...f.base, id: 'other' }, revision)).toThrow(
+      'WORKSPACE_BASE_MISMATCH',
+    );
+    expect(() => getWorkspaceChanges(f.data, f.base, revision, 'absent')).toThrow(
+      'INVALID_DIFF_CURSOR',
+    );
   });
   it('exposes correct scan/write reservations and bounds escaped read results with workspace metadata', () => {
     const f = setup({ a: '\u0001'.repeat(16000) });
@@ -583,6 +699,71 @@ describe('immutable workspace revisions', () => {
     expect(result.nextOffsetBytes).toBe(result.payload.bytesRead);
     expect(result.sourceRefs[0]!.lengthBytes).toBe(result.payload.bytesRead);
   });
+  it('meters one whole verification and the exact continuation windows across a 1 MiB project and workspace read', () => {
+    const path = 'large.txt';
+    const body = 'x'.repeat(PROJECT_LIMITS.fileBytes);
+    const f = setup({ [path]: body });
+    const spy = vi.spyOn(ArtifactStore.prototype, 'read');
+    const digest = createHash('sha256');
+    let scanned = 0;
+    let offsetBytes = 0;
+    for (let page = 0; page < 64; page++) {
+      const args = { path, offsetBytes, maxBytes: PROJECT_LIMITS.readBytes };
+      const result =
+        page % 2
+          ? executeWorkspaceTool(f.data, f.revisionHash, {
+              name: 'workspace.read',
+              arguments: args,
+            })
+          : executeProjectTool(f.data, f.base, { name: 'project.read', arguments: args });
+      if (result.payload.kind !== 'read') throw Error('expected file page');
+      expect(result.payload.offsetBytes).toBe(offsetBytes);
+      expect(result.sourceRefs).toEqual([
+        {
+          path,
+          artifactHash: f.fileHash(path),
+          offsetBytes,
+          lengthBytes: PROJECT_LIMITS.readBytes,
+        },
+      ]);
+      expect(result.scannedBytes).toBe(
+        page === 0 ? body.length : PROJECT_LIMITS.readBytes + Number(page < 63),
+      );
+      scanned += result.scannedBytes;
+      digest.update(result.payload.text);
+      offsetBytes += result.payload.bytesRead;
+      expect(result.nextOffsetBytes).toBe(page === 63 ? null : offsetBytes);
+    }
+    expect(offsetBytes).toBe(body.length);
+    expect(digest.digest('hex')).toBe(f.fileHash(path));
+    expect(scanned).toBe(2 * body.length - PROJECT_LIMITS.readBytes + 62);
+    expect(spy.mock.calls.filter(([value]) => value === f.fileHash(path))).toHaveLength(1);
+  });
+
+  it('never trusts a continuation in a different store or after artifact replacement or deletion', () => {
+    const path = 'book.txt';
+    const body = '你好😀'.repeat(8192);
+    const one = setup({ [path]: body });
+    const two = setup({ [path]: body });
+    const read = (f: typeof one, offsetBytes: number) =>
+      executeWorkspaceTool(f.data, f.revisionHash, {
+        name: 'workspace.read',
+        arguments: { path, offsetBytes, maxBytes: 1024 },
+      });
+    const first = read(one, 0);
+    expect(first.scannedBytes).toBe(Buffer.byteLength(body));
+    expect(first.nextOffsetBytes).toBe(1023);
+    expect(read(one, 1023).scannedBytes).toBe(1025);
+    expect(read(one, 1024).status).toBe('INVALID_REQUEST');
+    expect(read(two, 1023).scannedBytes).toBe(Buffer.byteLength(body));
+    const target = one.artifacts.pathFor(one.fileHash(path));
+    fs.writeFileSync(target, 'x'.repeat(Buffer.byteLength(body)));
+    fs.utimesSync(target, 1000, 1000);
+    expect(() => read(one, 1023)).toThrow(/ARTIFACT_CORRUPT/);
+    fs.unlinkSync(two.artifacts.pathFor(two.fileHash(path)));
+    expect(() => read(two, 1023)).toThrow();
+  });
+
   it('pages every byte of a greater-than-preview-limit file for independent review of both sides', () => {
     const content = '\ufeff' + '你好😀\r\n'.repeat(30000) + 'THE_END';
     const f = setup({ 'large.txt': content });
@@ -617,8 +798,9 @@ describe('immutable workspace revisions', () => {
       }
       expect(actual).toBe(side === 'BASE' ? content : content.replace('THE_END', 'CHANGED'));
     }
+    const editedRevision = result.payload.nextRevisionHash;
     expect(() =>
-      readWorkspaceFile(f.data, result.payload.nextRevisionHash, {
+      readWorkspaceFile(f.data, editedRevision, {
         path: 'large.txt',
         side: 'HEAD',
         offsetBytes: 1,

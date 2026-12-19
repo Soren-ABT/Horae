@@ -26,6 +26,17 @@ export async function runSkillsCli(args: string[]): Promise<unknown> {
     },
   });
   const api = sessionClient(values.server);
+  if (action === 'resources' && first && second) {
+    return api.manageSkills(
+      SkillCommandSchema.parse({
+        action,
+        taskId: first,
+        name: second,
+        path: values.path ?? null,
+        paths: extra.length ? extra : ['SKILL.md'],
+      }),
+    );
+  }
   if (extra.length) throw new Error('Unexpected skill arguments.');
   if (action === 'profile' && !first) return api.manageSkills({ action });
   if (action === 'propose' && first && !second) {
@@ -65,7 +76,7 @@ export async function runSkillsCli(args: string[]): Promise<unknown> {
     }
   }
   throw new Error(
-    'Use skills profile | catalog <session-id> | activate <session-id> <name> | deactivate <session-id> | propose <SKILL.md>.',
+    'Use skills profile | catalog <session-id> | activate <session-id> <name> | resources <session-id> <name> [files...] | deactivate <session-id> | propose <SKILL.md>.',
   );
 }
 

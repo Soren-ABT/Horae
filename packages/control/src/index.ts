@@ -56,6 +56,30 @@ async function connectDesktop(options: DesktopControllerOptions) {
   return transport;
 }
 
+function userInboxApi(
+  transport: Awaited<ReturnType<typeof connectDesktop>>,
+): Pick<
+  DesktopApi,
+  | 'submitUserMessage'
+  | 'stopUserTask'
+  | 'getUserInbox'
+  | 'sessionGoal'
+  | 'getUserSubmission'
+  | 'applyUserInbox'
+  | 'editUserInboxQueue'
+> {
+  return {
+    submitUserMessage: (input) => transport.request('desktop.submitUserMessage', input),
+    stopUserTask: (input) => transport.request('desktop.stopUserTask', input),
+    getUserInbox: (input) => transport.request('desktop.userInbox', input),
+    sessionGoal: (command) =>
+      transport.request('desktop.orchestration', { resource: 'goal', command }),
+    getUserSubmission: (input) => transport.request('desktop.userSubmission', input),
+    applyUserInbox: (input) => transport.request('desktop.applyUserInbox', input),
+    editUserInboxQueue: (input) => transport.request('desktop.editUserInboxQueue', input),
+  };
+}
+
 export async function createDesktopController(
   options: DesktopControllerOptions = {},
 ): Promise<DesktopController> {
@@ -125,7 +149,6 @@ export async function createDesktopController(
     listUserReasoning: (input) => transport.request('desktop.listUserReasoning', input),
     getUserReasoningHistory: (input) => transport.request('desktop.getUserReasoningHistory', input),
     controlUserReasoning: (input) => reasoningViews.invoke('desktop.controlUserReasoning', input),
-    checkUserReasoning: (input) => reasoningViews.invoke('desktop.checkUserReasoning', input),
     handoffUserReasoning: (input) => reasoningViews.invoke('desktop.handoffUserReasoning', input),
     adoptUserReasoning: (input) => reasoningViews.invoke('desktop.adoptUserReasoning', input),
     queryKnowledgeLibrary: (input) => transport.request('desktop.queryKnowledgeLibrary', input),
@@ -135,6 +158,7 @@ export async function createDesktopController(
     openUserMessageSearchSource: (input) =>
       transport.request('desktop.openUserMessageSearchSource', input),
     getUserApprovals: (input) => transport.request('desktop.getUserApprovals', input),
+    getApprovalEditPreview: (input) => transport.request('desktop.getApprovalEditPreview', input),
     configureUserApproval: (input) => transport.request('desktop.configureUserApproval', input),
     decideUserApproval: (input) => transport.request('desktop.decideUserApproval', input),
     createAndStartUserTask: (input) => transport.request('desktop.createAndStartUserTask', input),
@@ -197,6 +221,8 @@ export async function createDesktopController(
     scheduledTaskRestore: (input) => transport.request('desktop.scheduledTaskRestore', input),
     scheduledTaskRun: (input) => transport.request('desktop.scheduledTaskRun', input),
     enableUserNetwork: (input) => transport.request('desktop.enableUserNetwork', input),
+    getWebSearchSettings: () => transport.request('desktop.getWebSearchSettings'),
+    configureWebSearch: (input) => transport.request('desktop.configureWebSearch', input),
     revokeUserNetwork: (input) => transport.request('desktop.revokeUserNetwork', input),
     getUserNetwork: (input) => transport.request('desktop.userNetwork', input),
     startNetFetch: (input) => transport.request('desktop.startNetFetch', input),
@@ -222,20 +248,12 @@ export async function createDesktopController(
     getModelTaskPlan: (taskId) => transport.request('desktop.modelTaskPlan', taskId),
     createUserTask: (input) => transport.request('desktop.createUserTask', input),
     migrateUserTask: (input) => transport.request('desktop.migrateUserTask', input),
-    configureUserCollaboration: (input) =>
-      transport.request('desktop.configureUserCollaboration', input),
-    disableUserCollaboration: (input) =>
-      transport.request('desktop.disableUserCollaboration', input),
     getUserTask: (input) => transport.request('desktop.userTask', input),
     getUserCollaborationStages: (input) =>
       transport.request('desktop.userCollaborationStages', input),
     startUserTask: (input) => transport.request('desktop.startUserTask', input),
     appendUserMessage: (input) => transport.request('desktop.appendUserMessage', input),
-    submitUserMessage: (input) => transport.request('desktop.submitUserMessage', input),
-    stopUserTask: (input) => transport.request('desktop.stopUserTask', input),
-    getUserInbox: (input) => transport.request('desktop.userInbox', input),
-    getUserSubmission: (input) => transport.request('desktop.userSubmission', input),
-    applyUserInbox: (input) => transport.request('desktop.applyUserInbox', input),
+    ...userInboxApi(transport),
     pauseUserTask: (input) => transport.request('desktop.pauseUserTask', input),
     resumeUserTask: (input) => transport.request('desktop.resumeUserTask', input),
     getRuntimeLearning: (input) => transport.request('desktop.getRuntimeLearning', input),
@@ -244,7 +262,6 @@ export async function createDesktopController(
     publishHarnessPolicy: (input) => transport.request('desktop.publishHarnessPolicy', input),
     selectHarnessPolicy: (input) => transport.request('desktop.selectHarnessPolicy', input),
     selectCandidate: (input) => transport.request('desktop.selectCandidate', input),
-    reviewUserTask: (input) => transport.request('desktop.reviewUserTask', input),
     reconcileUserTask: (input) => transport.request('desktop.reconcileUserTask', input),
     runTask: (taskId) => transport.request('desktop.runTask', taskId),
     reconcileModelTask: (taskId) => transport.request('desktop.reconcileModelTask', taskId),

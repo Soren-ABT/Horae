@@ -7,6 +7,20 @@ export const GetUserReasoningHistoryInputSchema = ListUserReasoningInputSchema.e
 });
 
 type HistoryFlag = boolean | 0 | 1 | null;
+
+/** A delivered answer without a validated receipt must not imply numeric agreement. */
+export function missingNumericAttribution(unit: ReasoningWorkUnit) {
+  const dialogue = unit.dialogue;
+  if (!dialogue?.directed || dialogue.directed.use || !dialogue.deliveredTurnId ||
+      dialogue.directed.issuedTurnId !== dialogue.deliveredTurnId ||
+      dialogue.outcome?.kind !== 'CONVERGED') return false;
+  const report = dialogue.outcome.report;
+  return report.stage?.state === 'READY' && report.stage.proposal.items.some(
+    item => item.status === 'ANSWERED' && !!item.resultRef &&
+      report.intent?.numericRequirements?.includes(item.requirement) &&
+      report.accepted?.includes(item.resultRef)
+  );
+}
 export type ReasoningHistoryFields = Pick<
   ReasoningWorkUnit,
   'workUnitId' | 'question' | 'state' | 'waitReason'

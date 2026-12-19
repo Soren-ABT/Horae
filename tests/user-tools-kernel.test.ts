@@ -444,16 +444,13 @@ describe('immutable project tool authority', () => {
         turn = await modelTurn(env);
       await modelResult(env, turn, { name: 'project.read', arguments: { path } });
       const s = await state(env);
-      /*
-       * The tool argument is rejected, so nothing is requested and nothing runs.
-       * That is the security property, and it is unchanged. What changed is the
-       * consequence: an invalid call is a correctable mistake returned to the
-       * model, not a reason to block the task.
-       */
       expect(s.toolRequests).toEqual([]);
       expect((await nextTool(env)).released).toBe(false);
-      expect(s.run!.reason).toBe('DELIVERED');
-      expect(s.view.task.stopReason).toBeNull();
+      expect(s.run!.reason).toBe('MODEL_TOOL_PROTOCOL_ERROR');
+      expect(s.view.task).toMatchObject({
+        status: 'READY',
+        stopReason: 'MODEL_TOOL_PROTOCOL_ERROR',
+      });
     },
   );
   it('cannot manufacture a grant for an unbound task or promote a model-written receipt', async () => {

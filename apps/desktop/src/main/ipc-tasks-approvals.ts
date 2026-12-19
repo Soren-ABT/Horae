@@ -2,10 +2,13 @@ import type { DesktopController, MainHandlers } from './ipc-types.js';
 export function approvalsEndpointHandlers(
   controller: Pick<
     DesktopController,
-    'getUserApprovals' | 'configureUserApproval' | 'decideUserApproval'
+    'getUserApprovals' | 'getApprovalEditPreview' | 'configureUserApproval' | 'decideUserApproval'
   >,
-): MainHandlers<'getUserApprovals' | 'configureUserApproval' | 'decideUserApproval'> {
+): MainHandlers<
+  'getUserApprovals' | 'getApprovalEditPreview' | 'configureUserApproval' | 'decideUserApproval'
+> {
   return {
+    getApprovalEditPreview: (call) => controller.getApprovalEditPreview(call.args),
     getUserApprovals: async (call) => {
       return await controller.getUserApprovals(call.args);
     },

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { GlobalMemoryProfileSchema, GlobalMemoryScopeSchema } from '../../contracts/src/global-memory.js';
 import { IdentifierSchema } from '../../contracts/src/index.js';
 import { ReasoningRequestRejectionSchema } from '../../contracts/src/reasoning-assist.js';
 import {
@@ -39,6 +40,8 @@ const recallRefs = [
 ] as const;
 const candidateRefs = [['candidate.artifactHash', 'model-output']] as const;
 function inbox(value: Record<string, unknown>): UserRetentionResult {
+  z.number().int().positive().optional().parse(value.queuePosition);
+  IdentifierSchema.nullable().optional().parse(value.queuePredecessorId);
   const { message: _message, ...requestFields } = SubmitUserMessageInputSchema.shape;
   const request = z
     .strictObject({ ...requestFields, message: z.string().optional() })
@@ -82,6 +85,16 @@ function rule(
   return { fields: USER_RECORD_FIELDS[kind]!, references, ...(inspect ? { inspect } : {}) };
 }
 const rules: Record<string, UserRecordRule> = {
+  'global-memory-profile': rule('global-memory-profile', [], v => {
+    GlobalMemoryProfileSchema.parse(v);
+    return retentionResult();
+  }),
+  'global-memory-scope': rule('global-memory-scope', [], v => {
+    GlobalMemoryScopeSchema.parse(v);
+    return retentionResult();
+  }),
+  'agentmd-profile': rule('agentmd-profile', [['builtin.hash','opaque'],['personal.hash','opaque']]),
+  'agentmd-run': rule('agentmd-run', [['sources.*.hash','opaque']]),
   'user-root': rule('user-root', [], (v) => {
     RealModelBindingSchema.parse(v.modelBinding);
     return retentionResult();
@@ -168,6 +181,7 @@ const rules: Record<string, UserRecordRule> = {
     ['streamArtifactHash', 'opaque'],
     ['candidateArtifactHash', 'model-output'],
     ['responseArtifactHash', 'opaque'],
+    ['partialResponseArtifactHash', 'opaque'],
     ['nativeCompletionHash', 'opaque'],
   ]),
   'model-task-plan': rule('model-task-plan'),
@@ -404,7 +418,7 @@ export function userCoreArtifactRetention(
       architecture: z.enum(['SINGLE', 'ULTRA']),
       context: z.literal('source-bound-continuous-v1'),
       scheduler: z.enum(['continuous-v1', 'dependency-budget-v1']),
-      acceptance: z.literal('human-review'),
+      acceptance: z.enum(['human-review', 'delivery']),
     }).parse(raw);
     return retentionResult();
   }

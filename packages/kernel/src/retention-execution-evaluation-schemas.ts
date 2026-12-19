@@ -1,5 +1,10 @@
 import { z } from 'zod';
 import {
+  AgentMdComparisonSummarySchema,
+  EvaluationExposureSchema,
+  EvaluationManualSchema,
+} from '../../contracts/src/evaluation-agent-md.js';
+import {
   EvaluationCostSchema,
   EvaluationPackSchema,
 } from '../../contracts/src/runtime-learning.js';
@@ -11,6 +16,7 @@ import { Count, Hash, Id, NullableHash, Text } from './retention-execution-types
 export const Architecture = z.enum(['SINGLE', 'ULTRA']);
 export const GradeStatus = z.enum(['PASS', 'FAIL', 'INCONCLUSIVE', 'HARNESS_ERROR']);
 export const Trial = z.strictObject({
+  agentMd: EvaluationManualSchema.optional(),
   treatmentHash: Hash.optional(),
   cloneHash: Hash.optional(),
   version: z.literal(3).optional(),
@@ -106,6 +112,7 @@ export const TrialReceipt = z.strictObject({
     .optional(),
   diagnostics: z
     .strictObject({
+      agentMd: z.array(EvaluationExposureSchema).optional(),
       costUnit: Text,
       costsByRole: z.record(Text, z.number()),
       nativeTokens: z.record(Text, Text),
@@ -296,6 +303,7 @@ export const Evidence = z.strictObject({
   ),
 });
 export const Report = z.strictObject({
+  agentMdComparison: AgentMdComparisonSummarySchema.optional(),
   prefixPreparationCost: EvaluationCostSchema.optional(),
   version: z.literal(3).optional(),
   confirmationDesign: EvaluationPackSchema.shape.confirmationDesign,
@@ -361,7 +369,7 @@ export const Report = z.strictObject({
   candidateHash: Hash,
   grader: z.literal('CANONICAL_JSON_EXACT_V1'),
   split: z.literal('CONFIRMATION'),
-  outcomes: z.array(Outcome),
+  outcomes: z.array(Outcome.extend({ experimentId: Id.optional(), inputHash: Hash.optional() })),
   searchCost: EvaluationCostSchema,
   familyCount: Count,
   meanQualityDifference: z.number(),

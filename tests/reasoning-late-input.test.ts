@@ -1,3 +1,4 @@
+import { validDialogueUse } from '../packages/kernel/src/reasoning-dialogue-reports.js';
 import { randomUUID } from 'node:crypto';
 import { expect, it } from 'vitest';
 import { canonicalJson } from '../packages/contracts/src/index.js';
@@ -150,21 +151,23 @@ it('accepts a late correction for its displayed recipient and fences the dispatc
       refs: [],
       reason: '按更正后的观测解释结果。',
     };
+    expect(
+      validDialogueUse(current().unit, {
+        ...proposal('candidate', '第一条与第二条可以视为两个样本。'),
+        dialogueUse: { ...receipt, decision: 'USED' },
+      }),
+    ).toBe(false);
+    expect(
+      validDialogueUse(current().unit, {
+        ...proposal(),
+        dialogueUse: { ...receipt, decision: 'SET_ASIDE' },
+      }),
+    ).toBe(false);
     send(root, {
-      ...proposal('candidate', '第一条与第二条可以视为两个样本。'),
-      dialogueUse: { ...receipt, decision: 'USED' },
-    });
-    expect(current().unit.dialogue!.deliveredTurnId).toBeUndefined();
-    const missing = f.issue();
-    send(missing, { ...proposal(), dialogueUse: { ...receipt, decision: 'SET_ASIDE' } });
-    expect(current().unit.dialogue!.deliveredTurnId).toBeUndefined();
-    resumeAfterReceiptLimit(f);
-    const corrected = f.issue();
-    send(corrected, {
       ...proposal('candidate', '重复录入不能增加独立样本数。此更正尚未经过双方复核。'),
       dialogueUse: { ...receipt, decision: 'QUALIFIED', unreviewedInputIds: [command.messageId] },
     });
-    expect(current().unit.dialogue!.deliveredTurnId).toBe(corrected.turn!.id);
+    expect(current().unit.dialogue!.deliveredTurnId).toBe(root.turn!.id);
     expect(current().unit.userMessages).toHaveLength(1);
     expect(current().unit.callsAllocated).toBe(before.unit.callsAllocated);
   } finally {
@@ -216,17 +219,6 @@ it('indexes the complete original of a long late correction, including escaped c
     }).success,
   ).toBe(false);
 });
-
-function resumeAfterReceiptLimit(f: ReturnType<typeof branchFixture>) {
-  const { view, run } = f.current();
-  expect(run).toMatchObject({ state: 'PAUSED', reason: 'REASONING_REPORT_RECEIPT_LIMIT' });
-  expect(f.issue().turn).toBeNull();
-  f.engine.userResume({
-    taskId: view.task.id,
-    runId: run!.id,
-    expectedRevision: view.task.revision,
-  });
-}
 
 it.each(['read', 'partial', 'set-aside', 'revoke-before-dispatch'] as const)(
   'accounts for the actual parent input before accepting a long correction (%s)',
@@ -331,21 +323,20 @@ it.each(['read', 'partial', 'set-aside', 'revoke-before-dispatch'] as const)(
         ).toBeUndefined();
         return;
       }
-      send(first, { ...proposal(), dialogueUse: receipt });
-      expect(now().dialogue!.deliveredTurnId).toBeUndefined();
+      expect(validDialogueUse(now(), { ...proposal(), dialogueUse: receipt })).toBe(false);
+      page(first, index.end - 18);
       const afterPreview = now().dialogue!.directed!.consumerInputRead!.inputs[0]!.ranges;
       expect(afterPreview).toHaveLength(1);
       expect(afterPreview[0]![1]).toBeLessThan(index.end - index.start);
       let next = f.issue();
       const limitation = '当前只读到时段说明，尚不能确认中间记录是否含白天样本。';
       if (mode === 'partial') {
-        send(next, {
-          ...proposal(),
-          dialogueUse: { ...receipt, partialInputIds: [id], partialInputNote: limitation },
-        });
-        expect(now().dialogue!.deliveredTurnId).toBeUndefined();
-        resumeAfterReceiptLimit(f);
-        next = f.issue();
+        expect(
+          validDialogueUse(now(), {
+            ...proposal(),
+            dialogueUse: { ...receipt, partialInputIds: [id], partialInputNote: limitation },
+          }),
+        ).toBe(false);
         send(next, {
           ...proposal('candidate', limitation),
           dialogueUse: { ...receipt, partialInputIds: [id], partialInputNote: limitation },
@@ -357,14 +348,9 @@ it.each(['read', 'partial', 'set-aside', 'revoke-before-dispatch'] as const)(
           dialogueUse: { ...receipt, decision: 'SET_ASIDE' },
         });
       } else {
-        page(next, index.end - 18);
-        next = f.issue();
         expect(view(next).page.content).toContain('🐼');
         expect(view(next).page.unreadInputIds).toEqual([id]);
-        send(next, { ...proposal(), dialogueUse: receipt });
-        expect(now().dialogue!.deliveredTurnId).toBeUndefined();
-        resumeAfterReceiptLimit(f);
-        next = f.issue();
+        expect(validDialogueUse(now(), { ...proposal(), dialogueUse: receipt })).toBe(false);
         page(next, index.start);
         next = f.issue();
         for (let i = 0; i < 5 && view(next).page.unreadInputIds.length; i++) {

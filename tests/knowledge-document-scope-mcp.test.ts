@@ -82,6 +82,10 @@ it('passes a 4999-document scope through a CAS hash to the actual fixed MCP proc
   if (result.payload.kind === 'search') expect(result.payload.totalMatches).toBe(4999);
   expect(result.sourceRefs.every((ref) => ref.documentId !== documents[4999]!.id)).toBe(true);
   expect(validateKnowledgeResult(root, binding, call, result)).toEqual(result);
+  // The process-level ranking option preserves both the original v1 semantics and the document scope.
+  expect(await executeKnowledgeTool(root, binding, call, { ranking: 'research-v1' })).toEqual(
+    result,
+  );
   const denied = await executeKnowledgeTool(root, binding, {
     name: 'knowledge.read',
     arguments: { documentId: documents[4999]!.id, offsetBytes: 0, maxBytes: 4096 },

@@ -6,6 +6,10 @@ export interface SubmissionActionIdentity {
 export function sameSubmissionAction(a: SubmissionActionIdentity, b: SubmissionActionIdentity) {
   return a.taskId === b.taskId && a.pendingSubmissionId === b.pendingSubmissionId;
 }
+/** Enter acts on the visible draft. A different frozen request needs an explicit retry. */
+export function needsExplicitRetry(message: string, pendingText?: string, hasNewFiles = false) {
+  return pendingText !== undefined && (hasNewFiles || pendingText !== message.trim());
+}
 export class SubmissionGesture {
   private pointer: { id: number; identity: SubmissionActionIdentity } | null = null;
   private space: SubmissionActionIdentity | null = null;

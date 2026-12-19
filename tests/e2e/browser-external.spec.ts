@@ -144,8 +144,37 @@ for (const source of ['chrome', 'edge'] as const) {
       expect(snapshot.text).toContain('Shared tab marker');
       expect(snapshot.text).not.toContain('Other tab marker');
       const ref = /\[(e\d+)\] button "Fixture button"/.exec(snapshot.text!)![1]!;
+      await target.evaluate(() => {
+        const cover = document.createElement('div');
+        cover.id = 'fixture-cover';
+        cover.style.cssText = 'position:fixed;inset:0;background:white';
+        document.body.append(cover);
+      });
+      const blocked = await call({ command: 'click', tabId, ref });
+      expect(blocked.status, blocked.message ?? '').not.toBe('OK');
+      expect(blocked.message).toContain('遮挡');
+      await expect(target).toHaveTitle('Selected fixture');
+      await target.locator('#fixture-cover').evaluate((cover) => cover.remove());
       expect((await call({ command: 'click', tabId, ref })).status).toBe('OK');
       await expect(target).toHaveTitle('Fixture button');
+      const waited = await call({
+        command: 'wait',
+        tabId,
+        condition: { kind: 'element', role: 'button', name: 'Fixture button', state: 'enabled' },
+        timeoutMs: 3500,
+        stableForMs: 120,
+      });
+      expect(waited.status, waited.message ?? '').toBe('OK');
+      expect(
+        (
+          await call({
+            command: 'wait',
+            tabId,
+            condition: { kind: 'text', text: 'Other tab marker', state: 'present' },
+            timeoutMs: 600,
+          })
+        ).status,
+      ).toBe('TIMEOUT');
       await expect(others).toHaveTitle('Selected fixture');
       await popup.evaluate(() => document.querySelector<HTMLButtonElement>('#release')!.click());
       await expect.poll(async () => (await read()).flatMap((c: any) => c.tabs).length).toBe(0);

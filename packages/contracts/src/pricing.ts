@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { MAX_BUDGET_UNITS } from './limits.js';
+import { DEFAULT_MODEL_CONTEXT_TOKENS, MAX_BUDGET_UNITS } from './limits.js';
 
 /** No built-in prices. Every rate is rational microUSD per one million tokens. */
 const Integer = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
@@ -107,7 +107,7 @@ export function createCallProfile(input: {
     requestShape:
       input.requestShape ??
       (input.nativeTools ? 'native-client-tools-v1' : 'text-single-standard-no-tools-v1'),
-    inputTokenCeiling: input.inputTokenCeiling ?? 262144,
+    inputTokenCeiling: input.inputTokenCeiling ?? DEFAULT_MODEL_CONTEXT_TOKENS,
     outputTokenCeiling: input.maxOutputTokens,
     provenance: {
       kind: 'user-configured',

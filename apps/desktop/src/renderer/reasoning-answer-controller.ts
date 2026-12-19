@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { useEffect, useRef, useState } from 'react';
 import { reasoningAnswerReceipt } from '../../../../packages/contracts/src/reasoning-assist.js';
 import type {
@@ -88,8 +89,8 @@ export function useReasoningAnswer(
             setAnswerPending(null);
             setAnswerNotice(
               latest.allowedActions.answer
-                ? '讨论状态已更新。你的补充已保留，可以重新发送。'
-                : '当前无法补充。你的草稿已保留。',
+                ? t('讨论状态已更新。你的补充已保留，可以重新发送。')
+                : t('当前无法补充。你的草稿已保留。'),
             );
           }
         }

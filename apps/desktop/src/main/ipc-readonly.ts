@@ -3,6 +3,13 @@ import type { DesktopCall } from './ipc-types.js';
 /** Reads and window-local methods never invalidate the task data. */
 export const READ_ONLY_METHODS: readonly DesktopCall['method'][] = [
   'getSnapshot',
+  'contextSummary',
+  'paperCards',
+  'documentWorkbench',
+  'paperCardHeaders',
+  'mcpServers',
+  'mcpAuthorization',
+  'mcpTaskGrants',
   'readDesktop',
   'readAssistantPreview',
   'sideBrowser',
@@ -26,6 +33,7 @@ export const READ_ONLY_METHODS: readonly DesktopCall['method'][] = [
   'getUserResearchSources',
   'openUserMessageSearchSource',
   'getUserApprovals',
+  'getApprovalEditPreview',
   'listNavigation',
   'getRunPreset',
   'getUserCluster',

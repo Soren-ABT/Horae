@@ -6,6 +6,7 @@ import { openStore, type Store } from '../packages/storage/src/index.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   publicMessagePage,
+  publicMessageResults,
   recentTurnOperations,
 } from '../packages/kernel/src/task-read-queries.js';
 import { NetOperationAuthority } from '../packages/kernel/src/net-operations.js';
@@ -29,6 +30,35 @@ function fixture() {
 }
 
 describe('remaining hot task reads', () => {
+  it('batches only public page results for the bound task and operation', () => {
+    const { store, taskId } = fixture();
+    const ids = ['shown', 'other', 'mismatch', 'private', 'offpage', 'work', 'failed'];
+    for (const id of ids)
+      store.putRecord('model-result', id, {
+        taskId: id === 'other' ? 'other-task' : taskId,
+        operationId: id === 'mismatch' ? 'wrong' : id,
+        ...(id === 'failed' ? { failure: { code: 'TEST_ERROR' } } : { reasoningSummary: id }),
+        responseArtifactHash: 'not for display',
+      });
+    const prepare = vi.spyOn(store.db, 'prepare');
+    const lookup = publicMessageResults(
+      store,
+      taskId,
+      ids
+        .filter((id) => id !== 'offpage')
+        .map((id) => ({
+          role: 'assistant' as const,
+          operationId: id,
+          internal: id === 'private',
+          ...(id === 'work' ? { reasoningWorkUnitId: 'private' } : {}),
+        })),
+    );
+    expect(lookup('shown')).toEqual({ taskId, reasoningSummary: 'shown' });
+    expect(lookup('failed')).toEqual({ taskId, failure: { code: 'TEST_ERROR' } });
+    for (const id of ['private', 'other', 'mismatch', 'offpage', 'work'])
+      expect(lookup(id)).toBeUndefined();
+    expect(prepare).toHaveBeenCalledTimes(1);
+  });
   it('uses the first committed timing endpoint, keeps open waits and only reads timing events', () => {
     const { store, taskId } = fixture();
     const insert = store.db.prepare(

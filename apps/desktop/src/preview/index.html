@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link href="./reader.css" rel="stylesheet" />
+    <title>文档预览</title>
+  </head>
+  <body>
+    <nav aria-label="阅读工具">
+      <button id="prev" aria-label="上一页" title="上一页">‹</button
+      ><output id="pages" aria-live="polite"></output
+      ><button id="next" aria-label="下一页" title="下一页">›</button><span></span
+      ><button id="smaller" aria-label="缩小" title="缩小">−</button
+      ><button id="fit" aria-label="适合宽度" title="适合宽度">适宽</button
+      ><button id="body-fit" aria-label="适合正文宽度" title="适合正文宽度" hidden>正文</button
+      ><button id="larger" aria-label="放大" title="放大">+</button>
+    </nav>
+    <p id="status" role="status"></p>
+    <main id="surface" aria-label="文档页面"></main>
+    <script type="module" src="./viewer.mjs"></script>
+  </body>
+</html>

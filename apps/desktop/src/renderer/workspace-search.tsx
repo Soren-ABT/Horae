@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type {
   NavigationProject,
@@ -31,6 +32,12 @@ const unavailable = (message: string): FileSource => ({
 });
 
 /** User navigation only: these lookups never consume model tools or change task grants. */
+function searchReturnTarget(preview: SearchDocument | null) {
+  if (preview) return preview.returnFocus;
+  const active = window.document.activeElement;
+  return active instanceof HTMLElement ? active : null;
+}
+
 export function WorkspaceSearch({
   open,
   onClose,
@@ -60,7 +67,7 @@ export function WorkspaceSearch({
   onError: (message: string) => void;
   onMessageNavigation: (navigation: MessageSearchNavigation) => void;
 }) {
-  const [source, setSource] = useState<FileSource>(unavailable('当前没有可搜索的项目快照。'));
+  const [source, setSource] = useState<FileSource>(unavailable(t('当前没有可搜索的项目快照。')));
   const [retry, setRetry] = useState(0);
   const [document, setDocument] = useState<SearchDocument | null>(null);
   const [knowledgeDocument, setKnowledgeDocument] = useState<{
@@ -116,25 +123,25 @@ export function WorkspaceSearch({
                 manifestHash: taskSnapshot.manifestHash,
               },
               status: 'ready',
-              message: '当前任务绑定的项目快照；按文件路径搜索。',
+              message: t('当前任务绑定的项目快照；按文件路径搜索。'),
             }
-          : unavailable('当前任务没有绑定项目快照。'),
+          : unavailable(t('当前任务没有绑定项目快照。')),
       );
     } else if (selectedTaskId) {
-      settle(unavailable('当前会话尚无已确认的任务快照。'));
+      settle(unavailable(t('当前会话尚无已确认的任务快照。')));
     } else if (!project || !primary?.snapshotId) {
-      settle(unavailable('当前项目没有可搜索的主来源快照。'));
+      settle(unavailable(t('当前项目没有可搜索的主来源快照。')));
     } else if (
       pendingProjectRevision !== undefined &&
       project.revision !== pendingProjectRevision
     ) {
-      settle(unavailable('原提交项目已变化；先核对首次提交，不替换它的来源。'));
+      settle(unavailable(t('原提交项目已变化；先核对首次提交，不替换它的来源。')));
     } else {
-      settle({ scope: null, status: 'loading', message: '正在核对项目主来源…' });
+      settle({ scope: null, status: 'loading', message: t('正在核对项目主来源…') });
       void window.horae
         .getProjectSnapshot({ snapshotId: primary.snapshotId, limit: 1 })
         .then((page) => {
-          if (page.summary.id !== primary.snapshotId) throw new Error('项目快照身份不匹配。');
+          if (page.summary.id !== primary.snapshotId) throw new Error(t('项目快照身份不匹配。'));
           settle({
             scope: {
               kind: 'navigation',
@@ -145,14 +152,14 @@ export function WorkspaceSearch({
               manifestHash: page.summary.manifestHash,
             },
             status: 'ready',
-            message: '所选项目主来源快照；按文件路径搜索。',
+            message: t('所选项目主来源快照；按文件路径搜索。'),
           });
         })
         .catch((error: unknown) =>
           settle({
             scope: null,
             status: 'error',
-            message: error instanceof Error ? error.message : '项目来源读取失败。',
+            message: error instanceof Error ? error.message : t('项目来源读取失败。'),
           }),
         );
     }
@@ -163,13 +170,13 @@ export function WorkspaceSearch({
   const effective =
     resolvedKey === sourceKey
       ? source
-      : { scope: null, status: 'loading' as const, message: '正在核对项目来源…' };
+      : { scope: null, status: 'loading' as const, message: t('正在核对项目来源…') };
   const activate = (job: (valid: () => boolean) => Promise<void>) => {
     const version = ++generation.current;
     const context = currentContext.current;
     const valid = () => version === generation.current && context === currentContext.current;
     void job(valid).catch((error: unknown) => {
-      if (valid()) onError(error instanceof Error ? error.message : '无法打开搜索结果。');
+      if (valid()) onError(error instanceof Error ? error.message : t('无法打开搜索结果。'));
     });
   };
   const openDocument = async (
@@ -182,14 +189,14 @@ export function WorkspaceSearch({
     returnFocus: HTMLElement | null,
   ) => {
     if (size > 256 * 1024)
-      throw new Error('该原件超过 256 KiB 预览上限，请从对应资料或文件入口分段读取。');
+      throw new Error(t('该原件超过 256 KiB 预览上限，请从对应资料或文件入口分段读取。'));
     const artifact = await window.horae.getArtifact(hash);
     if (
       artifact.hash !== hash ||
       artifact.size !== size ||
       new TextEncoder().encode(artifact.content).byteLength !== size
     )
-      throw new Error('原件身份或大小不匹配，未显示内容。');
+      throw new Error(t('原件身份或大小不匹配，未显示内容。'));
     if (valid()) {
       setKnowledgeDocument(null);
       setDocument({ identity, path, artifact, metadata, returnFocus });
@@ -215,11 +222,7 @@ export function WorkspaceSearch({
         messageTaskId={task?.view.task.id ?? null}
         {...(task ? { messageNextSequence: task.state.nextMessageSequence } : {})}
         onMessage={(hit) => {
-          const returnFocus = document
-            ? document.returnFocus
-            : window.document.activeElement instanceof HTMLElement
-              ? window.document.activeElement
-              : null;
+          const returnFocus = searchReturnTarget(document);
           activate(async (valid) => {
             const view = await window.horae.openUserMessageSearchSource({ source: hit.source });
             if (
@@ -230,11 +233,11 @@ export function WorkspaceSearch({
               hit.matchEnd <= hit.matchStart ||
               hit.matchEnd > view.text.length
             )
-              throw new Error('对话原文身份或匹配位置不一致，请重新搜索。');
+              throw new Error(t('对话原文身份或匹配位置不一致，请重新搜索。'));
             const expectedHash =
               hit.source.kind === 'ROOT_GOAL' ? hit.source.contentHash : hit.source.artifactHash;
             if (view.contentHash !== expectedHash)
-              throw new Error('对话原文校验不匹配，请重新搜索。');
+              throw new Error(t('对话原文校验不匹配，请重新搜索。'));
             if (valid()) {
               setDocument(null);
               setKnowledgeDocument(null);
@@ -247,7 +250,7 @@ export function WorkspaceSearch({
           activate(async (valid) => {
             const navigation = await window.horae.listNavigation({ includeArchived: true });
             const found = navigation.conversations.find((row) => row.taskId === item.taskId);
-            if (!found) throw new Error('会话已不可用，请重新搜索。');
+            if (!found) throw new Error(t('会话已不可用，请重新搜索。'));
             if (valid()) {
               onNavigation(navigation);
               onConversation(found.taskId, found.projectId);
@@ -259,7 +262,7 @@ export function WorkspaceSearch({
             const navigation = await window.horae.listNavigation({ includeArchived: true });
             const found = navigation.projects.find((row) => row.id === item.id);
             if (!found || found.revision !== item.revision)
-              throw new Error('项目已变化，请重新搜索。');
+              throw new Error(t('项目已变化，请重新搜索。'));
             if (valid()) {
               onNavigation(navigation);
               onProject(found.id);
@@ -267,11 +270,7 @@ export function WorkspaceSearch({
           })
         }
         onKnowledge={(item) => {
-          const returnFocus = document
-            ? document.returnFocus
-            : window.document.activeElement instanceof HTMLElement
-              ? window.document.activeElement
-              : null;
+          const returnFocus = searchReturnTarget(document);
           activate(async (valid) => {
             const source = await window.horae.getKnowledgeDocument({
               collectionId: item.collectionId,
@@ -280,7 +279,7 @@ export function WorkspaceSearch({
               scope: { kind: 'LIBRARY' },
             });
             if (source.artifactHash !== item.artifactHash || source.size !== item.size)
-              throw new Error('资料版本已变化，请重新搜索。');
+              throw new Error(t('资料版本已变化，请重新搜索。'));
             if (valid()) {
               setDocument(null);
               setKnowledgeDocument({ source: item, returnFocus });
@@ -288,11 +287,7 @@ export function WorkspaceSearch({
           });
         }}
         onFile={(item, scope) => {
-          const returnFocus = document
-            ? document.returnFocus
-            : window.document.activeElement instanceof HTMLElement
-              ? window.document.activeElement
-              : null;
+          const returnFocus = searchReturnTarget(document);
           activate(async (valid) => {
             // The actor rechecks the full source identity, including a navigation revision fence.
             await window.horae.queryProjectFileNames({ scope, query: item.path, limit: 1 });
@@ -303,9 +298,12 @@ export function WorkspaceSearch({
               item.artifactHash,
               item.size,
               [
-                { label: '来源', value: scope.kind === 'task' ? '任务绑定快照' : '项目主来源快照' },
-                { label: '快照 ID', value: scope.snapshotId },
-                { label: '清单 SHA-256', value: scope.manifestHash },
+                {
+                  label: t('来源'),
+                  value: scope.kind === 'task' ? t('任务绑定快照') : t('项目主来源快照'),
+                },
+                { label: t('快照 ID'), value: scope.snapshotId },
+                { label: t('清单 SHA-256'), value: scope.manifestHash },
               ],
               valid,
               returnFocus,

@@ -119,7 +119,6 @@ interface Host {
   ownerEpoch: number;
   capabilities(task: Task): string[];
   configureCluster(input: unknown): void;
-  configureReview(input: unknown): void;
   abandonTool(taskId: string, request: UserToolRequest): void;
 }
 /** A per-task drain barrier. The old runtime remains current until all released work is observed. */
@@ -298,8 +297,6 @@ export class RuntimeSwitchAuthority {
     const binding = runtime.binding(taskId)!;
     const state = this.store.getRecord<UserTaskState>('user-state', taskId)!;
     const run = state.runId ? requireTaskRun(this.store, taskId, state.runId) : null;
-    const waitingForReview =
-      !!state.candidate && run?.state === 'STOPPED' && run.reason === 'HUMAN_REVIEW_REQUIRED';
     const root = this.store.getRecord<UserTaskRoot>('user-root', taskId)!;
     const oldPlanId = this.store.getRecord<{ planId: string }>('cluster-current', taskId)?.planId;
     const oldPlan = oldPlanId ? this.store.getRecord<ClusterPlan>('cluster-plan', oldPlanId) : null;
@@ -476,7 +473,7 @@ export class RuntimeSwitchAuthority {
     task.ownerEpoch++;
     task.revision++;
     task.updatedAt = new Date().toISOString();
-    task.status = state.candidate ? 'VERIFYING' : 'READY';
+    task.status = 'READY';
     task.stopReason = 'RUNTIME_SWITCH';
     this.store.putRecord('task', taskId, task);
     const next: TaskRuntimeBinding = {
@@ -559,7 +556,7 @@ export class RuntimeSwitchAuthority {
           version: 2,
           snapshotId: snapshot.artifactHash,
           commanderRouteId: route.id,
-          extraReview: snapshot.preferences.extraReview,
+          extraReview: false,
         },
         maxActive: snapshot.preferences.limits.maxActive,
         maxScopes: snapshot.preferences.limits.maxScopes,
@@ -570,30 +567,6 @@ export class RuntimeSwitchAuthority {
         ),
         reason: 'Same-conversation architecture switch',
       });
-    } else if (snapshot.preferences.extraReview) {
-      const reviewer = new ModelResourceAuthority(this.store, this.artifacts).route({
-        taskId,
-        scopeId: 'reviewer',
-        epoch: route.epoch,
-        role: snapshot.preferences.executorPool,
-      }).candidate.slot;
-      const recipe = {
-        reviewer: {
-          connectionId: reviewer.modelBinding.connectionId,
-          connectionRevision: reviewer.modelBinding.connectionRevision,
-          priceProfile: reviewer.priceProfile,
-          maxOutputTokens: reviewer.maxOutputTokens,
-        },
-        rounds: snapshot.preferences.reviewRounds,
-        reason: 'Retain the task review recipe',
-      };
-      if (state.candidate) this.store.putRecord('runtime-deferred-review', taskId, recipe);
-      else
-        this.host.configureReview({
-          taskId,
-          expectedRevision: this.store.getRecord<Task>('task', taskId)!.revision,
-          ...recipe,
-        });
     }
     const remaining = run ? Math.max(0, run.maxSteps - run.stepsAllocated) : 0;
     const liveState = this.store.getRecord<UserTaskState>('user-state', taskId)!;
@@ -604,19 +577,14 @@ export class RuntimeSwitchAuthority {
         taskId,
         inputVersion: task.inputVersion,
         contractVersion: task.contractVersion,
-        state:
-          waitingForReview && liveState.candidate
-            ? 'STOPPED'
-            : s.resume && s.hostOwnerEpoch === this.host.ownerEpoch && !liveState.candidate
-              ? 'ACTIVE'
-              : 'PAUSED',
-        reason:
-          waitingForReview && liveState.candidate ? 'HUMAN_REVIEW_REQUIRED' : 'RUNTIME_SWITCH',
+        state: liveState.candidate ? 'STOPPED' : s.resume && s.hostOwnerEpoch === this.host.ownerEpoch ? 'ACTIVE' : 'PAUSED',
+        reason: liveState.candidate ? 'DELIVERED' : 'RUNTIME_SWITCH',
         maxSteps: remaining,
         stepsAllocated: 0,
         runtimeOwnerEpoch: this.host.ownerEpoch,
       };
       this.store.putRecord('user-run', nextRun.id, nextRun);
+      freezeAgentMd(this.store, this.artifacts, taskId, nextRun.id);
       this.store.putRecord('runtime-run-policy', nextRun.id, {
         taskId,
         runId: nextRun.id,
@@ -631,8 +599,8 @@ export class RuntimeSwitchAuthority {
     }
     this.store.putRecord('user-state', taskId, liveState);
     const committedTask = this.store.getRecord<Task>('task', taskId)!;
-    committedTask.status = liveState.candidate ? 'VERIFYING' : 'READY';
-    committedTask.stopReason = liveState.candidate ? 'HUMAN_REVIEW_REQUIRED' : 'RUNTIME_SWITCH';
+    committedTask.status = 'READY';
+    committedTask.stopReason = liveState.candidate ? null : 'RUNTIME_SWITCH';
     this.store.putRecord('task', taskId, committedTask);
     s.state = 'COMMITTED';
     s.reason = null;
@@ -656,3 +624,4 @@ function resourcesAvailable(
 ) {
   return new ModelResourceAuthority(store, artifacts).available(candidate);
 }
+import { freezeAgentMd } from './agent-md-library.js';

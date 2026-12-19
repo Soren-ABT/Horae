@@ -369,6 +369,38 @@ describe('attachment input atomicity, durable queue and exact authority lineage'
       authorizationVersion: after.view.task.authorizationVersion,
     });
   });
+  it('keeps attachments and the run policy on a queue edit without granting premature access', () => {
+    const e = setup();
+    const selected = e.prepared('queued-edit');
+    const original = submit(e, 'QUEUE', 'First draft', [selected.selection], { maxSteps: 2 });
+    e.engine.userSubmitMessage(original);
+    const replacementId = randomUUID();
+    const edit = e.engine.userInboxEditQueue({
+      taskId: e.taskId,
+      expectedOrder: [original.submissionId],
+      action: {
+        kind: 'REPLACE',
+        submissionId: original.submissionId,
+        replacementId,
+        message: 'Updated draft',
+      },
+    });
+    expect(edit.pending[0]).toMatchObject({ submissionId: replacementId, attachmentCount: 1 });
+    expect(associations(e)).toEqual([]);
+    expect(
+      e.engine.userSubmissionGet({
+        taskId: e.taskId,
+        submissionId: replacementId,
+        includeQueuedText: true,
+      }),
+    ).toMatchObject({
+      queuedText: 'Updated draft',
+      receipt: { attachments: [selected.selection], runPolicy: { maxSteps: 2 }, status: 'QUEUED' },
+    });
+    expect(e.engine.userInboxApply({ taskId: e.taskId })?.receipt.status).toBe('APPLIED');
+    expect(associations(e)).toHaveLength(1);
+    expect(e.engine.userInboxApply({ taskId: e.taskId })).toBeNull();
+  });
   it('keeps queued material out of old input then applies Q1/Q2/Q3 along exact predecessor authorization and materials hashes', () => {
     const e = setup(),
       primary = e.prepared('primary-chain'),

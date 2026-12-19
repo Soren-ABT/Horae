@@ -5,10 +5,13 @@ import { ProviderKindSchema, type ProviderKind, type StopReason } from './types.
 
 export const MAX_MODEL_CANDIDATE_BYTES = 64 * 1024;
 export const MODEL_STREAM_LIMITS = Object.freeze({
-  maxFrameBytes: 256 * 1024,
+  // Responses and Chat Completions repeat the assembled output at termination.
+  // Leave room for the record header within the default 1 MiB journal page.
+  maxFrameBytes: 1024 * 1024 - 64,
   maxTotalBytes: 32 * 1024 * 1024,
   maxEvents: 210_000,
 });
+const MAX_CHAT_RESPONSE_BYTES = 1024 * 1024;
 const MAX_EVIDENCE_BYTES = 64 * 1024 * 1024;
 type RecordValue = Record<string, unknown>;
 const object = (value: unknown): RecordValue | undefined =>
@@ -22,6 +25,9 @@ export interface ModelEvidence {
   terminal: boolean;
   nativeUsage: unknown | null;
   candidateText: string;
+  hasToolCalls?: true;
+  toolProtocolError?: true;
+  contextWindowExceeded?: true;
   candidateJson: string | null;
   hasErrors: boolean;
   /** Hosted tools/modalities outside the text tariff cannot silently price as plain tokens. */
@@ -37,7 +43,11 @@ function textResponseShape(provider: ProviderKind, raw: RecordValue): boolean {
     ];
     return items.every((value) => {
       const item = object(value);
-      if (!item || !['message', 'reasoning', 'function_call'].includes(String(item.type)))
+      if (
+        !item ||
+        item.providerExecuted === true ||
+        !['message', 'reasoning', 'function_call'].includes(String(item.type))
+      )
         return false;
       return (
         item.type !== 'message' ||
@@ -54,8 +64,10 @@ function textResponseShape(provider: ProviderKind, raw: RecordValue): boolean {
       ...(raw.content_block === undefined ? [] : [raw.content_block]),
       ...(Array.isArray(message?.content) ? message.content : []),
     ];
-    return blocks.every((block) =>
-      ['text', 'thinking', 'redacted_thinking', 'tool_use'].includes(String(object(block)?.type)),
+    return blocks.every(
+      (block) =>
+        object(block)?.providerExecuted !== true &&
+        ['text', 'thinking', 'redacted_thinking', 'tool_use'].includes(String(object(block)?.type)),
     );
   }
   if (!Array.isArray(raw.candidates)) return true;
@@ -68,6 +80,7 @@ function textResponseShape(provider: ProviderKind, raw: RecordValue): boolean {
         const part = object(value);
         return (
           part !== undefined &&
+          object(part.functionCall)?.providerExecuted !== true &&
           Object.keys(part).every((key) =>
             ['text', 'thought', 'thoughtSignature', 'functionCall', 'partMetadata'].includes(key),
           )
@@ -104,9 +117,11 @@ export async function collectModelEvidence(
   provider: ProviderKind,
   events: Iterable<unknown> | AsyncIterable<unknown>,
   requestShape?: string,
+  chatTurn = false,
 ): Promise<ModelEvidence> {
   if (requestShape === 'embedding-v1') return collectEmbeddingEvidence(provider, events);
   ProviderKindSchema.parse(provider);
+  const maxTextBytes = chatTurn ? MAX_CHAT_RESPONSE_BYTES : MAX_MODEL_CANDIDATE_BYTES;
   let invalid = false;
   let recordedFailure = false;
   let cancelled = false;
@@ -124,6 +139,7 @@ export async function collectModelEvidence(
   let hasErrors = false;
   let responseShapeSupported = true;
   let sawTools = false;
+  let toolProtocolError = false;
   let reason: StopReason = 'missing_terminal';
 
   async function* nativeFrames(): AsyncGenerator<unknown> {
@@ -188,19 +204,7 @@ export async function collectModelEvidence(
             nativeTerminals++;
             ended = true;
             nativeUsage = response.usage ?? null;
-            if (Array.isArray(response.output)) {
-              const texts: string[] = [];
-              for (const itemValue of response.output) {
-                const item = object(itemValue);
-                if (item?.type !== 'message' || !Array.isArray(item.content)) continue;
-                for (const partValue of item.content) {
-                  const part = object(partValue);
-                  if (part?.type === 'output_text' && typeof part.text === 'string')
-                    texts.push(part.text);
-                }
-              }
-              if (texts.length) fullOpenAiText = texts.join('');
-            }
+            fullOpenAiText = terminalResponseText(response.output);
           }
         } else if (provider === 'anthropic') {
           if (ended && raw.type !== 'ping') {
@@ -221,8 +225,11 @@ export async function collectModelEvidence(
           }
           if (raw.type === 'message_delta') {
             const delta = object(raw.delta);
-            if (delta?.stop_reason !== undefined && delta.stop_reason !== null)
+            if (delta?.stop_reason !== undefined && delta.stop_reason !== null) {
+              if (anthropicStop !== undefined && anthropicStop !== delta.stop_reason)
+                toolProtocolError = true;
               anthropicStop = delta.stop_reason;
+            }
             const usage = object(raw.usage);
             if (usage) anthropicUsage = overlay(anthropicUsage, usage);
           }
@@ -277,46 +284,74 @@ export async function collectModelEvidence(
   }
 
   for await (const event of normalizeStream(provider, nativeFrames())) {
-    if (event.type === 'error') hasErrors = true;
+    if (event.type === 'error') {
+      if (event.toolProtocolError) toolProtocolError = true;
+      else hasErrors = true;
+    }
     if (event.type === 'tool') sawTools = true;
     if (event.type === 'text') {
-      const length = Buffer.byteLength(event.delta);
-      if (textBytes + length > MAX_MODEL_CANDIDATE_BYTES) invalid = true;
-      else {
-        candidateText += event.delta;
-        textBytes += length;
-      }
+      textBytes += Buffer.byteLength(event.delta);
+      if (textBytes <= maxTextBytes) candidateText += event.delta;
+      else invalid = true;
     }
     if (event.type === 'finish') reason = event.reason;
   }
   if (fullOpenAiText !== undefined) {
-    if (Buffer.byteLength(fullOpenAiText) > MAX_MODEL_CANDIDATE_BYTES) invalid = true;
+    if (Buffer.byteLength(fullOpenAiText) > maxTextBytes) invalid = true;
     else if (candidateText && candidateText !== fullOpenAiText) invalid = true;
     else candidateText = fullOpenAiText;
   }
-  if (sawTools && reason === 'complete') reason = 'tool_calls';
+  if (provider === 'anthropic' && sawTools && reason === 'complete') toolProtocolError = true;
+  if (toolProtocolError) reason = 'error';
+  else if (sawTools && reason === 'complete') reason = 'tool_calls';
   // Client failure after a native terminal cannot erase already reported usage.
   // It still disqualifies the candidate, and never revives a cancelled task.
   const terminal = nativeTerminals === 1 && !invalid && !hasErrors && reason !== 'missing_terminal';
-  hasErrors ||= invalid || recordedFailure || reason === 'error' || reason === 'missing_terminal';
+  hasErrors ||=
+    toolProtocolError ||
+    invalid ||
+    recordedFailure ||
+    reason === 'error' ||
+    reason === 'missing_terminal';
   hasErrors ||= !responseShapeSupported;
   if (invalid || recordedFailure) reason = cancelled ? 'cancelled' : 'error';
-  let candidateJson: string | null = null;
-  if (terminal && !hasErrors && reason === 'complete' && candidateText.trim()) {
-    try {
-      const value: unknown = JSON.parse(candidateText);
-      if (object(value)) candidateJson = canonicalJson(value);
-    } catch {
-      /* A natural-language answer is evidence, not a checker certificate. */
-    }
-  }
   return {
     reason,
     terminal,
     nativeUsage: terminal ? nativeUsage : null,
     candidateText,
-    candidateJson,
+    ...(sawTools ? { hasToolCalls: true as const } : {}),
+    ...(toolProtocolError && { toolProtocolError: true as const }),
+    ...(terminal && reason === 'truncated' && anthropicStop === 'model_context_window_exceeded'
+      ? { contextWindowExceeded: true as const }
+      : {}),
+    candidateJson:
+      terminal && !hasErrors && reason === 'complete' ? jsonObjectText(candidateText) : null,
     hasErrors,
     responseShapeSupported,
   };
+}
+
+function jsonObjectText(text: string): string | null {
+  if (!text.trimStart().startsWith('{')) return null;
+  try {
+    const value: unknown = JSON.parse(text);
+    return object(value) ? canonicalJson(value) : null;
+  } catch {
+    return null;
+  }
+}
+
+function terminalResponseText(output: unknown): string | undefined {
+  if (!Array.isArray(output)) return;
+  const texts: string[] = [];
+  for (const value of output) {
+    const item = object(value);
+    if (item?.type !== 'message' || !Array.isArray(item.content)) continue;
+    for (const entry of item.content) {
+      const part = object(entry);
+      if (part?.type === 'output_text' && typeof part.text === 'string') texts.push(part.text);
+    }
+  }
+  return texts.length ? texts.join('') : undefined;
 }

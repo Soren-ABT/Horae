@@ -122,12 +122,10 @@ export async function prepareReleasedTool(
     let result: unknown;
     try {
       result = KnowledgeToolResultSchema.parse(
-        await executeKnowledgeTool(
-          dataDir,
-          descriptor.knowledge,
-          descriptor.call,
-          options.signal ? { signal: options.signal } : {},
-        ),
+        await executeKnowledgeTool(dataDir, descriptor.knowledge, descriptor.call, {
+          ...(options.signal ? { signal: options.signal } : {}),
+          ...(request.knowledgeRanking ? { ranking: request.knowledgeRanking } : {}),
+        }),
       );
     } catch (error) {
       result = failedToolResult(

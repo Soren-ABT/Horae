@@ -1,3 +1,4 @@
+import { t } from '../i18n.js';
 import { useSyncExternalStore } from 'react';
 import { Icon } from '../icons.js';
 
@@ -53,11 +54,14 @@ export function ToastHost() {
   const list = useSyncExternalStore(subscribeToasts, getToasts, getToasts);
   if (list.length === 0) return null;
   return (
-    <div className="toast-host" role="region" aria-label="应用内通知">
+    <div className="toast-host" role="region" aria-label={t('应用内通知')}>
       {list.map((item) => (
         <div key={item.id} className={'toast toast-' + (item.tone ?? 'info')} role="status">
           <span className="toast-icon" aria-hidden="true">
-            <Icon name={item.tone === 'error' ? 'shield' : 'activity'} size={16} />
+            <Icon
+              name={item.tone === 'error' ? 'alert' : item.tone === 'success' ? 'check' : 'info'}
+              size={16}
+            />
           </span>
           <div className="toast-copy">
             <strong>{item.title}</strong>
@@ -78,7 +82,7 @@ export function ToastHost() {
           <button
             type="button"
             className="toast-close"
-            aria-label="关闭通知"
+            aria-label={t('关闭通知')}
             onClick={() => dismissToast(item.id)}
           >
             ×

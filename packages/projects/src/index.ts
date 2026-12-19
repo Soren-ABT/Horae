@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { win32 } from 'node:path';
-import { canonicalJson } from '../../contracts/src/index.js';
+import { canonicalJson } from '../../contracts/src/canonical-json.js';
 import {
   PROJECT_LIMITS,
   PROJECT_POLICY_VERSION,
@@ -15,7 +15,8 @@ import {
   type ProjectToolResult,
 } from '../../contracts/src/project.js';
 import { NativeProjectSession, type HostOptions } from '../../host/src/index.js';
-import { ArtifactStore } from '../../storage/src/index.js';
+import { ArtifactStore } from '../../storage/src/artifacts.js';
+import { decode, verifiedPage } from './verified-page.js';
 
 const excludedNames = new Set([
   '.git',
@@ -61,11 +62,6 @@ export function projectPathExclusion(path: string): string | null {
       return 'DEFAULT_EXCLUSION';
   }
   return null;
-}
-function decode(bytes: Uint8Array): string {
-  const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-  if (text.includes('\0')) throw new Error('BINARY_OR_INVALID_UTF8');
-  return text;
 }
 function canonicalLocalPath(path: string): string {
   const canonical = win32.normalize(realpathSync.native(path));
@@ -345,27 +341,25 @@ export function executeProjectTool(
   } else if (call.name === 'project.read') {
     const entry = manifest.entries.find((entry) => entry.path === call.arguments.path);
     if (!entry) return error(summary, 'NOT_FOUND', 'PROJECT_FILE_NOT_FOUND');
-    const content = artifacts.read(entry.artifactHash);
-    if (content.length !== entry.size) throw new Error('PROJECT_ENTRY_SIZE_MISMATCH');
-    decode(content);
-    result.scannedBytes = content.length;
+    const { window, scannedBytes } = verifiedPage(artifacts, entry, call.arguments);
+    result.scannedBytes = scannedBytes;
     const offset = call.arguments.offsetBytes;
-    if (offset > content.length || (offset < content.length && (content[offset]! & 0xc0) === 0x80))
+    if (offset > entry.size || (offset < entry.size && (window[0]! & 0xc0) === 0x80))
       return {
         ...error(summary, 'INVALID_REQUEST', 'INVALID_UTF8_OFFSET'),
-        scannedBytes: content.length,
+        scannedBytes,
       };
-    let end = Math.min(content.length, offset + call.arguments.maxBytes);
-    while (end > offset && end < content.length && (content[end]! & 0xc0) === 0x80) end--;
-    if (end === offset && offset < content.length)
+    let end = Math.min(entry.size, offset + call.arguments.maxBytes);
+    while (end > offset && end < entry.size && (window[end - offset]! & 0xc0) === 0x80) end--;
+    if (end === offset && offset < entry.size)
       return {
         ...error(summary, 'INVALID_REQUEST', 'READ_LIMIT_SPLITS_CODEPOINT'),
-        scannedBytes: content.length,
+        scannedBytes,
       };
     result.payload = {
       kind: 'read',
       path: entry.path,
-      text: decode(content.subarray(offset, end)),
+      text: decode(window.subarray(0, end - offset)),
       offsetBytes: offset,
       bytesRead: end - offset,
     };
@@ -377,21 +371,21 @@ export function executeProjectTool(
         lengthBytes: end - offset,
       },
     ];
-    result.truncated = end < content.length;
+    result.truncated = end < entry.size;
     result.nextOffsetBytes = result.truncated ? end : null;
     while (!fits(result) && end > offset) {
       end = offset + Math.floor((end - offset) / 2);
-      while (end > offset && (content[end]! & 0xc0) === 0x80) end--;
-      result.payload.text = decode(content.subarray(offset, end));
+      while (end > offset && (window[end - offset]! & 0xc0) === 0x80) end--;
+      result.payload.text = decode(window.subarray(0, end - offset));
       result.payload.bytesRead = end - offset;
       result.sourceRefs[0]!.lengthBytes = end - offset;
       result.truncated = true;
       result.nextOffsetBytes = end;
     }
-    if (end === offset && offset < content.length)
+    if (end === offset && offset < entry.size)
       return {
         ...error(summary, 'LIMIT_EXCEEDED', 'RESULT_BYTE_LIMIT'),
-        scannedBytes: content.length,
+        scannedBytes,
       };
   } else {
     result.payload = { kind: 'search', matches: [] };

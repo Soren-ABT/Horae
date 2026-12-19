@@ -10,6 +10,7 @@ import type { NetSearchInput } from '../../contracts/src/net.js';
 import { estimateReservation } from '../../providers/src/billing.js';
 import type { ArtifactStore, Store } from '../../storage/src/index.js';
 import type { ReasoningHost } from './reasoning-state.js';
+import { complementaryReasoningSlot } from './reasoning-pool.js';
 import type { ReasoningAutoAuthority } from './reasoning-auto.js';
 import { ReasoningDialogueReports } from './reasoning-dialogue-reports.js';
 import { yieldReasoningSeat } from './user-turn-yield.js';
@@ -138,16 +139,37 @@ export class ReasoningDialogueAuthority {
       if (!selected) fail('REASONING_POOL_EMPTY', `No authorized reasoning model for seat ${seat}`);
       return selected;
     };
+    const selectedB = bilateral.b ? resolveSeat(bilateral.b, 'B') : null;
+    const pairingBudget =
+      Math.min(
+        i.budgetMicroUsd ?? Infinity,
+        this.host.view(t.id).budget.available -
+          this.lifecycle.futureReservation(t.id) -
+          this.host.tailBudget(t),
+      ) - (approved ? 0 : dialogueCost([this.host.root(t.id)]));
+    const complement = (other: CollaborationSlot, seat: 'A' | 'B') =>
+      complementaryReasoningSlot(
+        this.host,
+        t.id,
+        i.consumer?.scopeId ?? 'root',
+        `${i.workUnitId}:${seat}`,
+        other,
+        pairingBudget / (ReasoningDiscussionCallsPerRound / 2) - dialogueCost([other]),
+      )?.slot ?? other;
+    const A =
+      selectedB && !bilateral.a && !automaticSlot && resourceTask
+        ? complement(selectedB, 'A')
+        : resolveSeat(bilateral.a, 'A');
+    const B =
+      selectedB ??
+      (resourceTask && !automaticSlot ? complement(A, 'B') : resolveSeat(undefined, 'B'));
     const dialogue = createBilateralDialogueState(
       {
         purpose: approved?.intent.purpose ?? bilateral.purpose ?? 'DIAGNOSE',
         dependsOnResult: bilateral.dependsOnResult,
         maxDiscussionRounds: bilateral.maxDiscussionRounds ?? ReasoningDiscussionDefaultRounds,
       },
-      {
-        A: resolveSeat(bilateral.a, 'A'),
-        B: resolveSeat(bilateral.b, 'B'),
-      },
+      { A, B },
     );
 
     dialogue.version = DirectedDialogueVersion;
@@ -349,6 +371,10 @@ export class ReasoningDialogueAuthority {
     }
     try {
       this.assertSourcesCurrent(task, u);
+      if (facts.terminal && facts.contextWindowExceeded) {
+        this.stopDialogue(task, u, 'MODEL_CONTEXT_WINDOW_EXCEEDED');
+        return;
+      }
       if (facts.terminal && facts.reason === 'truncated')
         fail(
           'REASONING_DIALOGUE_TRUNCATED',

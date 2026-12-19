@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { useCallback, useId, useRef, useState, type FormEvent } from 'react';
 import { MAX_BUDGET_UNITS } from '../../../../packages/contracts/src/limits.js';
 import type { UserTaskView } from '../../../../packages/contracts/src/user-task.js';
@@ -41,7 +42,7 @@ export function WorkspaceForkDialog({
       !pending &&
       (!budget.trim() || !Number.isInteger(amount) || amount < 0 || amount > MAX_BUDGET_UNITS)
     ) {
-      setError('请输入有效的独立额度。');
+      setError(t('请输入有效的独立额度。'));
       return;
     }
     const input =
@@ -50,7 +51,7 @@ export function WorkspaceForkDialog({
         source,
         throughSequence,
         amount,
-        '分叉：' + source.view.task.title.slice(0, 100),
+        t('分叉：') + source.view.task.title.slice(0, 100),
       );
     const saveError = savePendingFork(input);
     if (saveError) {
@@ -72,7 +73,7 @@ export function WorkspaceForkDialog({
         setError(clearError || forkRefusal(result.code));
       }
     } catch {
-      setError('未收到分叉回执。重试会核对同一个分支。');
+      setError(t('未收到分叉回执。重试会核对同一个分支。'));
     } finally {
       inFlight.current = false;
       setBusy(false);
@@ -82,18 +83,23 @@ export function WorkspaceForkDialog({
   return (
     <Dialog
       open
-      title="从此消息分叉"
+      title={t('从此消息分叉')}
       onClose={close}
       footer={
         <button type="submit" form={formId} className="primary-button" disabled={busy || rejected}>
-          {busy ? '正在核对…' : pending ? '重试分叉' : '创建分支'}
+          {busy ? t('正在核对…') : pending ? t('重试分叉') : t('创建分支')}
         </button>
       }
     >
       <form id={formId} onSubmit={(event) => void submit(event)}>
-        <p>保留原会话至第 {pending?.throughSequence ?? throughSequence} 条消息的公开历史。</p>
+        <p>
+          {t('保留原会话至第')} {pending?.throughSequence ?? throughSequence}{' '}
+          {t('条消息的公开历史。')}
+        </p>
         <label>
-          {source.view.task.budgetUnit === 'modelCalls' ? '独立模型调用上限' : '独立预算（微美元）'}
+          {source.view.task.budgetUnit === 'modelCalls'
+            ? t('独立模型调用上限')
+            : t('独立预算（微美元）')}
           <input
             type="number"
             required

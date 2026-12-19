@@ -33,6 +33,7 @@ export interface TerminalSessionView {
   taskId: string;
   sessionId: string;
   rootPath: string;
+  unavailablePrimaryRoot?: string;
   state: 'RUNNING' | 'EXITED' | 'FAILED';
   exitCode: number | null;
   output: string;

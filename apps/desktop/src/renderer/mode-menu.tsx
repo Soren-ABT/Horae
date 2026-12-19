@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { Mode } from '../shared/types.js';
 import { modes, modePresentation } from './presentation.js';
@@ -57,8 +58,8 @@ export function ModeMenu({
         type="button"
         className="mode-menu-trigger"
         ref={trigger}
-        aria-label="工作模式"
-        title={`当前模式：${selected.title}`}
+        aria-label={t('工作模式')}
+        title={t('当前模式：{name}', { name: t(selected.title) })}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
@@ -70,14 +71,14 @@ export function ModeMenu({
           } else if (event.key === 'Escape') close();
         }}
       >
-        <span>{selected.title}</span>
+        <span>{t(selected.title)}</span>
       </button>
       {open && (
         <div
           id={id}
           className={`mode-menu-panel${above ? ' mode-menu-above' : ''}`}
           role="menu"
-          aria-label="工作模式"
+          aria-label={t('工作模式')}
           onKeyDown={(event) => {
             if (event.key === 'Escape') {
               event.preventDefault();
@@ -114,7 +115,7 @@ export function ModeMenu({
             >
               <span className="mode-menu-option-copy">
                 <strong>{item.title}</strong>
-                <small>{item.description}</small>
+                <small>{t(item.description)}</small>
               </span>
             </button>
           ))}

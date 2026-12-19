@@ -1,10 +1,13 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson, HoraeError, type Task } from '../../contracts/src/index.js';
 import { mcpToolVisible } from '../../contracts/src/external-mcp.js';
+import { mcpPresets } from '../../contracts/src/mcp-presets.js';
 import {
   McpGrantChangeSchema,
+  McpModeDefaultsSchema,
   McpTaskGrantSchema,
   McpTaskScopeSchema,
+  type InitialMcpGrant,
   type McpTaskBinding,
   type McpTaskGrant,
 } from '../../contracts/src/mcp-registry.js';
@@ -18,6 +21,7 @@ import { taskPlanAllowsEffects } from './task-plan-state.js';
 import { pluginMcpBindingCurrent } from './extension-tools.js';
 
 export const MCP_TASK_GRANT_RECORD = 'managed-mcp-grant';
+const MCP_MODE_DEFAULTS = 'managed-mcp-defaults';
 type Reads = Pick<Store, 'getRecord'>;
 const identity = (taskId: string, serverId: string) =>
   createHash('sha256')
@@ -27,6 +31,29 @@ const identity = (taskId: string, serverId: string) =>
 function grant(store: Reads, taskId: string, serverId: string) {
   const raw = store.getRecord(MCP_TASK_GRANT_RECORD, identity(taskId, serverId));
   return raw === undefined ? null : McpTaskGrantSchema.parse(raw);
+}
+
+function readyPreset(store: Reads, config: (typeof mcpPresets)[number]['config']) {
+  const server = readMcpServer(store, config.id);
+  if (
+    server?.status !== 'READY' ||
+    !server.catalog ||
+    server.config.transport !== config.transport ||
+    (config.transport === 'streamable-http' &&
+      (server.config.transport !== 'streamable-http' || server.config.endpoint !== config.endpoint))
+  )
+    return null;
+  const allowedTools = server.catalog.tools
+    .filter((tool) => tool.permitted && config.permittedTools.includes(tool.name))
+    .map((tool) => tool.name);
+  return allowedTools.length
+    ? {
+        serverId: config.id,
+        serverRevision: server.revision,
+        catalogHash: server.catalog.catalogHash,
+        allowedTools,
+      }
+    : null;
 }
 
 export function currentMcpBinding(
@@ -94,6 +121,68 @@ export class McpTaskGrants {
   list(raw: unknown) {
     const { taskId } = McpTaskScopeSchema.parse(raw);
     return taskMcpGrants(this.store, this.task(taskId).id);
+  }
+
+  /** Called in the first-send transaction. An explicit selection, even [], replaces defaults. */
+  initialize(task: Task, selection: InitialMcpGrant[] | undefined, useDefaults: boolean) {
+    const taskId = task.id;
+    if (selection) {
+      for (const item of selection)
+        this.change({ ...item, taskId, expectedGrantRevision: null, action: 'grant' });
+      return;
+    }
+    if (!useDefaults) return;
+    for (const { config, researchOnlyDefault } of mcpPresets) {
+      if (researchOnlyDefault) continue;
+      const item = readyPreset(this.store, config);
+      if (item) this.change({ ...item, taskId, expectedGrantRevision: null, action: 'grant' });
+    }
+    this.store.putRecord(MCP_MODE_DEFAULTS, taskId, { taskId, managed: [] });
+    if (task.mode === 'research') this.syncModeDefaults(task);
+  }
+
+  /** Runs inside a mode handoff. Legacy conversations have no opt-in record. */
+  syncModeDefaults(task: Task) {
+    const taskId = task.id;
+    const raw = this.store.getRecord(MCP_MODE_DEFAULTS, taskId);
+    if (raw === undefined) return;
+    const defaults = McpModeDefaultsSchema.parse(raw);
+    if (defaults.taskId !== taskId) throw new HoraeError('MCP_GRANT_CONFLICT', 'Task mismatch');
+    for (const { config, researchOnlyDefault } of mcpPresets) {
+      if (!researchOnlyDefault) continue;
+      const serverId = config.id;
+      const prior = grant(this.store, taskId, serverId);
+      const managed = defaults.managed.find((entry) => entry.serverId === serverId);
+      if (prior?.grantRevision !== managed?.grantRevision) continue;
+      let next: McpTaskGrant;
+      if (task.mode === 'research') {
+        const item = readyPreset(this.store, config);
+        if (!item || prior?.status === 'ACTIVE') continue;
+        // A reconfigured service requires the user to grant the new catalog.
+        if (
+          prior &&
+          (prior.serverRevision !== item.serverRevision || prior.catalogHash !== item.catalogHash)
+        )
+          continue;
+        next = this.change({
+          ...item,
+          taskId,
+          action: 'grant',
+          expectedGrantRevision: prior?.grantRevision ?? null,
+        });
+      } else {
+        if (prior?.status !== 'ACTIVE') continue;
+        next = this.change({
+          taskId,
+          serverId,
+          action: 'revoke',
+          expectedGrantRevision: prior.grantRevision,
+        });
+      }
+      if (managed) managed.grantRevision = next.grantRevision;
+      else defaults.managed.push({ serverId, grantRevision: next.grantRevision });
+    }
+    this.store.putRecord(MCP_MODE_DEFAULTS, taskId, defaults);
   }
 
   lease(raw: unknown) {

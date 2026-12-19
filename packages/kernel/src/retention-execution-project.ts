@@ -37,6 +37,7 @@ const Workspace = z.strictObject({
   state: z.enum(['ACTIVE', 'REVOKED']),
   authorizationVersion: Count,
   writtenBytesUsed: Count,
+  reusedPrefixBytes: Count.optional(),
   writtenBytesReserved: Count,
   review: Review.nullable(),
 });
@@ -152,7 +153,11 @@ export function projectRecordRetentionPolicy(kind: string, id: string, raw: unkn
       return result(refs(value.revisionHash, 'workspace-revision', 'revisionHash'));
     }
     case 'workspace-write-budget':
-      z.strictObject({ writtenBytesUsed: Count, writtenBytesReserved: Count }).parse(raw);
+      z.strictObject({
+        writtenBytesUsed: Count,
+        writtenBytesReserved: Count,
+        reusedPrefixBytes: Count.optional(),
+      }).parse(raw);
       return result();
     case 'run-preset-version': {
       const value = Preset.parse(raw);

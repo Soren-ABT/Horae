@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import { useEffect, useMemo, useState } from 'react';
 import { isMarkdownPath } from '../../document-format.js';
 import type { WorkspaceFilePage } from '../../../../../../packages/contracts/src/workspace.js';
@@ -25,7 +26,7 @@ export function useFilePreview(taskId: string, file: WorkspaceFileTab, visible: 
         if (live) setPair(pages);
       })
       .catch((failure: unknown) => {
-        if (live) setError(failure instanceof Error ? failure.message : '无法读取文件');
+        if (live) setError(failure instanceof Error ? failure.message : t('无法读取文件'));
       });
     return () => {
       live = false;
@@ -40,7 +41,7 @@ export function useFilePreview(taskId: string, file: WorkspaceFileTab, visible: 
       })
       .catch((failure: unknown) => {
         if (!request.signal.aborted)
-          setDiffError(failure instanceof Error ? failure.message : '无法读取差异');
+          setDiffError(failure instanceof Error ? failure.message : t('无法读取差异'));
       });
     return () => request.abort();
   }, [taskId, file, visible, pair, showDiff, diff, diffError]);
@@ -98,7 +99,7 @@ function useFilePages(taskId: string, path: string, first: WorkspaceFilePage | n
         setExtra((old) => ({ page: next, text: (old?.text ?? '') + next.text }));
       })
       .catch((failure: unknown) => {
-        if (live) setError(failure instanceof Error ? failure.message : '无法读取后续内容');
+        if (live) setError(failure instanceof Error ? failure.message : t('无法读取后续内容'));
       })
       .finally(() => {
         if (live) setOffset(null);

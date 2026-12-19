@@ -1,0 +1,380 @@
+/* Gestures stay inside the SVG. Do not shift targets, text, or disclosure arrows. */
+svg[data-icon] {
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion='reduced']) {
+    :is(button:enabled, summary, [role='tab']:not([aria-disabled='true'])):is(
+      :hover,
+      :focus-visible
+    ) {
+      > :is([data-icon='new-chat'], [data-icon='folder-add']) [data-part='cross'] {
+        transform-origin: center;
+        transform-box: fill-box;
+        animation: glyph-cross 380ms var(--ease-out);
+      }
+      > [data-icon='library'] [data-part='book'] {
+        transform-origin: 17.5px 20px;
+        animation: glyph-book 440ms var(--ease-out);
+      }
+      > [data-icon='schedule'] [data-part='hands'] {
+        transform-origin: 16.5px 16.8px;
+        animation: glyph-hour 520ms var(--ease-out);
+      }
+      > :is([data-icon='clock'], [data-icon='history']) [data-part='hands'] {
+        transform-origin: center;
+        animation: glyph-hour 520ms var(--ease-out);
+      }
+      > [data-icon='bell'] path {
+        transform-origin: 12px 4px;
+        animation: glyph-ring 500ms ease-in-out;
+      }
+      > [data-icon='search'] path,
+      > :is([data-icon='web-search'], [data-icon='semantic-search']) [data-part='lens'] {
+        animation: glyph-scan 460ms ease-in-out;
+      }
+      > [data-icon='agent'] [data-part='eyes'] {
+        transform-origin: 12px 13.25px;
+        animation: glyph-blink 490ms ease-in-out;
+      }
+      > [data-icon='cluster'] path {
+        transform-origin: center bottom;
+        transform-box: fill-box;
+        animation: glyph-branch 400ms ease-out;
+        &[data-part='right'] {
+          animation-delay: 110ms;
+        }
+        &[data-part='center'] {
+          animation-delay: 55ms;
+        }
+      }
+      > [data-icon='computer'] [data-part='pointer'] {
+        animation: glyph-point 460ms ease-in-out;
+      }
+      > [data-icon='file-tree'] :is([data-part='upper'], [data-part='lower']) {
+        animation: glyph-tree 370ms var(--ease-out);
+        &[data-part='lower'] {
+          animation-delay: 90ms;
+        }
+      }
+      > [data-icon='small-model'] [data-part='trails'] {
+        animation: glyph-tree 430ms var(--ease-out);
+      }
+      > [data-icon='context']:not([data-running]) [data-part='page'] {
+        animation: glyph-hop 450ms var(--ease-out);
+      }
+      > [data-icon='gear'] {
+        animation: glyph-turn 560ms var(--ease-out);
+      }
+      > [data-icon='terminal'] [data-part='cursor'] {
+        animation: glyph-cursor 580ms steps(2, end);
+      }
+      > [data-icon='more'] [data-part='dot'],
+      > [data-icon='side-chat'] [data-part='dot'] {
+        animation: glyph-hop 300ms ease-in-out both;
+        &:nth-child(2) {
+          animation-delay: 65ms;
+        }
+        &:nth-child(3) {
+          animation-delay: 130ms;
+        }
+      }
+      > [data-icon='usage'] [data-part='bars'] path {
+        transform-origin: 50% 15.5px;
+        animation: glyph-bar 350ms var(--ease-out);
+        &:nth-child(2) {
+          animation-delay: 52ms;
+        }
+        &:nth-child(3) {
+          animation-delay: 104ms;
+        }
+      }
+      > [data-icon='copy'] [data-part='front'] {
+        animation: glyph-duplicate 380ms var(--ease-out);
+      }
+      > [data-icon='keyboard'] [data-part='space'],
+      > [data-icon='import'] [data-part='incoming'],
+      > [data-icon='notebook'] [data-part='bookmark'] {
+        animation: glyph-press 360ms ease-out;
+      }
+      > [data-icon='instructions'] [data-part='nib'],
+      > [data-icon='pencil'] path,
+      > [data-icon='edit'] path,
+      > [data-icon='file-edit'] path {
+        animation: glyph-note 400ms ease-in-out;
+      }
+      > [data-icon='mcp'] [data-part='hammer'] {
+        transform-origin: 6px 18px;
+        animation: glyph-tap 410ms ease-out;
+      }
+      > :is([data-icon='mcp'], [data-icon='memory']) [data-part='spark'] {
+        transform-box: fill-box;
+        transform-origin: center;
+        animation: glyph-spark 410ms ease-out;
+      }
+      > [data-icon='evidence'] [data-part='proof'] {
+        stroke-dasharray: 1;
+        animation: glyph-tick 420ms var(--ease-out);
+      }
+      > [data-icon='folder'] path,
+      > [data-icon='folder-open'] path {
+        transform-origin: 12px 20px;
+        animation: glyph-peek 400ms var(--ease-out);
+      }
+      > [data-icon='overview'] [data-part='row'],
+      > [data-icon='browser'] [data-part='tab'] {
+        transform-origin: left;
+        transform-box: fill-box;
+        animation: glyph-row 400ms var(--ease-out);
+      }
+      > [data-icon='plan'] [data-part='tick'] {
+        animation: glyph-appear 310ms ease-out;
+        &:nth-of-type(5) {
+          animation-delay: 70ms;
+        }
+        &:nth-of-type(6) {
+          animation-delay: 140ms;
+        }
+      }
+      > [data-icon='archive'] [data-part='handle'],
+      > [data-icon='storage'] [data-part='led'] {
+        animation: glyph-appear 350ms ease-out;
+      }
+      > [data-icon='roles'] [data-part='peer'] {
+        animation: glyph-hop 350ms ease-out;
+      }
+      > [data-icon='reasoning']:not([data-running]) [data-part='focus'],
+      > [data-icon='appearance'] [data-part='paints'],
+      > [data-icon='model'] [data-part='facets'] {
+        transform-origin: center;
+        animation: glyph-depth 430ms ease-out;
+      }
+      > [data-icon='pin'] path {
+        transform-origin: 7px 17px;
+        animation: glyph-tap 360ms ease-out;
+      }
+      > [data-icon='arrow-up'] path {
+        animation: glyph-send 320ms ease-out;
+      }
+    }
+
+    :is([data-icon='panel-left'], [data-icon='panel-right']) [data-part='divider'] {
+      transition: translate 200ms var(--ease-out);
+    }
+    button:enabled:is(:hover, :focus-visible) > [data-icon='panel-left'] [data-part='divider'] {
+      translate: 2px;
+    }
+    button:enabled:is(:hover, :focus-visible) > [data-icon='panel-right'] [data-part='divider'] {
+      translate: -2px;
+    }
+    button:enabled[aria-pressed='true']:is(:hover, :focus-visible)
+      > [data-icon='panel-left']
+      [data-part='divider'] {
+      translate: -1.8px;
+    }
+    button:enabled[aria-expanded='true']:is(:hover, :focus-visible)
+      > [data-icon='panel-right']
+      [data-part='divider'] {
+      translate: 1.8px;
+    }
+    /* Only a successful copy swaps in a check mark. */
+    :is(.code-block-copy, .chat-message-action) [data-icon='check'] path {
+      stroke-dasharray: 22;
+      animation: glyph-confirm 300ms var(--ease-out);
+    }
+  }
+}
+
+@keyframes glyph-blink {
+  22%,
+  62% {
+    scale: 1;
+  }
+  40% {
+    scale: 1 0.16;
+  }
+}
+@keyframes glyph-branch {
+  36% {
+    scale: 1 0.68;
+  }
+  66% {
+    scale: 1 1.04;
+  }
+}
+@keyframes glyph-point {
+  45% {
+    translate: -2px -1.6px;
+  }
+  66% {
+    translate: -1.4px -1px;
+  }
+}
+@keyframes glyph-tree {
+  35% {
+    translate: 1.8px 0;
+    opacity: 0.55;
+  }
+}
+@keyframes glyph-cross {
+  0% {
+    rotate: -18deg;
+    scale: 0.75;
+  }
+  65% {
+    rotate: 7deg;
+    scale: 1.08;
+  }
+  100% {
+    rotate: 0deg;
+    scale: 1;
+  }
+}
+@keyframes glyph-book {
+  45% {
+    rotate: 12deg;
+  }
+  80% {
+    rotate: -2deg;
+  }
+}
+@keyframes glyph-hour {
+  42% {
+    rotate: 60deg;
+  }
+  75% {
+    rotate: -7deg;
+  }
+}
+@keyframes glyph-ring {
+  22% {
+    rotate: -15deg;
+  }
+  46% {
+    rotate: 12deg;
+  }
+  68% {
+    rotate: -7deg;
+  }
+  84% {
+    rotate: 4deg;
+  }
+}
+@keyframes glyph-scan {
+  30% {
+    translate: -1.5px -0.75px;
+  }
+  68% {
+    translate: 1.4px -0.75px;
+  }
+}
+@keyframes glyph-turn {
+  0% {
+    rotate: -60deg;
+  }
+  72% {
+    rotate: 5deg;
+  }
+  100% {
+    rotate: 0deg;
+  }
+}
+@keyframes glyph-cursor {
+  40%,
+  65% {
+    opacity: 0.1;
+  }
+}
+@keyframes glyph-hop {
+  45% {
+    translate: 0 -2.4px;
+  }
+}
+@keyframes glyph-bar {
+  0% {
+    scale: 1 0.42;
+  }
+  70% {
+    scale: 1 1.14;
+  }
+}
+@keyframes glyph-duplicate {
+  44% {
+    translate: 1.5px 1.5px;
+  }
+}
+@keyframes glyph-press {
+  45% {
+    translate: 0 1.6px;
+  }
+}
+@keyframes glyph-note {
+  32% {
+    translate: -1px 0.6px;
+  }
+  65% {
+    translate: 0.8px -0.7px;
+  }
+}
+@keyframes glyph-tap {
+  38% {
+    rotate: 14deg;
+  }
+  62% {
+    rotate: -6deg;
+  }
+}
+@keyframes glyph-spark {
+  35% {
+    scale: 0.45;
+  }
+  65% {
+    scale: 1.32;
+  }
+}
+@keyframes glyph-tick {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+@keyframes glyph-peek {
+  45% {
+    scale: 1 0.82;
+  }
+  75% {
+    scale: 1 1.04;
+  }
+}
+@keyframes glyph-row {
+  38% {
+    scale: 0.65 1;
+  }
+  70% {
+    scale: 1.06 1;
+  }
+}
+@keyframes glyph-appear {
+  30% {
+    opacity: 0.2;
+  }
+}
+@keyframes glyph-depth {
+  40% {
+    scale: 0.75;
+  }
+  70% {
+    scale: 1.08;
+  }
+}
+@keyframes glyph-send {
+  40% {
+    translate: 0 -2.2px;
+  }
+}
+@keyframes glyph-confirm {
+  from {
+    stroke-dashoffset: 22;
+  }
+}

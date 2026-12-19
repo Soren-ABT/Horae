@@ -29,6 +29,47 @@ const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 const digest = (value: unknown) => hash(canonicalJson(value));
 type Obj = Record<string, any>;
 
+/** Excerpts are navigational references. They never authorize a memory update
+ * or imply disclosure of the intervening bytes of a message or tool result. */
+function historyReferences(
+  packet: Obj,
+  add: (
+    id: string,
+    kind: string,
+    hash: string,
+    text: string,
+    offset: number,
+    exposure: 'REFERENCE',
+  ) => void,
+) {
+  for (const entry of [
+    ...(packet.userHistoryWindow?.entries ?? []),
+    ...(packet.historyDigest?.entries ?? []),
+  ])
+    for (const range of entry.ranges ?? entry.excerpts)
+      add(entry.id, 'message', entry.artifactHash, range.content, range.offsetBytes, 'REFERENCE');
+  for (const kind of ['message', 'tool'] as const) {
+    const rows =
+      kind === 'message' ? packet.omittedAssistantMessages : packet.omittedToolObservations;
+    for (const row of rows ?? []) {
+      const nav = row.navigation;
+      const id = kind === 'message' ? row.id : row.requestId;
+      if (nav?.preview) add(id, kind, nav.sourceArtifactHash, nav.preview, 0, 'REFERENCE');
+    }
+  }
+}
+
+function mergeRetainedSources(sources: ContextSourceRef[], retained?: ContextSourceRef[]) {
+  if (!retained?.length) return;
+  const seen = new Set(sources.map(canonicalJson));
+  for (const source of retained) {
+    const key = canonicalJson(source);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    sources.push(source);
+  }
+}
+
 interface ContextIssue {
   task: Task;
   scopeId: string | null;
@@ -157,15 +198,22 @@ export class RuntimeContextAuthority {
       const ref = manifest.userSupplementSourceRefs?.[index];
       if (ref) add(ref.id, 'message', ref.artifactHash, text);
     }
+    const messageRefs = new Map<string, Obj>(
+      (manifest.sourceRefs ?? []).map((r: Obj) => [r.id, r]),
+    );
+    const toolRefs = new Map<string, Obj>(
+      (manifest.toolSourceRefs ?? []).map((r: Obj) => [r.requestId, r]),
+    );
     for (const message of packet.messages ?? []) {
-      const ref = manifest.sourceRefs?.find((r: Obj) => r.id === message.id);
+      const ref = messageRefs.get(message.id);
       if (message.text !== undefined && ref)
         add(message.id, 'message', ref.artifactHash, message.text);
       else if (message.message !== undefined && message.artifactHash)
         add(message.id, 'message', message.artifactHash, message.message);
     }
+    historyReferences(packet, add);
     for (const tool of packet.projectToolObservations ?? []) {
-      const ref = manifest.toolSourceRefs?.find((r: Obj) => r.requestId === tool.requestId);
+      const ref = toolRefs.get(tool.requestId);
       if (ref && tool.content !== undefined)
         add(tool.requestId, 'tool', ref.resultArtifactHash, tool.content);
       else if (ref && tool.result !== undefined)
@@ -249,9 +297,12 @@ export class RuntimeContextAuthority {
       if (row.document) sources[sources.length - 1]!.document = row.document;
     }
     const ownSources = sources.slice();
-    for (const source of input.retainedSources ?? [])
-      if (!sources.some((current) => canonicalJson(current) === canonicalJson(source)))
-        sources.push(source);
+    mergeRetainedSources(sources, input.retainedSources);
+    const requiredIds = new Set([
+      ...(packet.messages ?? []).filter((m: Obj) => m.role === 'user').map((m: Obj) => m.id),
+      ...(packet.recalledMessageIds ?? []),
+      ...(packet.recalledToolRequestIds ?? []),
+    ]);
     const actual = canonicalJson(
         input.request.native?.body ??
           (input.request.images || input.request.embedding
@@ -307,12 +358,7 @@ export class RuntimeContextAuthority {
       requiredRefs: [
         this.artifacts.put(canonicalJson(packet.rootAuthority ?? {})).hash,
         ...sources
-          .filter(
-            (source) =>
-              (packet.messages ?? []).some((m: Obj) => m.id === source.id && m.role === 'user') ||
-              (packet.recalledMessageIds ?? []).includes(source.id) ||
-              (packet.recalledToolRequestIds ?? []).includes(source.id),
-          )
+          .filter((source) => requiredIds.has(source.id))
           .map((source) => source.artifactHash),
       ],
       sessionId: input.sessionId ?? null,

@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { Activity } from 'react';
 import { UserExecution } from './execution.js';
 import { ActivityStream } from './features/chat/activity-stream.js';
@@ -29,29 +30,46 @@ export function RunDetails(props: RunDetailsProps) {
   const { run } = props;
   return (
     <div className="run-details">
-      <h3>推进状态</h3>
-      <TaskDiagnosticsExport taskId={props.task.view.task.id} />
-      <p>{run ? runStates[run.state] : '尚未开始'}</p>
+      <header className="run-details-head">
+        <h3>{t('推进状态')}</h3>
+        <TaskDiagnosticsExport taskId={props.task.view.task.id} />
+      </header>
+      <div className="run-state-line">
+        <strong>{run ? t(runStates[run.state]) : t('尚未开始')}</strong>
+        {run && (
+          <span>{t('{used} / {limit} 轮', { used: run.stepsAllocated, limit: run.maxSteps })}</span>
+        )}
+      </div>
+      {run?.reason && <p>{t(stopReasons[run.reason] ?? run.reason)}</p>}
       {run && (
-        <p>
-          {run.stepsAllocated} / {run.maxSteps} 轮 · {run.id}
-        </p>
+        <details>
+          <summary>{t('运行标识')}</summary>
+          <code>{run.id}</code>
+        </details>
       )}
-      {run?.reason && <p>{stopReasons[run.reason] ?? run.reason}</p>}
       {props.task.runtime?.contextManagement && (
         <details>
-          <summary>上下文整理 · {props.task.runtime.contextManagement.calls} 次调用</summary>
+          <summary>
+            {t('上下文整理 · {count} 次调用', {
+              count: props.task.runtime.contextManagement.calls,
+            })}
+          </summary>
           {!!props.task.runtime.contextManagement.auxiliaryCalls && (
-            <p>其中检索与视觉处理 {props.task.runtime.contextManagement.auxiliaryCalls} 次。</p>
+            <p>
+              {t('其中检索与视觉处理 {count} 次。', {
+                count: props.task.runtime.contextManagement.auxiliaryCalls,
+              })}
+            </p>
           )}
           <p>
-            已读取 {Math.ceil(props.task.runtime.contextManagement.readBytes / 1024)}{' '}
-            KiB，计入任务用量。
+            {t('已读取 {size} KiB，计入任务用量。', {
+              size: Math.ceil(props.task.runtime.contextManagement.readBytes / 1024),
+            })}
           </p>
           {props.task.runtime.contextManagement.jobs.map((job) => (
             <p key={job.id}>
-              {job.scopeId ? `工作包 ${job.scopeId}` : '主线'} · {job.state} · {job.sourceCount}{' '}
-              个读取片段
+              {job.scopeId ? t('工作包 {id}', { id: job.scopeId }) : t('主线')} · {job.state} ·{' '}
+              {t('{count} 个读取片段', { count: job.sourceCount })}
               {job.reason ? ` · ${job.reason}` : ''}
             </p>
           ))}
@@ -59,30 +77,30 @@ export function RunDetails(props: RunDetailsProps) {
       )}
       {!!props.task.runtime?.reading?.length && (
         <details>
-          <summary>阅读覆盖</summary>
+          <summary>{t('阅读覆盖')}</summary>
           {props.task.runtime.reading.map((record) => (
             <p key={record.id}>
               {record.consumer === 'context-manager'
-                ? '上下文管理'
+                ? t('上下文管理')
                 : record.scopeId
-                  ? '工作包'
-                  : '主线'}{' '}
-              · {record.documentId.slice(0, 10)} · 已送达文字 {record.deliveredBytes}/
+                  ? t('工作包')
+                  : t('主线')}{' '}
+              · {record.documentId.slice(0, 10)} · {t('已送达文字')} {record.deliveredBytes}/
               {record.totalBytes} B ·
-              {record.analysisReportedComplete ? '分析范围已齐' : '分析范围未齐'}
-              {!record.allPagesHaveText ? ' · 含缺失文字页' : ''}
+              {record.analysisReportedComplete ? t('分析范围已齐') : t('分析范围未齐')}
+              {!record.allPagesHaveText ? t(' · 含缺失文字页') : ''}
             </p>
           ))}
         </details>
       )}
       {!!props.task.runtime?.readingPlans?.length && (
         <details>
-          <summary>逐段阅读计划</summary>
+          <summary>{t('逐段阅读计划')}</summary>
           {props.task.runtime.readingPlans.map((plan) => (
             <p key={plan.id}>
-              {plan.scopeId ? '工作包' : '主线'} · {plan.documentId.slice(0, 10)} · {plan.analyzed}/
-              {plan.total} 段已报告分析 · {plan.state}
-              {plan.unresolved ? ` · ${plan.unresolved} 段待解决` : ''}
+              {plan.scopeId ? t('工作包') : t('主线')} · {plan.documentId.slice(0, 10)} ·{' '}
+              {plan.analyzed}/{plan.total} {t('段已报告分析')} · {plan.state}
+              {plan.unresolved ? ' · ' + t('{count} 段待解决', { count: plan.unresolved }) : ''}
               {plan.reason ? ` · ${plan.reason}` : ''}
             </p>
           ))}
@@ -90,22 +108,27 @@ export function RunDetails(props: RunDetailsProps) {
       )}
       {!!props.task.runtime?.semanticIndexes?.length && (
         <details>
-          <summary>语义索引</summary>
+          <summary>{t('语义索引')}</summary>
           {props.task.runtime.semanticIndexes.map((index) => (
             <p key={index.id}>
-              {index.state} · {index.blocks} 块 · {Math.ceil(index.indexedBytes / 1024)} KiB ·{' '}
-              {index.calls} 次调用 · {(index.elapsedMs / 1000).toFixed(1)} 秒 ·{' '}
+              {index.state} · {t('{count} 块', { count: index.blocks })} ·{' '}
+              {Math.ceil(index.indexedBytes / 1024)} KiB ·{' '}
+              {t('{count} 次调用 · {time} 秒', {
+                count: index.calls,
+                time: (index.elapsedMs / 1000).toFixed(1),
+              })}{' '}
+              ·{' '}
               {index.unit === 'microUSD'
                 ? `$${(index.spent / 1000000).toFixed(4)}`
-                : `${index.spent} 次计费调用`}
+                : t('{count} 次计费调用', { count: index.spent })}
             </p>
           ))}
         </details>
       )}
       <label>
-        本次新授权轮数
+        {t('本次新授权轮数')}
         <input
-          aria-label="自动推进步数"
+          aria-label={t('自动推进步数')}
           type="number"
           min={1}
           max={200}
@@ -118,28 +141,32 @@ export function RunDetails(props: RunDetailsProps) {
         />
       </label>
       <label>
-        消息投递方式
+        {t('消息投递方式')}
         <select
-          aria-label="消息投递方式"
+          aria-label={t('消息投递方式')}
           value={props.delivery}
           disabled={!!props.pendingSubmission}
           onChange={(event) => props.setDelivery(event.target.value as typeof props.delivery)}
         >
           <option value="advance">
-            {props.requiresQueue ? '下个边界应用并推进' : '提交并推进'}
+            {props.requiresQueue ? t('下个边界应用并推进') : t('提交并推进')}
           </option>
-          <option value="save">{props.requiresQueue ? '下个边界只保存' : '只保存消息'}</option>
-          <option value="interrupt">中断并修改</option>
+          <option value="save">
+            {props.requiresQueue ? t('下个边界只保存') : t('只保存消息')}
+          </option>
+          <option value="interrupt">{t('中断并修改')}</option>
         </select>
       </label>
       <p className="form-note">
         {props.delivery === 'interrupt'
-          ? '先停止当前执行并保存这条修改。若上一次调用的结果尚未确认，修改会留在待发消息里，核对后才能继续。'
+          ? t(
+              '先停止当前执行并保存这条修改。若上一次调用的结果尚未确认，修改会留在待发消息里，核对后才能继续。',
+            )
           : props.requiresQueue
-            ? '当前执行结束这一轮后，按提交顺序处理待发消息。'
+            ? t('当前执行结束这一轮后，按输入框上方的队列顺序处理待发消息。')
             : props.delivery === 'save'
-              ? '只把消息存入本次对话。'
-              : '发送消息后继续本次对话。'}
+              ? t('只把消息存入本次对话。')
+              : t('发送消息后继续本次对话。')}
       </p>
       <TaskStopControls task={props.task} perform={props.perform} isPending={props.isPending} />
       <QuestionCard task={props.task} />
@@ -147,6 +174,7 @@ export function RunDetails(props: RunDetailsProps) {
   );
 }
 type RunHistoryContentProps = {
+  approvals: UserWorkspaceController['approvals'];
   task: UserWorkspaceController['task'];
   run: UserWorkspaceController['run'];
   steps: UserWorkspaceController['steps'];
@@ -172,9 +200,14 @@ type RunHistoryContentProps = {
 };
 export function RunHistoryContent(props: RunHistoryContentProps) {
   const { inbox } = props;
+  const head =
+    inbox?.pending?.[0] ??
+    (inbox?.pending === undefined
+      ? inbox?.items.find((item) => item.status === 'QUEUED')
+      : undefined);
   return (
     <>
-      <ActivityStream task={props.task} />
+      <ActivityStream task={props.task} approvals={props.approvals.view?.requests} />
       <RunDetails {...props} />
       <TaskPlanPanel key={props.task.view.task.id} task={props.task} steps={props.steps} />
       <SubagentRecords
@@ -183,33 +216,45 @@ export function RunHistoryContent(props: RunHistoryContentProps) {
         onArtifact={props.onArtifact}
       />
       <UserExecution task={props.task} busy={props.busy} perform={props.perform} />
-      <HostExecution task={props.task} />
+      <HostExecution key={props.task.view.task.id} task={props.task} />
       <NetworkPanel task={props.task} />
       <details className="panel-section">
-        <summary>消息投递记录 {inbox?.total ?? 0}</summary>
+        <summary>
+          {t('消息投递记录')} {inbox?.total ?? 0}
+        </summary>
         {props.inboxError && <p role="alert">{props.inboxError}</p>}
         {inbox?.items.map((item) => (
           <article className="inbox-record" key={item.submissionId}>
             <strong>
               #{item.sequence} ·{' '}
               {
-                { RECEIVED: '已收到', QUEUED: '等待应用', APPLIED: '已应用', REJECTED: '未应用' }[
-                  item.status
-                ]
+                {
+                  RECEIVED: t('已收到'),
+                  QUEUED: t('等待应用'),
+                  APPLIED: t('已应用'),
+                  REJECTED: t('未应用'),
+                }[item.status]
               }
             </strong>
             <p>{item.messageExcerpt}</p>
             {item.reason && (
-              <p>{item.reason === 'TASK_STOPPED' ? '任务已停止，这条消息未应用。' : item.reason}</p>
+              <p>
+                {item.reason === 'TASK_STOPPED'
+                  ? t('任务已停止，这条消息未应用。')
+                  : item.reason === 'USER_REMOVED_FROM_QUEUE'
+                    ? t('已移出待发队列。')
+                    : item.reason}
+              </p>
             )}
             <small>{item.submissionId}</small>
             <button
               className="text-button"
               onClick={() => props.onArtifact(item.messageArtifactHash)}
             >
-              原消息
+              {t('原消息')}
             </button>
             {item.status === 'QUEUED' &&
+              item.submissionId === head?.submissionId &&
               !props.active &&
               !props.cancelled &&
               !queueNeedsReceipt(props.task.view) && (
@@ -218,7 +263,7 @@ export function RunHistoryContent(props: RunHistoryContentProps) {
                   disabled={props.isPending('apply-inbox')}
                   onClick={() => props.applyQueued(item)}
                 >
-                  按原授权应用
+                  {t('按原授权应用')}
                 </button>
               )}
           </article>
@@ -228,14 +273,14 @@ export function RunHistoryContent(props: RunHistoryContentProps) {
           disabled={props.inboxAfter === 0}
           onClick={() => props.setInboxAfter(0)}
         >
-          首批
+          {t('首批')}
         </button>
         {inbox?.hasMore && inbox.nextAfterSequence !== null && (
           <button
             className="text-button"
             onClick={() => props.setInboxAfter(inbox.nextAfterSequence!)}
           >
-            下一批
+            {t('下一批')}
           </button>
         )}
       </details>
@@ -249,6 +294,7 @@ export function RunHistoryContent(props: RunHistoryContentProps) {
   );
 }
 type RunHistoryActivityProps = {
+  approvals: UserWorkspaceController['approvals'];
   panel: UserWorkspaceController['panel'];
   task: UserWorkspaceController['task'];
   run: UserWorkspaceController['run'];
@@ -281,6 +327,7 @@ export function RunHistoryActivity(props: RunHistoryActivityProps) {
   );
 }
 type RunHistoryPanelProps = {
+  approvals: UserWorkspaceController['approvals'];
   openedTabs: UserWorkspaceController['openedTabs'];
   panel: UserWorkspaceController['panel'];
   task: UserWorkspaceController['task'];

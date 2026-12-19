@@ -46,6 +46,31 @@ function fixture() {
 }
 
 describe('shared project read execution and proof', () => {
+  it('rejects forged read text, missing evidence, false continuation or scan totals before settlement', async () => {
+    const { e, issued, client } = fixture();
+    const work = await prepareReleasedTool(client, e.directory, issued);
+    const result = work.result as import('../packages/contracts/src/project.js').ProjectToolResult;
+    if (result.payload.kind !== 'read') throw Error('Expected a read');
+    expect(result.truncated).toBe(false);
+    for (const forged of [
+      { ...result, scannedBytes: 0 },
+      { ...result, sourceRefs: [] },
+      { ...result, truncated: true, nextOffsetBytes: 1 },
+      { ...result, payload: { ...result.payload, text: 'x'.repeat(result.payload.bytesRead) } },
+    ]) {
+      await expect(settleReleasedTool(client, { ...work, result: forged })).rejects.toThrow(
+        /differs from the snapshot/,
+      );
+      const budget = e.store.getRecord<{ scannedBytesReserved: number }>(
+        'user-tool-budget',
+        e.taskId,
+      )!;
+      expect(budget.scannedBytesReserved).toBe(issued.request!.scannedBytesReserved);
+    }
+    await settleReleasedTool(client, work);
+    expect(e.current().toolRequests[0]!.state).toBe('SUCCEEDED');
+  });
+
   it('settles an unreadable frozen source as an error with the original reserved scan debt', async () => {
     const { e, issued, client } = fixture();
     const descriptor = issued.descriptor!;

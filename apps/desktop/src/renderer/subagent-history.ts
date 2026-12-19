@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { useEffect, useState } from 'react';
 import type { UserSubagentView } from '../../../../packages/contracts/src/subagent.js';
 import { PanelReadOwner } from './panel-read-owner.js';
@@ -34,7 +35,7 @@ export function useSubagentList(taskId: string, enabled: boolean, retry = 0) {
           setSnapshot({
             taskId,
             records: null,
-            error: error instanceof Error ? error.message : '无法读取委派记录。',
+            error: error instanceof Error ? error.message : t('无法读取委派记录。'),
           }),
       );
     const unsubscribe = window.horae.onChange(refresh);

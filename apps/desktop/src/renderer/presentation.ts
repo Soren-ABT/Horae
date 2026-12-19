@@ -1,3 +1,4 @@
+import { locale } from './i18n.js';
 import type { Mode, TaskView } from '../shared/types.js';
 import type { UserTaskView } from '../../../../packages/contracts/src/user-task.js';
 
@@ -22,7 +23,7 @@ export const modes: (ModePresentation & { id: WorkMode })[] = [
     id: 'research',
     title: 'Metis',
     short: 'Metis',
-    description: '检索、实验和论证',
+    description: '论文检索、证据核查与 LaTeX',
     symbol: '◈',
   },
   {
@@ -62,7 +63,7 @@ export const checkLabels: Record<string, string> = {
 };
 export const providerLabels = { openai: 'OpenAI', anthropic: 'Anthropic', google: 'Google' };
 export const displayDate = (date: string | number) =>
-  new Date(date).toLocaleString('zh-CN', {
+  new Date(date).toLocaleString(locale(), {
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
@@ -89,7 +90,9 @@ export function latestReceipt(view: TaskView, criterionId: string) {
 /** Monetary accounting of historical tasks stays internal, never a setup requirement. */
 export function budgetAmount(view: TaskView, amount: number): string {
   return view.task.budgetUnit === 'modelCalls'
-    ? `${amount.toLocaleString()} 次`
+    ? locale() === 'en-US'
+      ? `${amount.toLocaleString(locale())} ${amount === 1 ? 'call' : 'calls'}`
+      : `${amount.toLocaleString(locale())} 次`
     : view.task.modelBinding.provider === 'mock'
       ? String(amount)
       : '—';

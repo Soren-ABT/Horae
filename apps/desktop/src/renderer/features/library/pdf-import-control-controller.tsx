@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import { usePdfImportHistory, usePendingPdfImport } from './pdf-import-reading.js';
 import { importRequestKey, pendingImportId, finishedImport } from './pdf-import-protocol.js';
 import { useEffect, useRef, useState } from 'react';
@@ -46,7 +47,7 @@ export function usePdfImportControlController({
   };
   const acceptJob = (raw: KnowledgePdfImport, requestId: string) => {
     const next = KnowledgePdfImportSchema.parse(raw);
-    if (next.requestId !== requestId) throw new Error('PDF 导入回执身份不匹配。');
+    if (next.requestId !== requestId) throw new Error(t('PDF 导入回执身份不匹配。'));
     setJob((prior) =>
       prior?.requestId === next.requestId && prior.revision > next.revision ? prior : next,
     );
@@ -63,6 +64,7 @@ export function usePdfImportControlController({
   const { history, historyError, historyLoading } = usePdfImportHistory(
     historyOffset,
     historyRetry,
+    expanded,
   );
   usePendingPdfImport(pendingId, historyRetry, currentId, acceptJob, setError);
   const startImport = async () => {
@@ -74,7 +76,7 @@ export function usePdfImportControlController({
     try {
       const stored = pendingImportId();
       if (stored && currentId.current && stored !== currentId.current)
-        throw new Error('另一个资料入口仍有未确认的导入，请先核对该导入记录。');
+        throw new Error(t('另一个资料入口仍有未确认的导入，请先核对该导入记录。'));
       let requestId = currentId.current ?? stored;
       if (!requestId) {
         requestId = crypto.randomUUID();
@@ -104,7 +106,7 @@ export function usePdfImportControlController({
     try {
       const stored = pendingImportId();
       if (stored && stored !== target.requestId)
-        throw new Error('另一个资料入口仍有未确认的导入，请先核对该导入记录。');
+        throw new Error(t('另一个资料入口仍有未确认的导入，请先核对该导入记录。'));
       localStorage.setItem(importRequestKey, JSON.stringify({ requestId: target.requestId }));
       currentId.current = target.requestId;
       setPendingId(target.requestId);

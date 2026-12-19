@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import { statusCopy } from './side-panel-types.js';
 import { AgentMark } from './agent-mark.js';
 import type { usePlanPanelController } from './plan-panel-controller.js';
@@ -17,17 +18,17 @@ export function PlanPanelView({
       <div className="side-plan-scroll">
         <header className="side-plan-head">
           {plan && (
-            <span className="side-eyebrow">{plan.strategy === 'ULTRA' ? 'Ultra' : '协作'}</span>
+            <span className="side-eyebrow">{plan.strategy === 'ULTRA' ? 'Ultra' : t('协作')}</span>
           )}
-          <h2>{plan ? '实施计划' : '当前计划'}</h2>
+          <h2>{plan ? t('实施计划') : t('当前计划')}</h2>
         </header>
         <TaskPlanPanel task={task} steps={steps} />
         <section>
-          <h3>根目标</h3>
+          <h3>{t('根目标')}</h3>
           <p className="side-prose">{task.root.goal}</p>
         </section>
         <section>
-          <h3>验收条件</h3>
+          <h3>{t('验收条件')}</h3>
           <ul className="side-list">
             {task.root.acceptanceCriteria.map((item) => (
               <li key={item.id}>{item.text}</li>
@@ -42,7 +43,7 @@ export function PlanPanelView({
         {plan ? (
           <>
             <section>
-              <h3>角色</h3>
+              <h3>{t('角色')}</h3>
               <div className="side-plan-roles">
                 {plan.roles.map((role) => (
                   <div className="side-plan-role" key={role.id}>
@@ -56,25 +57,25 @@ export function PlanPanelView({
               </div>
             </section>
             <section>
-              <h3>工作包</h3>
+              <h3>{t('工作包')}</h3>
               {(cluster?.scopes.length ?? 0) === 0 ? (
-                <p className="side-muted">还没有派发工作包。</p>
+                <p className="side-muted">{t('还没有派发工作包。')}</p>
               ) : (
                 cluster!.scopes.map((scope) => (
                   <div className="side-plan-scope" key={scope.id}>
-                    <span>{statusCopy[scope.state]}</span>
+                    <span>{t(statusCopy[scope.state])}</span>
                     <p>{scope.packet.goal}</p>
                   </div>
                 ))
               )}
             </section>
             <button type="button" className="side-secondary" onClick={onAgents}>
-              打开 Agent 集群控制台
+              {t('打开 Agent 集群控制台')}
             </button>
           </>
         ) : (
           <button type="button" className="side-secondary" onClick={onSubagents}>
-            查看子智能体
+            {t('查看子智能体')}
           </button>
         )}
       </div>

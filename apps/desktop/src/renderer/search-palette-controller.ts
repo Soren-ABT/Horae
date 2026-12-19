@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { filterCommands } from './command-registry.js';
 import { useSearchPaletteInteraction } from './search-palette-interaction.js';
@@ -118,8 +119,8 @@ function searchResults(
       key: `command:${command.id}`,
       label: command.label,
       detail:
-        command.enabled === false ? (command.reason ?? '当前不可用') : (command.shortcut ?? ''),
-      icon: command.icon ?? 'panel',
+        command.enabled === false ? (command.reason ?? t('当前不可用')) : (command.shortcut ?? ''),
+      icon: command.icon ?? 'keyboard',
       chip: !!command.shortcut && command.enabled !== false,
       disabled: command.enabled === false,
       invoke: command.invoke,

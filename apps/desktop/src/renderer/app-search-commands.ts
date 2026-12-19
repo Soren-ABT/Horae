@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import type { AppController } from './app.js';
 import { createCommandRegistry, type SearchCommand } from './command-registry.js';
 import { settingsGroups } from './features/settings/registry.js';
@@ -38,39 +39,40 @@ export function createAppSearchCommands({
   const searchCommands = createCommandRegistry([
     {
       id: 'new-chat',
-      label: '新聊天',
+      label: t('新聊天'),
       keywords: ['new', 'chat'],
       shortcut: SHORTCUTS.newChat,
-      icon: 'compose',
+      icon: 'new-chat',
       invoke: () => newChat(),
     },
     {
       id: 'library',
-      label: '打开资料空间',
-      keywords: ['知识库', 'library'],
-      icon: 'copy',
+      label: t('打开资料空间'),
+      keywords: [t('知识库'), 'library'],
+      icon: 'library',
       invoke: () => setScreen('library'),
     },
     {
       id: 'import-knowledge',
-      label: '导入资料',
+      label: t('导入资料'),
       keywords: ['knowledge', 'import'],
-      icon: 'plus',
+      icon: 'import',
       invoke: importLibrary,
     },
     {
       id: 'create-project',
-      label: '创建项目',
+      label: t('创建项目'),
       enabled: !firstSend && !restoringFirstDraft,
-      reason: firstSend ? '先核对原首次提交。' : '打开项目编辑器',
-      icon: 'folder',
+      reason: firstSend ? t('先核对原首次提交。') : t('打开项目编辑器'),
+      icon: 'folder-add',
       invoke: () => setProjectEditor(null),
     },
     ...(project
       ? [
           {
             id: 'manage-project',
-            label: '管理当前项目',
+            icon: 'project-files' as const,
+            label: t('管理当前项目'),
             keywords: [project.name],
             enabled: !firstSend && !restoringFirstDraft,
             invoke: () => setProjectEditor(project),
@@ -79,18 +81,18 @@ export function createAppSearchCommands({
       : []),
     {
       id: 'sidebar',
-      label: sidebar ? '收起会话侧栏' : '展开会话侧栏',
-      reason: '切换左侧栏',
+      label: sidebar ? t('收起会话侧栏') : t('展开会话侧栏'),
+      reason: t('切换左侧栏'),
       shortcut: SHORTCUTS.sidebar,
-      icon: 'panel',
+      icon: 'panel-left',
       invoke: () => setSidebar((old) => !old),
     },
     ...settingsGroups.flatMap((group) =>
       group.entries.map((entry) => ({
         id: 'settings-' + entry.id,
-        label: '设置 · ' + entry.label,
-        keywords: ['settings', group.title, ...(entry.keywords ?? [])],
-        icon: 'settings' as const,
+        label: t('设置 · {label}', { label: t(entry.label) }),
+        keywords: ['settings', t(group.title), entry.label, ...(entry.keywords ?? [])],
+        icon: entry.icon,
         invoke: () => openSettings(entry.id),
       })),
     ),

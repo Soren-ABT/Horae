@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { canonicalJson } from '../../contracts/src/index.js';
-import { backendUsesVault } from '../../contracts/src/model-backend.js';
+import { backendUsesVault, plainOpenAI } from '../../contracts/src/model-backend.js';
 import {
   SaveApiConnectionInputSchema,
   SaveModelEntryInputSchema,
@@ -212,7 +212,12 @@ export class ModelResourceService {
     const i = SaveApiConnectionInputSchema.parse(raw);
     const id = i.id ?? randomUUID(),
       old = await this.call<ApiConnectionRecord | null>('api', id);
-    const backend = i.backend ?? old?.backend;
+    const backend =
+      i.openaiProtocol === 'responses'
+        ? undefined
+        : i.openaiProtocol === 'chat-completions'
+          ? { kind: 'openai-chat' as const }
+          : (i.backend ?? old?.backend);
     if (backendUsesVault(backend) && !this.available())
       throw new Error('NATIVE_CREDENTIAL_BOUNDARY_REQUIRED');
     if (!backendUsesVault(backend) && i.apiKey) throw new Error('MODEL_BACKEND_UNKEYED');
@@ -223,7 +228,8 @@ export class ModelResourceService {
       old &&
       (old.provider !== i.provider ||
         old.endpoint !== endpoint ||
-        canonicalJson(old.backend ?? null) !== canonicalJson(backend ?? null))
+        (!(plainOpenAI(i.provider, old.backend) && plainOpenAI(i.provider, backend)) &&
+          canonicalJson(old.backend ?? null) !== canonicalJson(backend ?? null)))
     )
       throw new Error('API_IDENTITY_CHANGE_REQUIRES_NEW_CONNECTION');
     let newReference: string | undefined;
@@ -285,7 +291,7 @@ export class ModelResourceService {
     if (!a || a.deleted || !a.enabled || a.revision !== i.expectedRevision)
       throw new Error('RESOURCE_VERSION_CONFLICT');
     const base = { apiConnectionId: a.id, revision: a.revision, models: [] as string[] };
-    if (a.backend) {
+    if (a.backend && a.backend.kind !== 'openai-chat') {
       try {
         const key = backendUsesVault(a.backend) ? await this.vault.get(a.credentialRef ?? '') : '';
         const models = await backendModels(
@@ -322,16 +328,28 @@ export class ModelResourceService {
             ? '/v1beta/models'
             : '/models';
       const endpoint = a.endpoint.replace(/\/$/, '');
-      const path = a.provider === 'google' && /\/v1beta$/.test(endpoint) ? '/models' : suffix;
+      const path =
+        (a.provider === 'google' && /\/v1(?:beta)?$/.test(endpoint)) ||
+        (a.provider === 'anthropic' && /\/v1$/.test(endpoint))
+          ? '/models'
+          : suffix;
+      const deepSeek =
+        a.provider === 'anthropic' && endpoint === 'https://api.deepseek.com/anthropic';
       const headers: Record<string, string> =
-        a.provider === 'google' ? { 'x-goog-api-key': key } : { Authorization: `Bearer ${key}` };
-      if (a.provider === 'anthropic') headers['anthropic-version'] = '2023-06-01';
-      const response = await this.fetcher(endpoint + path, {
-        method: 'GET',
-        headers,
-        signal: controller.signal,
-        redirect: 'error',
-      });
+        a.provider === 'google'
+          ? { 'x-goog-api-key': key }
+          : a.provider === 'anthropic' && !deepSeek
+            ? { 'x-api-key': key, 'anthropic-version': '2023-06-01' }
+            : { Authorization: `Bearer ${key}` };
+      const response = await this.fetcher(
+        deepSeek ? 'https://api.deepseek.com/models' : endpoint + path,
+        {
+          method: 'GET',
+          headers,
+          signal: controller.signal,
+          redirect: 'error',
+        },
+      );
       if (!response.ok) {
         await response.body?.cancel();
         return {

@@ -24,7 +24,7 @@ export async function startFixtureReasoning(page: Page, input: FixtureReasoning)
   }, input);
 }
 
-/** A model delivery is not a human selection. Use the real explicit selection API for review fixtures. */
+/** Explicit selection keeps the delivery available without starting another run or recording a review. */
 export async function selectDeliveredCandidate(
   service: Pick<DesktopService, 'handle'>,
   taskId: string,
@@ -63,9 +63,13 @@ export async function selectDeliveredCandidate(
       'Explicit offline fixture selection for independent candidate review; delivery alone is not acceptance.',
   });
   const selected = (await service.handle('desktop.userTask', { taskId })) as UserTaskView;
-  expect(selected.view.task.status).toBe('VERIFYING');
-  expect(selected.view.task.stopReason).toBe('HUMAN_REVIEW_REQUIRED');
-  expect(selected.run!.reason).toBe('HUMAN_REVIEW_REQUIRED');
+  expect(selected.view.task).toMatchObject({ status: 'READY', stopReason: null });
+  expect(selected.run).toMatchObject({
+    id: delivered.run!.id,
+    state: 'STOPPED',
+    reason: 'DELIVERED',
+  });
+  expect(selected.reviews).toEqual(delivered.reviews);
   expect(selected.state.candidate).toMatchObject({
     turnId: retained!.turnId,
     artifactHash: retained!.artifactHash,

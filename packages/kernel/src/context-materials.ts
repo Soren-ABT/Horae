@@ -1,11 +1,14 @@
 import { createHash } from 'node:crypto';
-import { buildInstructionTemplate } from './root-instructions.js';
+import { AGENT_MD_GUIDANCE, buildInstructionTemplate } from './root-instructions.js';
+import { agentMdPacket } from './agent-md-packet.js';
+import { validatedAgentMdSelection } from './agent-md-selection-cache.js';
 import { PROJECT_INSTRUCTION_BYTES } from './project-instructions.js';
 import { DirectedReviewSchema } from '../../contracts/src/collaboration.js';
 import { z } from 'zod';
 import { type KnowledgeBinding } from '../../contracts/src/knowledge.js';
 import { canonicalJson, HoraeError } from '../../contracts/src/index.js';
 import { SourceSchema, type ContextInput } from './context-source-schema.js';
+import { validateReasoningHistory } from './reasoning-history-window.js';
 import { DEFAULT_USER_CONTEXT_BYTES, type UserContextSource } from './user-context-types.js';
 import { hash, bindingWithin } from './context-provenance.js';
 
@@ -145,6 +148,7 @@ function validateReasoning(input: ContextInput): void {
         'REASONING_CONTEXT_INVALID',
         'Reasoning target, candidate content, local answer or check identity is invalid',
       );
+    validateReasoningHistory(frame);
     const execution = frame.execution;
     const localStages = frame.localStageHistory ?? [];
     const localPages = frame.localStageRecallPages ?? [];
@@ -347,8 +351,15 @@ function validateProjectInstructions(
   }
 }
 /** Detach and authenticate material identities before allocating any optional history. */
-export function prepareContext(source: UserContextSource) {
+export function prepareContext(
+  source: UserContextSource,
+  selectedAgentMd?: UserContextSource['agentMd'],
+) {
   const input = SourceSchema.parse(JSON.parse(canonicalJson(source)));
+  if (selectedAgentMd) {
+    if (input.agentMd) throw new HoraeError('CONTEXT_REFERENCE_INVALID', 'AgentMD supplied twice');
+    input.agentMd = validatedAgentMdSelection(selectedAgentMd);
+  }
   const autoFrame = input.reasoning?.origin === 'AUTO';
   const knowledgeBindings =
     input.knowledgeBindings ?? (input.knowledge?.state === 'ACTIVE' ? [input.knowledge] : []);
@@ -399,7 +410,12 @@ export function prepareContext(source: UserContextSource) {
     ...(input.mcp?.allowedTools ?? []),
   ];
   const template = buildInstructionTemplate({
+    ...(input.checkDelivery && { checkDelivery: true }),
+    ...(input.deliveryProgress && { fileTargets: true }),
+    ...(input.toolRecovery && { toolRecovery: input.toolRecovery }),
+    ...(input.deliveryGuide && { deliveryGuide: input.deliveryGuide }),
     mode: input.mode,
+    ...(input.agentMd ? { modeGuide: AGENT_MD_GUIDANCE } : {}),
     tools: [
       ...new Set([
         ...tools,
@@ -408,7 +424,6 @@ export function prepareContext(source: UserContextSource) {
       ]),
     ],
     stages: !!input.stageHistory?.length,
-    collaboration: !!input.collaboration,
     cluster: !!input.cluster,
     ultraCommander,
     requestReasoning: ultraCommander && input.allowLegacyReasoningRequest !== false,
@@ -417,6 +432,7 @@ export function prepareContext(source: UserContextSource) {
       !!input.skillCatalog?.items.length ||
       !!input.skills?.catalog.length,
     reasoning: !!input.reasoning,
+    reasoningSingle: !!input.reasoning?.singlePass,
     reasoningHandoffs: handoffs.length > 0,
     dialogueReports: !!input.dialogueReports?.length,
     unreadDialogueInputs: !!input.dialogueReports?.some((r) => r.page?.unreadInputIds?.length),
@@ -425,11 +441,11 @@ export function prepareContext(source: UserContextSource) {
     ongoingDiscussion: !!input.ongoingDiscussion,
     reasoningAuto: autoFrame,
     reasoningAutoAdvisory: !!autoAdvisory,
-    ...(input.reasoning?.execution ? { reasoningExecution: input.reasoning.execution.phase } : {}),
   });
   const maxBytes = input.maxBytes ?? DEFAULT_USER_CONTEXT_BYTES;
   return {
     input,
+    agentMd: input.agentMd ? agentMdPacket(input.agentMd) : undefined,
     autoFrame,
     knowledgeBindings,
     knowledgeAuthorization,

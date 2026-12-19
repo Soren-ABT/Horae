@@ -14,6 +14,7 @@ export const PluginModelBackendSchema = z.strictObject({
 });
 
 export const ModelBackendSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('openai-chat') }),
   z.strictObject({
     kind: z.literal('bedrock'),
     region: z.string().regex(/^[a-z]{2}(?:-gov)?-[a-z]+-[1-9]\d?$/u),
@@ -39,8 +40,19 @@ export const ModelBackendSchema = z.discriminatedUnion('kind', [
 ]);
 export type ModelBackend = z.infer<typeof ModelBackendSchema>;
 
-export function backendUsesLoopback(backend: ModelBackend | undefined): boolean {
-  return backend?.kind === 'ollama' || backend?.kind === 'plugin';
+/** Both HTTP formats send the same API key to the same OpenAI-compatible service. */
+export function plainOpenAI(provider: string, backend: ModelBackend | undefined) {
+  return provider === 'openai' && (!backend || backend.kind === 'openai-chat');
+}
+
+export function backendUsesLoopback(backend: ModelBackend | undefined, endpoint?: string): boolean {
+  return (
+    backend?.kind === 'ollama' ||
+    backend?.kind === 'plugin' ||
+    (backend?.kind === 'openai-chat' &&
+      !!endpoint &&
+      ['localhost', '127.0.0.1', '[::1]'].includes(URL.parse(endpoint)?.hostname ?? ''))
+  );
 }
 
 export function backendProvider(backend: ModelBackend) {
@@ -51,6 +63,7 @@ export function backendProvider(backend: ModelBackend) {
       return 'google';
     case 'ollama':
     case 'copilot':
+    case 'openai-chat':
       return 'openai';
     case 'plugin':
       return backend.protocol;
@@ -60,6 +73,8 @@ export function backendProvider(backend: ModelBackend) {
 export function backendUsesVault(backend: ModelBackend | undefined): boolean {
   if (!backend) return true;
   switch (backend.kind) {
+    case 'openai-chat':
+      return true;
     case 'bedrock':
       return backend.auth === 'api-key';
     case 'vertex':
@@ -98,6 +113,7 @@ export function fixedBackendEndpoint(backend: ModelBackend): string | null {
     case 'plugin':
       return 'http://127.0.0.1';
     case 'ollama':
+    case 'openai-chat':
       return null;
   }
 }

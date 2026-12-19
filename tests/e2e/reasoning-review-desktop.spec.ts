@@ -32,85 +32,31 @@ const proposal = (kind: string, message: string, extra: Record<string, unknown> 
   frontier: { summary: message, nextSteps: [], unresolved: [] },
   ...extra,
 });
-function response(provider: Provider, model: string, value: unknown) {
-  const text = JSON.stringify(value),
-    frames: unknown[] =
-      provider === 'openai'
-        ? [
-            { type: 'response.output_text.delta', delta: text },
-            {
-              type: 'response.completed',
-              response: {
-                status: 'completed',
-                model,
-                service_tier: 'default',
-                output: [],
-                usage: {
-                  input_tokens: 4,
-                  output_tokens: 2,
-                  total_tokens: 6,
-                  input_tokens_details: { cached_tokens: 0, cache_write_tokens: 0 },
-                },
-              },
-            },
-          ]
-        : provider === 'anthropic'
-          ? [
-              {
-                type: 'message_start',
-                message: {
-                  id: randomUUID(),
-                  model,
-                  role: 'assistant',
-                  type: 'message',
-                  content: [],
-                  usage: {
-                    input_tokens: 4,
-                    output_tokens: 1,
-                    cache_read_input_tokens: 0,
-                    cache_creation_input_tokens: 0,
-                    service_tier: 'standard',
-                    speed: 'standard',
-                    inference_geo: null,
-                  },
-                },
-              },
-              { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } },
-              {
-                type: 'message_delta',
-                delta: { stop_reason: 'end_turn' },
-                usage: { output_tokens: 2 },
-              },
-              { type: 'message_stop' },
-            ]
-          : [
-              {
-                modelVersion: model,
-                candidates: [{ index: 0, content: { parts: [{ text }] }, finishReason: 'STOP' }],
-                usageMetadata: {
-                  promptTokenCount: 4,
-                  candidatesTokenCount: 2,
-                  totalTokenCount: 6,
-                  cachedContentTokenCount: 0,
-                  thoughtsTokenCount: 0,
-                  toolUsePromptTokenCount: 0,
-                  serviceTier: 'standard',
-                  trafficType: 'ON_DEMAND',
-                },
-              },
-            ];
-  return new Response(
-    frames
-      .map(
-        (event) =>
-          `${provider === 'anthropic' ? `event: ${(event as { type: string }).type}\n` : ''}data: ${JSON.stringify(event)}\n\n`,
-      )
-      .join(''),
-    { headers: { 'content-type': 'text/event-stream' } },
-  );
+function response(model: string, value: unknown) {
+  const frames = [
+    { type: 'response.output_text.delta', delta: JSON.stringify(value) },
+    {
+      type: 'response.completed',
+      response: {
+        status: 'completed',
+        model,
+        service_tier: 'default',
+        output: [],
+        usage: {
+          input_tokens: 4,
+          output_tokens: 2,
+          total_tokens: 6,
+          input_tokens_details: { cached_tokens: 0, cache_write_tokens: 0 },
+        },
+      },
+    },
+  ];
+  return new Response(frames.map((event) => 'data: ' + JSON.stringify(event) + '\n\n').join(''), {
+    headers: { 'content-type': 'text/event-stream' },
+  });
 }
 
-test('three explicitly selected providers run two local review rounds, retain original reasoning and return a checked result to the same task', async () => {
+test('a saved sequential review runs its solver once and returns the inspected report to the same task', async () => {
   test.setTimeout(240000);
   const directory = mkdtempSync(join(tmpdir(), 'horae-reasoning-review-desktop-')),
     dataDir = join(directory, 'runtime'),
@@ -122,19 +68,21 @@ test('three explicitly selected providers run two local review rounds, retain or
   let taskId = '',
     rootCalls = 0,
     shutdownRequested = false,
-    releaseCritic!: () => void;
+    releaseSolver!: () => void;
   let heldArtifactHash: string | null = null,
     artifactHeld = false,
-    releaseArtifactRead: (() => void) | null = null;
+    releaseArtifactRead: () => void = () => {};
   const holdArtifactRead = () =>
     new Promise<void>((resolve) => {
       releaseArtifactRead = resolve;
     });
   let artifactReadGate: Promise<void> | null = null;
-  const criticGate = new Promise<void>((resolve) => {
-    releaseCritic = resolve;
+  const solverGate = new Promise<void>((resolve) => {
+    releaseSolver = resolve;
   });
-  const stages: string[] = [];
+  const calls: string[] = [];
+  let resumedPrompt = '';
+  const solution = '原始求解候选：保留假设 A，给出条件范围内的论证。';
   const report = {
     result: 'RESOLVED_IN_SCOPE',
     claims: [{ id: 'scope-a', text: '仅在明确给定的假设 A 下使用本次条件结论。' }],
@@ -182,11 +130,11 @@ test('three explicitly selected providers run two local review rounds, retain or
             ? 'google'
             : 'openai';
         const body = JSON.parse(String(init?.body));
-        if (body.model === 'r3-root') {
+        calls.push(provider + ':' + String(body.model));
+        if (provider === 'openai' && body.model === 'r3-root') {
           rootCalls++;
-          if (rootCalls === 2) expect(String(init?.body)).toContain('reasoningHandoffs');
+          if (rootCalls === 2) resumedPrompt = String(init?.body);
           return response(
-            'openai',
             'r3-root',
             proposal(
               'candidate',
@@ -196,67 +144,11 @@ test('three explicitly selected providers run two local review rounds, retain or
             ),
           );
         }
-        const listed = (await service!.handle('desktop.listUserReasoning', {
-          taskId,
-        })) as UserReasoningList;
-        const current = (await service!.handle('desktop.getUserReasoning', {
-          taskId,
-          workUnitId: listed.units.at(-1)!.workUnitId,
-        })) as UserReasoningView;
-        const execution = current.unit.executionState!;
-        stages.push(`${provider}:${execution.phase}:${execution.round}`);
-        if (execution.phase === 'SOLVE')
-          return response(
-            'openai',
-            'r3-solver',
-            proposal('candidate', '原始求解候选：保留假设 A，给出条件范围内的论证。', {
-              reasoningReport: report,
-            }),
-          );
-        if (execution.phase === 'CRITIQUE') {
-          expect(provider).toBe('anthropic');
-          if (execution.round === 1) await criticGate;
-          return response(
-            'anthropic',
-            'r3-critic',
-            proposal('review', `第 ${execution.round} 轮定向批判：确认 A 的适用边界。`, {
-              review: {
-                candidateTurnId: execution.actorCandidateRef!.turnId,
-                candidateArtifactHash: execution.actorCandidateRef!.artifactHash,
-                findings: [
-                  {
-                    id: 'scope-' + execution.round,
-                    kind: 'QUESTION',
-                    message: '保留 A 的前提性质，不要把它冒充已证明事实。',
-                  },
-                ],
-              },
-            }),
-          );
-        }
-        expect(provider).toBe('google');
-        return response(
-          'google',
-          'r3-synthesis',
-          proposal(
-            'candidate',
-            `第 ${execution.round} 轮回应合成：保留原结论的假设 A，并明确其适用边界。`,
-            {
-              reasoningReport: report,
-              reviewResponse: {
-                reviewArtifactHash: execution.critiqueRef!.artifactHash,
-                responses: [
-                  {
-                    id: 'scope-' + execution.round,
-                    disposition: 'RETAIN',
-                    reason:
-                      '原候选已明确 A 为给定前提，保留这项条件；批判建议不自动成为反证或独立证明。',
-                  },
-                ],
-              },
-            },
-          ),
-        );
+        // The saved plan's critic and synthesis seats are no longer dispatched.
+        if (provider !== 'openai' || body.model !== 'r3-solver')
+          throw new Error('Unexpected offline reasoning call: ' + calls.at(-1));
+        await solverGate;
+        return response('r3-solver', proposal('candidate', solution, { reasoningReport: report }));
       },
       modelRequestTimeoutMs: 120000,
     });
@@ -300,7 +192,7 @@ test('three explicitly selected providers run two local review rounds, retain or
     const before = (await service.handle('desktop.userTask', { taskId })) as UserTaskView;
     expect(before.state.candidate).not.toBeNull();
     const identity = {
-      protocolVersion: 1,
+      protocolVersion: 1 as const,
       instanceId: randomUUID(),
       dataDirHash: dataDirectoryHash(dataDir),
       ownerEpoch: (await kernel.info()).ownerEpoch,
@@ -339,7 +231,11 @@ test('three explicitly selected providers run two local review rounds, retain or
       args: [resolve('apps/desktop')],
       cwd: resolve('.'),
       env: {
-        ...process.env,
+        ...Object.fromEntries(
+          Object.entries(process.env).filter(
+            (entry): entry is [string, string] => typeof entry[1] === 'string',
+          ),
+        ),
         HORAE_E2E: '1',
         HORAE_DATA_DIR: dataDir,
         HORAE_ELECTRON_USER_DATA: join(directory, 'chromium'),
@@ -419,26 +315,27 @@ test('three explicitly selected providers run two local review rounds, retain or
     heldArtifactHash = before.state.candidate!.artifactHash;
     artifactReadGate = holdArtifactRead();
     await openTaskPanel(page, '证据与验收');
-    await page.getByRole('button', { name: '查看待审阅候选 ↗', exact: true }).click();
+    const currentAnswer = page
+      .getByRole('complementary', { name: '证据与验收', exact: true })
+      .getByRole('button', { name: '查看当前答复 ↗', exact: true });
+    await currentAnswer.click();
     await expect.poll(() => artifactHeld).toBe(true);
-    await expect(
-      page.getByRole('button', { name: '查看待审阅候选 ↗', exact: true }),
-    ).toBeDisabled();
+    await expect(currentAnswer).toBeDisabled();
     await page.getByRole('button', { name: '新建工作区标签', exact: true }).click();
-    releaseArtifactRead!();
+    releaseArtifactRead();
     artifactReadGate = null;
     heldArtifactHash = null;
     await expect(page.getByRole('region', { name: '新标签页工具', exact: true })).toBeVisible();
     await expect(page.getByRole('tab', { name: '保存的公开内容', exact: true })).toHaveCount(0);
     await openTaskPanel(page, '证据与验收');
-    await expect(page.getByRole('button', { name: '查看待审阅候选 ↗', exact: true })).toBeEnabled();
+    await expect(currentAnswer).toBeEnabled();
     await page.getByRole('button', { name: '新建工作区标签', exact: true }).click();
     expect(rootCalls).toBe(1);
     await capture('workarea-launcher-tabs');
     await page.keyboard.press('Escape');
     await expect(page.getByRole('button', { name: '关闭工作面板', exact: true })).toHaveCount(0);
     await openTaskPanel(page, '证据与验收');
-    await page.getByRole('button', { name: '查看待审阅候选 ↗', exact: true }).click();
+    await currentAnswer.click();
     const reader = page.getByRole('complementary', { name: '保存的公开内容', exact: true });
     await expect(reader).toContainText('原科研候选');
     await expect(reader.getByRole('button', { name: '切换文档源码', exact: true })).toHaveAttribute(
@@ -518,6 +415,13 @@ test('three explicitly selected providers run two local review rounds, retain or
     await page.getByRole('button', { name: '添加上下文', exact: true }).click();
     await page.getByRole('menuitem', { name: /深入推理/ }).click();
     const dock = page.getByRole('complementary', { name: '深入推理', exact: true });
+    await expect(page.getByRole('button', { name: '改为普通消息', exact: true })).toBeVisible();
+    if (!(await dock.isVisible()))
+      await page
+        .locator('.reasoning-draft-chip')
+        .getByRole('button', { name: '深入推理', exact: true })
+        .click();
+    await expect(dock).toBeVisible();
     await expect(dock.getByLabel('本次推理执行方式', { exact: true })).toHaveCount(0);
     const stage = (id: string, provider: 'openai' | 'anthropic' | 'google') => ({
       connectionId: id,
@@ -531,7 +435,13 @@ test('three explicitly selected providers run two local review rounds, retain or
         maxOutputTokens: 1000,
       }),
     });
-    await startFixtureReasoning(page, {
+    // Finish the UI draft exercise before starting the historical API request.
+    // Once submitted, the solver must reach its gate without a second UI action.
+    await page.getByRole('button', { name: '改为普通消息', exact: true }).click();
+    await input.fill('');
+    await expect(input).toHaveValue('');
+    expect(calls).toEqual(['openai:r3-root']);
+    const submitted: UserReasoningView = await startFixtureReasoning(page, {
       taskId,
       question,
       maxCalls: 5,
@@ -545,69 +455,73 @@ test('three explicitly selected providers run two local review rounds, retain or
         reason: 'Explicitly exercise the historical sequential review API',
       },
     });
-    await page.getByRole('button', { name: '改为普通消息', exact: true }).click();
-    await input.fill('');
-    await expect.poll(() => stages.length).toBe(2);
-    await expect(page.locator('.reasoning-status-line')).toContainText('定向批判');
-    await expect(page.locator('.reasoning-status-line')).toContainText('第 1/2 轮');
-    await capture('critic-round1');
-    releaseCritic();
+    expect(submitted.unit.executionPlan).toBeUndefined();
+    expect(submitted.unit.executionState).toBeUndefined();
+    const workUnitId = submitted.unit.workUnitId;
+    await expect
+      .poll(() => calls, { timeout: 30_000 })
+      .toEqual(['openai:r3-root', 'openai:r3-solver']);
+    const status = page.locator('.reasoning-status-line');
+    await expect(status).toHaveAttribute('data-pending-report-request', workUnitId);
+    await expect(status).toContainText('正在深入推理');
+    await expect(status).toContainText(question);
+    await expect(status.locator('[data-icon="reasoning"][data-running]')).toBeVisible();
+    const details = dock.getByRole('region', { name: '推理子过程详情', exact: true });
+    await expect(details).toContainText('r3-solver');
+    await expect(details).not.toContainText('定向批判');
+    await capture('solver-running');
+    releaseSolver();
     await service.drain();
-    const list = await page.evaluate(
+    const list: UserReasoningList = await page.evaluate(
       (taskId) => window.horae.listUserReasoning({ taskId }),
       taskId,
     );
     expect(list.total).toBe(1);
-    const workUnitId = list.units[0]!.workUnitId;
-    let unit = await page.evaluate(
-      ({ taskId, workUnitId }) => window.horae.getUserReasoning({ taskId, workUnitId }),
-      { taskId, workUnitId },
-    );
-    expect(stages).toEqual([
-      'openai:SOLVE:1',
-      'anthropic:CRITIQUE:1',
-      'google:SYNTHESIZE:1',
-      'anthropic:CRITIQUE:2',
-      'google:SYNTHESIZE:2',
-    ]);
-    expect(unit.unit.executionState).toMatchObject({ phase: 'COMPLETE', round: 2 });
-    expect(unit.unit.callsAllocated).toBe(5);
-    expect(unit.usage.spent).toBe(5);
-    expect(unit.unit.executionPlan).toMatchObject({
-      solver: {
+    expect(list.units[0]!.workUnitId).toBe(workUnitId);
+    const readUnit = (): Promise<UserReasoningView> =>
+      page.evaluate(
+        ({ taskId, workUnitId }) => window.horae.getUserReasoning({ taskId, workUnitId }),
+        { taskId, workUnitId },
+      );
+    const unit = await readUnit();
+    expect(calls).toEqual(['openai:r3-root', 'openai:r3-solver']);
+    expect(unit.unit).toMatchObject({
+      state: 'RETURNED',
+      origin: 'MANUAL',
+      callsAllocated: 1,
+      waitReason: null,
+      slot: {
         modelBinding: { provider: 'openai', model: 'r3-solver' },
         priceProfile: { unit: 'modelCalls' },
       },
-      critic: {
-        modelBinding: { provider: 'anthropic', model: 'r3-critic' },
-        priceProfile: { unit: 'modelCalls' },
-      },
-      synthesis: {
-        modelBinding: { provider: 'google', model: 'r3-synthesis' },
-        priceProfile: { unit: 'modelCalls' },
-      },
+      checks: [],
     });
-    expect(unit.unit.checks).toEqual([]);
-    expect(unit.unit.executionState!.initialCandidateRef?.artifactHash).not.toBe(
-      unit.unit.candidate?.artifactHash,
+    expect(unit.unit.executionState).toBeUndefined();
+    expect(unit.unit.executionPlan).toBeUndefined();
+    expect(unit.usage).toMatchObject({ spent: 1, reserved: 0, unknown: 0 });
+    expect(unit.handoffs).toEqual([]);
+    expect(unit.adoptions).toEqual([]);
+    const candidate = unit.unit.candidate!;
+    expect(candidate.artifactHash).not.toBe(before.state.candidate!.artifactHash);
+    const originalReport = await page.evaluate(
+      (hash) => window.horae.getArtifact(hash),
+      candidate.reportArtifactHash,
     );
-    const details = page.getByRole('region', { name: '推理子过程详情', exact: true });
-    await expect(details.getByRole('button', { name: '保存人工检查', exact: true })).toBeDisabled();
-    await details.getByRole('button', { name: '查看完整推理候选与报告', exact: true }).click();
-    await expect(details.getByLabel('公开推理报告', { exact: true })).toContainText('RETAIN');
-    await expect(details.getByLabel('公开推理报告', { exact: true })).toContainText('scope-2');
-    await capture('final-candidate');
-    await details.getByLabel('人工检查结论', { exact: true }).selectOption('PASS');
-    await details
-      .getByLabel('检查范围与理由', { exact: true })
-      .fill(
-        '已看完整条件结论、定向批判及 RETAIN 理由；仅确认给定 A 的适用范围，不把模型互评当独立证明。',
-      );
-    await details.getByRole('button', { name: '保存人工检查', exact: true }).click();
+    expect(JSON.parse(originalReport.content)).toEqual(report);
+    await expect(details.getByRole('button', { name: '保存人工检查', exact: true })).toHaveCount(0);
+    const handoff = details.getByRole('button', { name: '交回当前任务', exact: true });
     await details
       .getByLabel('交接说明', { exact: true })
       .fill('将 A 下的条件结论交回原科研主线，保留其余研究义务。');
-    await details.getByRole('button', { name: '交回当前任务', exact: true }).click();
+    await expect(handoff).toBeDisabled();
+    await details.getByRole('button', { name: '查看完整推理候选与报告', exact: true }).click();
+    const publicReport = details.getByLabel('公开推理报告', { exact: true });
+    await expect(publicReport).toContainText(solution);
+    await expect(publicReport).toContainText(report.claims[0]!.text);
+    await expect(publicReport).toContainText(report.assumptions[0]!);
+    await expect(handoff).toBeEnabled();
+    await capture('final-candidate');
+    await handoff.click();
     await details.getByLabel('当前任务如何使用结论', { exact: true }).selectOption('INCLUDE');
     await details
       .getByLabel('使用条件与理由', { exact: true })
@@ -618,12 +532,26 @@ test('three explicitly selected providers run two local review rounds, retain or
     ).toBeVisible();
     await expect(details.getByRole('button', { name: '记录结论处置', exact: true })).toHaveCount(0);
     await capture('adopted');
+    const adopted = await readUnit();
+    expect(adopted.unit.candidate).toEqual(candidate);
+    expect(adopted.unit.checks).toEqual([]);
+    expect(adopted.handoffs).toHaveLength(1);
+    expect(adopted.handoffs[0]).toMatchObject({
+      reportArtifactHash: candidate.reportArtifactHash,
+      candidateArtifactHash: candidate.artifactHash,
+      consumerScopeId: 'root',
+    });
+    expect(adopted.adoptions).toHaveLength(1);
+    expect(adopted.adoptions[0]).toMatchObject({
+      handoffId: adopted.handoffs[0]!.id,
+      decision: 'INCLUDE',
+    });
     const after = await page.evaluate((taskId) => window.horae.getUserTask({ taskId }), taskId);
     expect(after!.state.candidate).toEqual(before.state.candidate);
     expect(after!.root).toEqual(before.root);
     expect(after!.view.task.budgetUnit).toBe('modelCalls');
-    expect(after!.view.budget).toMatchObject({ spent: 6, reserved: 0, unknown: 0 });
-    expect(after!.view.operations).toHaveLength(6);
+    expect(after!.view.budget).toMatchObject({ spent: 2, reserved: 0, unknown: 0 });
+    expect(after!.view.operations).toHaveLength(2);
     expect(after!.view.operations.every((operation) => operation.actualCost === 1)).toBe(true);
     expect(after!.view.task.status).not.toBe('ACCEPTED');
     expect(after!.view.evidence).toEqual([]);
@@ -633,7 +561,10 @@ test('three explicitly selected providers run two local review rounds, retain or
     await expect.poll(() => rootCalls).toBe(2);
     await service.drain();
     const final = await page.evaluate((taskId) => window.horae.getUserTask({ taskId }), taskId);
-    expect(final!.view.budget).toMatchObject({ spent: 7, reserved: 0, unknown: 0 });
+    expect(calls).toEqual(['openai:r3-root', 'openai:r3-solver', 'openai:r3-root']);
+    expect(resumedPrompt).toContain('reasoningHandoffs');
+    expect(resumedPrompt).toContain(candidate.reportArtifactHash);
+    expect(final!.view.budget).toMatchObject({ spent: 3, reserved: 0, unknown: 0 });
     expect(final!.view.task.id).toBe(taskId);
     expect(final!.view.task.mode).toBe('research');
     expect((await page.evaluate(() => window.horae.getSnapshot())).tasks).toHaveLength(1);
@@ -660,8 +591,8 @@ test('three explicitly selected providers run two local review rounds, retain or
     }
     throw error;
   } finally {
-    releaseCritic();
-    releaseArtifactRead?.();
+    releaseSolver();
+    releaseArtifactRead();
     if (application) {
       const closed = application.waitForEvent('close');
       await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close());

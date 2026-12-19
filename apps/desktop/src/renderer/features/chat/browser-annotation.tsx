@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -101,7 +102,7 @@ export function BrowserAnnotation({
         if (!busy) close();
       }}
     >
-      <h2>网页批注</h2>
+      <h2>{t('网页批注')}</h2>
       <p>{url}</p>
       {shot?.image && (
         <div
@@ -125,7 +126,7 @@ export function BrowserAnnotation({
             start.current = null;
           }}
         >
-          <img ref={img} src={shot.image} draggable={false} alt="待批注网页，拖动选择区域" />
+          <img ref={img} src={shot.image} draggable={false} alt={t('待批注网页，拖动选择区域')} />
           <i
             style={{
               left: rect.x * 100 + '%',
@@ -137,9 +138,9 @@ export function BrowserAnnotation({
         </div>
       )}
       <label>
-        批注内容
+        {t('批注内容')}
         <textarea
-          aria-label="批注内容"
+          aria-label={t('批注内容')}
           value={text}
           onChange={(e) => setText(e.target.value)}
           maxLength={4000}
@@ -148,10 +149,10 @@ export function BrowserAnnotation({
       {vision && preference !== 'text' ? (
         <label>
           <input type="checkbox" checked={include} onChange={(e) => setInclude(e.target.checked)} />
-          随消息附上选区
+          {t('随消息附上选区')}
         </label>
       ) : (
-        <p>当前批注仅发送文字。</p>
+        <p>{t('当前批注仅发送文字。')}</p>
       )}
       <p role="alert">{error}</p>
       <div className="browser-controls">
@@ -183,10 +184,10 @@ export function BrowserAnnotation({
             }
           }}
         >
-          加入消息草稿
+          {t('加入消息草稿')}
         </button>
         <button disabled={busy} onClick={close}>
-          取消
+          {t('取消')}
         </button>
       </div>
     </dialog>,

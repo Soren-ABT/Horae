@@ -96,6 +96,7 @@ export const StartUserReasoningInputSchema = z
         z.strictObject({
           kind: z.literal('SINGLE'),
           model: CollaborationModelInputSchema.optional(),
+          returnToConsumer: z.literal(true).optional(),
         }),
         z.strictObject({
           kind: z.literal('SEQUENTIAL_REVIEW'),
@@ -353,13 +354,6 @@ export interface ReasoningAutoAdvisory extends ReasoningAdvisoryFrame {
     | null;
   createdSequence: number;
 }
-export const CheckUserReasoningInputSchema = z.strictObject({
-  ...UnitFence,
-  candidateTurnId: Id,
-  candidateArtifactHash: Hash,
-  status: CheckStatusSchema,
-  reason: Text,
-});
 export const HandoffUserReasoningInputSchema = z.strictObject({
   ...UnitFence,
   consumerTaskId: Id,
@@ -398,6 +392,8 @@ export interface ReasoningCheck {
   assurance: 'human-judgment-not-automated-proof';
 }
 export interface ReasoningWorkUnit extends Omit<ReasoningFrame, 'dialogue'> {
+  /** User explicitly requested a single bounded report and its return to the originating scope. */
+  singlePass?: true;
   dialogue?: BilateralDialogueState;
   /** Published exchanges before a local supplement, for the user-facing transcript only. */
   dialogueInterventions?: DialogueIntervention[];
@@ -551,7 +547,6 @@ export interface UserReasoningView {
     pause: boolean;
     resume: boolean;
     cancel: boolean;
-    check: boolean;
     handoff: boolean;
   };
 }

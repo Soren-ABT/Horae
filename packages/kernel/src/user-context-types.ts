@@ -1,3 +1,4 @@
+import { MAX_MODEL_CONTEXT_TOKENS } from '../../contracts/src/limits.js';
 import { type ProcedureCatalog } from '../../contracts/src/procedures.js';
 import { type ToolSurface } from '../../contracts/src/tool-surface.js';
 import { type SourceRecallPage } from '../../contracts/src/context-recall.js';
@@ -33,7 +34,9 @@ export const USER_CONTEXT_POLICY = 'user-context-v15' as const;
 
 export const DEFAULT_USER_CONTEXT_BYTES = 96 * 1024;
 
-export const MAX_USER_CONTEXT_BYTES = 128 * 1024;
+// Match the catalog's maximum window. Actual requests still reserve output and
+// provider overhead and are metered again after native conversion.
+export const MAX_USER_CONTEXT_BYTES = MAX_MODEL_CONTEXT_TOKENS;
 
 export interface UserContextMessage {
   id: string;
@@ -46,6 +49,12 @@ export interface UserContextMessage {
 }
 
 export interface UserContextSource {
+  adaptiveHistory?: 'native' | 'text';
+  checkDelivery?: boolean;
+  deliveryProgress?: import('./file-checkpoint.js').FileCheckpoint;
+  toolRecovery?: import('./tool-recovery.js').ToolRecovery;
+  deliveryGuide?: { outputTokens: number; smallerEdits: number };
+  personalMemory?: import('../../contracts/src/global-memory.js').GlobalMemoryPacket;
   sessionGoal?: GoalContext;
   taskPlan?: TaskPlanContext;
   toolSurface?: ToolSurface;
@@ -62,6 +71,7 @@ export interface UserContextSource {
     authorizationVersion: number;
     serverIds: string[];
     allowedTools: ('mcp.catalog' | 'mcp.call')[];
+    paperTools?: { arxiv: string[]; openalex: string[] };
   };
   delegation?: { authorizationVersion: number };
   /** Full scope masks are validation input only, never a serialized prompt directory. */
@@ -93,6 +103,7 @@ export interface UserContextSource {
   }>;
   reasoningAutoAdvisory?: UserReasoningAutoAdvisoryContext;
   projectInstructions?: ProjectInstruction[];
+  agentMd?: import('../../contracts/src/agent-md.js').AgentMdSurface;
   skillCatalog?: ProjectSkillCatalog;
   skills?: SkillSurface;
   collaboration?: CollaborationTurn & {
@@ -154,6 +165,7 @@ export interface UserContextSource {
     manifestHash: string;
     baseSnapshotId: string;
     baseManifestHash: string;
+    writeScope?: 'PROJECT_DIRECTORY' | 'WORKING_COPY';
     authorizationVersion: number;
     state: 'ACTIVE' | 'REVOKED';
     sequence: number;
@@ -301,6 +313,7 @@ export interface UserContextManifest {
   navigation: ContextNavigationManifest;
   includedMessageIds: string[];
   omittedMessageIds: string[];
+  omittedUserMessageIds?: string[];
   recalledMessageIds: string[];
   recalledToolRequestIds: string[];
   history: { kind: 'messages' | 'tools' | 'stages'; offset: number } | null;

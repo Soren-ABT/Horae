@@ -11,6 +11,7 @@ const state = {
   ...initial,
   calls: [],
   receipts: [],
+  queueOrder: [],
   hangSubmit: false,
   holdReceiptReads: false,
   holdInboxReads: false,
@@ -20,6 +21,19 @@ globalThis.horaeInputFixture = state;
 const never = () => new Promise(() => {});
 let window;
 const changed = () => window.webContents.send('horae:changed');
+const pendingMessages = () => {
+  const pending = state.receipts.filter((item) => item.status === 'QUEUED');
+  const order = [...state.queueOrder, ...pending.map((item) => item.submissionId)];
+  return pending
+    .sort((a, b) => order.indexOf(a.submissionId) - order.indexOf(b.submissionId))
+    .map(({ submissionId, sequence, messageExcerpt, messageTruncated, attachments }) => ({
+      submissionId,
+      sequence,
+      messageExcerpt,
+      messageTruncated,
+      ...(attachments?.length ? { attachmentCount: attachments.length } : {}),
+    }));
+};
 const navigation = () => ({
   projects: [],
   presets: [],
@@ -77,14 +91,104 @@ const route = async (call) => {
     };
   }
   if (method === 'listConnections') return state.connections;
+  if (method === 'paperCardHeaders')
+    return (state.paperCards ?? [])
+      .filter((c) => c.taskId === args.taskId && args.turnIds.includes(c.turnId))
+      .map((c) => {
+        const groups = new Map();
+        for (const r of Object.values(c.receipts))
+          groups.set(r.label, (groups.get(r.label) ?? 0) + 1);
+        return {
+          id: c.id,
+          taskId: c.taskId,
+          turnId: c.turnId,
+          source: c.source,
+          query: c.query,
+          collections: [...groups],
+        };
+      });
+  if (method === 'paperCards')
+    return (state.paperCards ?? []).filter(
+      (card) =>
+        card.taskId === args.taskId &&
+        (!args.searchId || args.searchId === card.id) &&
+        (!args.turnIds || args.turnIds.includes(card.turnId)),
+    );
+  if (method === 'checkPaper') {
+    const card = state.paperCards.find((c) => c.taskId === args.taskId && c.id === args.searchId);
+    const paper = card.papers[args.ordinal - 1];
+    const check = {
+      checkedAt: new Date().toISOString(),
+      terms: ['循环计算'],
+      inTitle: [],
+      inAbstract: ['循环计算'],
+      sources: [
+        {
+          source: 'arXiv',
+          status: 'original',
+          reason: '原始检索记录',
+          title: paper.title,
+          url: paper.url,
+        },
+        {
+          source: 'DataCite',
+          status: 'same',
+          reason: 'arXiv 编号一致',
+          title: paper.title,
+          url: paper.url,
+        },
+      ],
+    };
+    card.checks = { ...card.checks, [args.ordinal]: check };
+    return check;
+  }
+  if (method === 'savePaper') {
+    const card = state.paperCards.find(
+      (card) => card.taskId === args.taskId && card.id === args.searchId,
+    );
+    const paper = card.papers[args.ordinal - 1];
+    const receipt = {
+      label: '研究项目 / 参考文献',
+      metadata: {
+        collectionId: 'papers-' + '1'.repeat(20) + '-' + '2'.repeat(24),
+        documentId: 'a'.repeat(64),
+        generationHash: 'b'.repeat(64),
+      },
+      pdf: null,
+      pdfState: 'missing',
+      pdfRequestId: 'fixture-pdf',
+    };
+    card.receipts[paper.id] = receipt;
+    state.paperDocument = {
+      id: receipt.metadata.documentId,
+      path: paper.title + '.md',
+      title: paper.title,
+      artifactHash: 'c'.repeat(64),
+      size: 70,
+      mediaType: 'text/markdown',
+      provenance: 'user-imported-text',
+      extractor: 'utf8-identity-v1',
+      collectionId: receipt.metadata.collectionId,
+      collectionLabel: receipt.label,
+      generationHash: receipt.metadata.generationHash,
+      importedAt: card.createdAt,
+    };
+    changed();
+    return receipt;
+  }
   if (method === 'readAssistantPreview') {
+    if (args.release) return null;
+    const cursor = args.afterSequence ?? 0;
+    if (!state.previewChunks || state.previewChunks.length <= cursor)
+      await new Promise((resolve) => setTimeout(resolve, 50));
     const chunks = state.previewChunks;
-    if (!chunks?.length) return null;
+    if (!chunks || chunks.length <= cursor) return null;
     return {
       operationId: 'fixture-preview',
+      fromSequence: cursor,
       nextSequence: chunks.length,
-      text: chunks.slice(args.afterSequence ?? 0).join(''),
-      reset: false,
+      text: chunks.slice(cursor).join(''),
+      reset: !args.operationId,
       truncated: false,
     };
   }
@@ -165,12 +269,38 @@ const route = async (call) => {
   if (method === 'getUserExecutions') return state.executions;
   if (method === 'getExecutionEnvironment')
     throw new Error('Offline renderer fixture: no execution environment');
-  if (method === 'listKnowledgeCollections')
-    return { items: [], total: 0, hasMore: false, nextAfterCollectionId: null };
+  if (method === 'listKnowledgeCollections') {
+    const doc = state.paperDocument;
+    const collections = doc
+      ? [
+          {
+            id: doc.collectionId,
+            label: doc.collectionLabel,
+            generationHash: doc.generationHash,
+            documentCount: 1,
+            createdAt: doc.importedAt,
+          },
+        ]
+      : [];
+    return { collections, total: collections.length, offset: 0, nextOffset: null };
+  }
+  if (method === 'queryKnowledgeLibrary') {
+    const doc = state.paperDocument;
+    const items = doc && (!args.folder || args.folder === 'papers-' + '1'.repeat(20)) ? [doc] : [];
+    return {
+      items,
+      total: items.length,
+      catalogHash: (items.length ? 'b' : 'a').repeat(64),
+      nextCursor: null,
+      searchScope: 'all-registered-document-names-and-sources',
+    };
+  }
   if (method === 'getUserInbox')
     return {
       items: state.holdInboxReads ? [] : state.receipts,
       total: state.holdInboxReads ? 0 : state.receipts.length,
+      revision: state.task.view.task.revision,
+      pending: state.holdInboxReads ? [] : pendingMessages(),
       hasMore: false,
       nextAfterSequence: null,
     };
@@ -184,6 +314,7 @@ const route = async (call) => {
     let receipt = state.receipts.find((item) => item.submissionId === args.submissionId);
     if (!receipt) {
       receipt = {
+        attachments: args.attachments,
         submissionId: args.submissionId,
         taskId: args.taskId,
         sequence: state.receipts.length + 1,
@@ -209,6 +340,21 @@ const route = async (call) => {
     }
     if (state.hangSubmit) return never();
     return { receipt, view: state.task.view };
+  }
+  if (method === 'editUserInboxQueue') {
+    const pending = pendingMessages().map((item) => item.submissionId);
+    if (JSON.stringify(pending) !== JSON.stringify(args.expectedOrder))
+      throw new Error('INBOX_QUEUE_CHANGED');
+    if (args.action.kind === 'REORDER') {
+      state.queueOrder = args.action.order;
+    } else {
+      const receipt = state.receipts.find((item) => item.submissionId === args.action.submissionId);
+      receipt.status = 'REJECTED';
+      receipt.reason = 'USER_REMOVED_FROM_QUEUE';
+    }
+    state.task.view.task.revision++;
+    changed();
+    return { revision: state.task.view.task.revision, pending: pendingMessages() };
   }
   if (method === 'stopUserTask') {
     if (state.staleOnNextStop) {
@@ -252,13 +398,16 @@ app.whenReady().then(async () => {
     width: 1440,
     height: 1000,
     webPreferences: {
+      // Hidden windows may composite as slowly as one frame per second on
+      // Windows. Give drag gestures a real rendering clock, just like paper previews.
+      offscreen: true,
+      backgroundThrottling: false,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
       preload: resolve(bundle, 'preload/index.cjs'),
     },
   });
-  window.webContents.setBackgroundThrottling(false);
   await window.loadFile(resolve(bundle, 'renderer/index.html'));
 });
 app.on('window-all-closed', () => app.quit());

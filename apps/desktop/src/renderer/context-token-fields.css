@@ -1,0 +1,22 @@
+.context-token-fields > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 136px), 1fr));
+  gap: 10px;
+  align-items: end;
+}
+.context-token-fields label {
+  min-width: 0;
+}
+.context-token-fields input {
+  font-variant-numeric: tabular-nums;
+}
+.context-token-fields small {
+  display: block;
+  margin-block-start: 6px;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.55;
+}
+.context-token-fields small[data-invalid] {
+  color: var(--danger);
+}

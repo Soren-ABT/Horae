@@ -3,6 +3,64 @@ import { expect, it } from 'vitest';
 import { openSessionServer } from '../packages/control/src/session-server.js';
 import { openCompanionServer } from '../packages/control/src/companion-server.js';
 import { HoraeClient } from '../packages/sdk/src/index.js';
+import { AssistantPreview } from '../packages/control/src/assistant-preview.js';
+
+it('retains the cursor of a textless tool preparation and sends its next count exactly once', async () => {
+  const active = new AssistantPreview('op', false, true);
+  const cursors: (string | undefined)[] = [];
+  let polls = 0;
+  const server = await openSessionServer(
+    {
+      async request<T>(method: string, raw: unknown) {
+        if (method === 'desktop.readAssistantPreview') {
+          const request = raw as { operationId?: string; afterSequence: number };
+          cursors.push(request.operationId);
+          if (polls === 1 || polls === 3)
+            active.observe(
+              {
+                type: 'tool',
+                id: 'call-' + polls,
+                name: 'workspace.list',
+                arguments: '',
+                complete: false,
+              },
+              polls,
+            );
+          return active.read(request) as T;
+        }
+        if (method !== 'desktop.sessionRunEvents') throw Error(method);
+        return {
+          events: [],
+          cursor: 0,
+          hasMore: false,
+          run: {
+            id: 'run',
+            outcome: ++polls < 5 ? 'RUNNING' : 'DELIVERED',
+            reason: null,
+            maxSteps: 1,
+            stepsAllocated: 1,
+          },
+        } as T;
+      },
+    },
+    { port: 0, token: 'a'.repeat(43) },
+  );
+  try {
+    const client = new HoraeClient({ server: server.url, token: 'a'.repeat(43) });
+    const updates = (
+      await Array.fromAsync(client.events({ sessionId: 'session', runId: 'run' }))
+    ).filter((e) => e.type === 'output.preview');
+    expect(
+      updates.map((e) => [e.fromSequence, e.nextSequence, e.preparingTools, e.text, e.reset]),
+    ).toEqual([
+      [0, 1, 1, '', true],
+      [1, 3, 2, '', false],
+    ]);
+    expect(cursors).toEqual([undefined, 'op', 'op', 'op']);
+  } finally {
+    await server.close();
+  }
+});
 
 it('streams durable run events without reading previews when the subscriber disables them', async () => {
   const token = 'a'.repeat(43);

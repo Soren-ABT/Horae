@@ -1,9 +1,11 @@
+import { t } from './i18n.js';
 import { useCallback, useEffect, useState } from 'react';
 import type {
   UserQuestionView,
   UserTaskView,
 } from '../../../../packages/contracts/src/user-task.js';
 import { Button } from './design/primitives.js';
+import { workspaceAccessQuestion } from './workspace-access.js';
 import './host-exec.css';
 import './question-card.css';
 
@@ -34,8 +36,13 @@ export function QuestionCard({ task }: { task: UserTaskView }) {
     void load();
   }, [load, revision, stopReason]);
 
-  if (!view) return null;
+  if (!view || view.taskId !== taskId || task.run?.reason !== 'NEEDS_INPUT') return null;
   const { question } = view;
+  // An option label supplied by the model cannot grant project access.
+  if (question.options.some((option) => option.id === 'workspace_access'))
+    return workspaceAccessQuestion(task, view) ? (
+      <p className="form-note">{t('请在主对话中核对项目权限。选项本身不会授权。')}</p>
+    ) : null;
 
   const toggle = (id: string) => {
     setAppended(false);
@@ -68,11 +75,11 @@ export function QuestionCard({ task }: { task: UserTaskView }) {
   };
 
   return (
-    <section className="panel-section question-card" aria-label="模型提问">
-      <p className="form-note">模型需要你确认</p>
+    <section className="panel-section question-card" aria-label={t('模型提问')}>
+      <p className="form-note">{t('有个问题需要你确认')}</p>
       <p className="question-prompt">{view.question.prompt}</p>
       {error && <p role="alert">{error}</p>}
-      <div className="question-options" role="group" aria-label="可选答案">
+      <div className="question-options" role="group" aria-label={t('可选答案')}>
         {question.options.map((option) => (
           <button
             key={option.id}
@@ -89,9 +96,9 @@ export function QuestionCard({ task }: { task: UserTaskView }) {
       </div>
       <div className="row-actions">
         <Button variant="primary" onClick={append} busy={busy} disabled={busy || !selected.length}>
-          填入消息
+          {t('填入消息')}
         </Button>
-        {appended ? <span className="form-note">已加入待提交消息，确认后推进。</span> : null}
+        {appended ? <span className="form-note">{t('已填入消息，确认后发送。')}</span> : null}
       </div>
     </section>
   );

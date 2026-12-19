@@ -1,3 +1,4 @@
+import { t, locale } from './i18n.js';
 import { useEffect, useId, useRef, type PointerEvent } from 'react';
 import type {
   ConversationRecord,
@@ -22,7 +23,11 @@ export function useConversationPreview() {
     if (event.pointerType === 'touch' || event.buttons) return;
     const source = event.currentTarget;
     timer.current = window.setTimeout(() => {
-      if (source.matches(':hover')) popup.current?.showPopover({ source });
+      if (
+        source.matches(':hover') &&
+        !source.closest('.conversation-row')?.querySelector('[role="menu"]:popover-open')
+      )
+        popup.current?.showPopover({ source });
     }, 450);
   }
   function leave() {
@@ -54,11 +59,16 @@ export function ConversationPreview({
     >
       <header>
         <strong>{conversation.title}</strong>
-        <time dateTime={conversation.updatedAt}>{relativeTime(conversation.updatedAt)}</time>
+        <time
+          dateTime={conversation.updatedAt}
+          title={new Date(conversation.updatedAt).toLocaleString(locale())}
+        >
+          {relativeTime(conversation.updatedAt)}
+        </time>
       </header>
       <div>
         <Icon name="folder" size={15} />
-        <span>{project?.name ?? '无项目'}</span>
+        <span>{project?.name ?? t('无项目')}</span>
       </div>
       {root && (
         <div>

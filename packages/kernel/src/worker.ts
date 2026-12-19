@@ -17,7 +17,7 @@ import { ExecutionMutations } from './worker-mutations/execution.js';
 import { ReadsRequests } from './worker-endpoints/reads.js';
 import { ResourcesRequests } from './worker-endpoints/resources.js';
 import { SubagentsRequests } from './worker-endpoints/subagents.js';
-import { ModelRequests } from './worker-endpoints/model.js';
+import { ModelRequests, recoverChatRequestFailures } from './worker-endpoints/model.js';
 import { ContextRequests } from './worker-endpoints/context.js';
 import { LearningRequests } from './worker-endpoints/learning.js';
 import { EvaluationRequests } from './worker-endpoints/evaluation.js';
@@ -37,6 +37,9 @@ import { McpRequests } from './worker-endpoints/mcp.js';
 import { McpAppAuthority } from './mcp-app-authority.js';
 import { ExtensionAuthority } from './extensions.js';
 import { SkillAuthority } from './skills.js';
+import { manageAgentMd } from './agent-md-library.js';
+import { manageGlobalMemory } from './global-memory.js';
+import { readContextSummary } from './context-summary.js';
 import { ExperienceReview } from './experience-review.js';
 import { LifecycleHooks } from './lifecycle-hooks.js';
 import { extensionTools } from './extension-tools.js';
@@ -59,6 +62,7 @@ import { WorkflowRecords } from './workflow-records.js';
 import { WorkflowAuthority } from './workflow-authority.js';
 import { WorkflowExecution } from './workflow-execution.js';
 import { McpRegistry } from './mcp-registry.js';
+import { PaperLibrary } from './paper-library.js';
 import { McpTaskGrants } from './mcp-task-grants.js';
 import { WebSearchAuthority } from './web-search-state.js';
 import { ScheduledRequests } from './worker-endpoints/scheduled.js';
@@ -216,10 +220,10 @@ const mutations: Record<ControlMutationKind, ControlMutationHandler> = {
       userSubmitMessage: engine.userSubmitMessage.bind(engine),
       userStop: engine.userStop.bind(engine),
       userInboxResume: engine.userInboxResume.bind(engine),
+      userInboxEditQueue: engine.userInboxEditQueue.bind(engine),
       userAppend: engine.userAppend.bind(engine),
       userPause: engine.userPause.bind(engine),
       userResume: engine.userResume.bind(engine),
-      userReview: engine.userReview.bind(engine),
       userGet: engine.userGet.bind(engine),
       view: engine.view.bind(engine),
     },
@@ -275,8 +279,6 @@ const mutations: Record<ControlMutationKind, ControlMutationHandler> = {
   }),
   ...bindWorkerMutations(CollaborationMutations, {
     engine: {
-      userCollaborationConfigure: engine.userCollaborationConfigure.bind(engine),
-      userCollaborationDisable: engine.userCollaborationDisable.bind(engine),
       userClusterConfigure: engine.userClusterConfigure.bind(engine),
       userClusterDisable: engine.userClusterDisable.bind(engine),
       userClusterAction: engine.userClusterAction.bind(engine),
@@ -293,7 +295,6 @@ const mutations: Record<ControlMutationKind, ControlMutationHandler> = {
     engine: {
       userReasoningStart: engine.userReasoningStart.bind(engine),
       userReasoningControl: engine.userReasoningControl.bind(engine),
-      userReasoningCheck: engine.userReasoningCheck.bind(engine),
       userReasoningHandoff: engine.userReasoningHandoff.bind(engine),
       userReasoningAdopt: engine.userReasoningAdopt.bind(engine),
       userReasoningPolicyConfigure: engine.userReasoningPolicyConfigure.bind(engine),
@@ -443,6 +444,7 @@ const endpoints: Record<WorkerRequestKind, WorkerEndpoint> = {
       acquire: resourceQuota.acquire.bind(resourceQuota),
       settleExternal: resourceQuota.settleExternal.bind(resourceQuota),
       cooldown: resourceQuota.cooldown.bind(resourceQuota),
+      retry: resourceQuota.retry.bind(resourceQuota),
     },
     controlReceipt,
   }),
@@ -589,6 +591,7 @@ const endpoints: Record<WorkerRequestKind, WorkerEndpoint> = {
   ...bindWorkerEndpoints(PermissionRequests, {
     engine: {
       userPermissionGet: engine.userPermissionGet.bind(engine),
+      userApprovalEditPreview: engine.userApprovalEditPreview.bind(engine),
       userApprovalList: engine.userApprovalList.bind(engine),
     },
   }),
@@ -621,10 +624,14 @@ const endpoints: Record<WorkerRequestKind, WorkerEndpoint> = {
   }),
   ...bindWorkerEndpoints(McpRequests, {
     mcp: new McpRegistry(store, owner),
+    papers: new PaperLibrary(store, artifacts, owner),
     grants: new McpTaskGrants(store, owner, (id) => engine.view(id).task),
     apps: new McpAppAuthority(store, owner, (id) => engine.view(id).task),
   }),
   ...bindWorkerEndpoints(ExtensionRequests, {
+    globalMemory: raw => approvalWrite(() => manageGlobalMemory(store, artifacts, raw)),
+    contextSummary: raw => readContextSummary(store, artifacts, raw),
+    agentMd: raw => manageAgentMd(store,artifacts,raw),
     extensions: new ExtensionAuthority(store, artifacts, owner),
     skills: new SkillAuthority(store, artifacts, owner, (id) => engine.view(id).task),
     experienceReview: new ExperienceReview(store, artifacts, (id) => engine.view(id).task),
@@ -717,7 +724,7 @@ const endpoints: Record<WorkerRequestKind, WorkerEndpoint> = {
     return true;
   },
 };
-let queue = Promise.resolve();
+let queue = recoverChatRequestFailures(store, endpoints['model.result']);
 let nextYield = performance.now() + 25;
 port.on('message', (message: { id: string; kind: string; payload?: unknown }) => {
   queue = queue.then(async () => {

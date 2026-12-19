@@ -8,6 +8,7 @@ export const ModelParametersSchema = z.strictObject({
   thinking: z.enum(['enabled', 'disabled', 'adaptive']).optional(),
   thinkingBudgetTokens: z.number().int().min(1024).max(1_000_000).optional(),
   reasoningEffort: z.enum(['minimal', 'low', 'medium', 'high', 'xhigh', 'max']).optional(),
+  requestReasoningSummary: z.boolean().optional(),
 });
 export type ModelParameters = z.infer<typeof ModelParametersSchema>;
 
@@ -25,6 +26,8 @@ export function modelParameterIssue(
   parameters: ModelParameters | undefined,
 ): string | null {
   const value = parameters ?? {};
+  if (provider !== 'openai' && value.requestReasoningSummary !== undefined)
+    return 'Reasoning summary requests require OpenAI Responses.';
   if (provider === 'openai') {
     if (value.topK !== undefined) return 'OpenAI Responses does not support Top-K.';
     if (value.thinking !== undefined || value.thinkingBudgetTokens !== undefined)

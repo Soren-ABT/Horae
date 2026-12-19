@@ -16,7 +16,7 @@ import {
   type WorkspaceToolResult,
 } from '../../contracts/src/workspace.js';
 import type { ArtifactStore } from '../../storage/src/index.js';
-import { workspaceToolBounds } from '../../workspaces/src/index.js';
+import { editedContent, workspaceToolBounds } from '../../workspaces/src/index.js';
 import type { z } from 'zod';
 
 export type SnapshotToolReceipt = Extract<
@@ -75,6 +75,7 @@ export class SnapshotToolProofs {
       );
     if (
       bytes.length > 32768 ||
+      (result.payload.kind === 'error' && result.payload.userFeedback !== undefined) ||
       result.snapshotId !== request.snapshotId ||
       result.manifestHash !== request.manifestHash ||
       (request.workspaceId &&
@@ -122,11 +123,39 @@ export class SnapshotToolProofs {
     if (result.payload.kind === 'read') {
       if (
         (request.call.name !== 'project.read' && request.call.name !== 'workspace.read') ||
+        result.status !== 'OK' ||
         result.payload.path !== request.call.arguments.path ||
         result.payload.offsetBytes !== request.call.arguments.offsetBytes ||
         result.payload.bytesRead > request.call.arguments.maxBytes
       )
         fail('INVALID_TOOL_RECEIPT', 'Read result differs from its request');
+      const { path, offsetBytes, bytesRead, text } = result.payload;
+      const entry = entries.get(path);
+      if (!entry) fail('INVALID_TOOL_SOURCE', 'Read target is absent from the snapshot');
+      const [ref] = result.sourceRefs;
+      const end = offsetBytes + bytesRead;
+      const truncated = end < entry.size;
+      const warmScan = Math.min(entry.size - offsetBytes, request.call.arguments.maxBytes + 1);
+      if (
+        !ref ||
+        result.sourceRefs.length !== 1 ||
+        ref.path !== path ||
+        ref.offsetBytes !== offsetBytes ||
+        ref.lengthBytes !== bytesRead ||
+        Buffer.byteLength(text) !== bytesRead ||
+        end > entry.size ||
+        result.truncated !== truncated ||
+        (truncated && !bytesRead) ||
+        result.nextOffsetBytes !== (truncated ? end : null) ||
+        (result.scannedBytes !== entry.size &&
+          (!offsetBytes || result.scannedBytes !== warmScan)) ||
+        (bytesRead === entry.size &&
+          createHash('sha256').update(text).digest('hex') !== entry.artifactHash)
+      )
+        fail(
+          'INVALID_TOOL_RECEIPT',
+          'Read source, cursor or byte accounting differs from the snapshot',
+        );
     } else if (result.payload.kind === 'list') {
       if (
         (request.call.name !== 'project.list' && request.call.name !== 'workspace.list') ||
@@ -199,20 +228,20 @@ export class SnapshotToolProofs {
       )
         fail('INVALID_TOOL_RECEIPT', 'Edit child changes differ from the released paths');
       let written = 0;
+      let scanned = 0;
       for (const edit of editCall.arguments.edits) {
         if ((entries.get(edit.path)?.artifactHash ?? null) !== edit.expectedHash)
           fail('INVALID_TOOL_RECEIPT', 'Edit precondition mismatch');
-        let expected: string | null = null;
-        if (edit.op === 'write' || edit.op === 'create') expected = edit.content;
-        else if (edit.op === 'replace') {
-          const before = this.artifacts.read(edit.expectedHash).toString('utf8'),
-            at = before.indexOf(edit.oldText);
-          if (at < 0 || before.indexOf(edit.oldText, at + 1) >= 0)
-            fail('INVALID_TOOL_RECEIPT', 'Replacement is not unique');
-          expected = before.slice(0, at) + edit.newText + before.slice(at + edit.oldText.length);
-        }
+        const original = edit.expectedHash ? this.artifacts.read(edit.expectedHash) : undefined;
+        if (original && original.length !== entries.get(edit.path)?.size)
+          fail('INVALID_TOOL_RECEIPT', 'Original file size differs');
+        scanned += original?.length ?? 0;
+        const candidate = editedContent(edit, original);
+        if (!candidate.matched) fail('INVALID_TOOL_RECEIPT', 'Replacement is not unique');
         const expectedHash =
-          expected === null ? null : createHash('sha256').update(expected).digest('hex');
+          candidate.bytes === null
+            ? null
+            : createHash('sha256').update(candidate.bytes).digest('hex');
         if ((nextEntries.get(edit.path)?.artifactHash ?? null) !== expectedHash)
           fail('INVALID_TOOL_RECEIPT', 'Changed file does not match requested edit');
         if (expectedHash) {
@@ -224,6 +253,8 @@ export class SnapshotToolProofs {
       }
       if (written !== result.payload.writtenBytes || written > bounds.maxWrittenBytes)
         fail('INVALID_TOOL_RECEIPT', 'Written bytes differ from the immutable child');
+      if (scanned !== result.scannedBytes)
+        fail('INVALID_TOOL_RECEIPT', 'Scanned bytes differ from the original files');
     } else if (request.call.name === 'workspace.edit' && result.status === 'OK')
       fail('INVALID_TOOL_RECEIPT', 'Successful edit requires a child revision');
     return nextRevision;

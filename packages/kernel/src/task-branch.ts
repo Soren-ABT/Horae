@@ -14,6 +14,7 @@ import { ApprovalAuthority } from './approval-state.js';
 import { TaskAttachmentAuthority } from './attachment-state.js';
 import type { Engine } from './engine.js';
 
+import { HistoricalToolOutcome } from './historical-tool-outcome.js';
 export const READONLY_BRANCH_CAPABILITIES = [
   'model.generate',
   'project.list',
@@ -154,8 +155,11 @@ export function createReadOnlyBranch(
       entry.target.kind === 'MESSAGE' ? [[entry.target.messageId, entry] as const] : [],
     ),
   );
+  const history = new HistoricalToolOutcome(store, artifacts, input.parent.id);
   for (const message of messages) {
-    artifacts.read(message.artifactHash);
+    const replacement = history.message(message);
+    const artifactHash = replacement ? artifacts.put(replacement).hash : message.artifactHash;
+    if (!replacement) artifacts.read(artifactHash);
     const copied: UserMessageRecord = {
       id: randomUUID(),
       taskId: child.id,
@@ -163,7 +167,7 @@ export function createReadOnlyBranch(
       role: message.role,
       inputVersion: child.inputVersion,
       contractVersion: child.contractVersion,
-      artifactHash: message.artifactHash,
+      artifactHash,
       operationId: null,
       turnId: null,
       kind: message.role === 'user' ? 'supplement' : 'answer',

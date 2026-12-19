@@ -20,3 +20,17 @@ export function contextManagerInstructions() {
     text: files.map((file) => `# ${file.name}\n${file.content}`).join('\n\n'),
   };
 }
+
+/** Older policy bundles can carry additional mandatory files; only the four known job guides are routed. */
+export function managerJobGuides(
+  files: Array<{name:string;content:string}>,
+  job: {retrieval:boolean; memory:boolean; compaction:boolean; maintenance:boolean},
+) {
+  return files.filter(({name}) => {
+    if (name === 'context-selection.md') return !job.maintenance;
+    if (name === 'retrieval.md') return job.retrieval;
+    if (name === 'memory.md') return job.memory;
+    if (name === 'compaction.md') return job.compaction;
+    return true;
+  });
+}

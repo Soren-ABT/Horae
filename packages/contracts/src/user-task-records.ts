@@ -178,7 +178,25 @@ export interface UserTaskState {
   repeatedProposals: number;
 }
 
+export type ChatModelAvailability =
+  | 'AVAILABLE'
+  | 'CONNECTION_REMOVED'
+  | 'MODEL_REMOVED'
+  | 'API_DISABLED'
+  | 'MODEL_DISABLED'
+  | 'CONNECTION_CHANGED'
+  | 'CREDENTIAL_MISSING';
+
 export interface UserTaskView {
+  /** Explicitly enabled in a previous Metis stage. Preserve its existing review obligations. */
+  priorResearchPolicy?: true;
+  /** Actual paper tool calls in the visible transcript, including older stages. */
+  paperSearchTurnIds?: string[];
+  modelAvailability?: { primary: ChatModelAvailability; reviewer?: ChatModelAvailability };
+  forkModel?: Pick<
+    import('./model-resources.js').ResourceBindingReference,
+    'modelEntryId' | 'modelRevision' | 'apiConnectionId' | 'apiRevision'
+  >;
   paymentRequired?: true;
   coordination?: CoordinationView;
   runtime?: import('./runtime.js').RuntimeProjection | null;
@@ -194,9 +212,17 @@ export interface UserTaskView {
   messages: Array<
     UserMessageRecord & {
       /** The manual request whose verified report produced this exact public reply. */
-      reportRequest?: { workUnitId: string; question: string; reportArtifactHash: string };
+      reportRequest?: {
+        workUnitId: string;
+        question: string;
+        reportArtifactHash: string;
+        numericUnconfirmed?: true;
+      };
       /** Latest completed AUTO run with one root turn and no bilateral work unit. */
       directDialogueReply?: true;
+      /** Optional public summary for this operation, outside the message body. */
+      reasoningSummary?: string;
+      reasoningSummaryTruncated?: true;
       reasoningRequestActivity?:
         | { admitted: false }
         | {
@@ -207,6 +233,7 @@ export interface UserTaskView {
             hasReport: boolean;
           };
       excerpt: string;
+      failure?: import('./model-execution.js').ModelFailure;
       truncated: boolean;
       historical: boolean;
       modelSource: Pick<RealModelBinding, 'provider' | 'model' | 'revision'> | null;
@@ -241,7 +268,7 @@ export interface UserTaskView {
   totalTools: number;
   toolBudget: UserToolBudget;
   allowedActions: {
-    configureCollaboration: boolean;
+    configureCluster: boolean;
     migrate: boolean;
     append: boolean;
     start: boolean;

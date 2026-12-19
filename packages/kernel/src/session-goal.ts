@@ -24,7 +24,7 @@ export class GoalAuthority {
   constructor(
     private readonly store: Store,
     private readonly write: <T>(action: () => T) => T,
-    private readonly tasks: OrchestrationTasks,
+    private readonly tasks: OrchestrationTasks & { userStop(input: unknown): unknown },
   ) {}
 
   private state(taskId: string) {
@@ -65,7 +65,23 @@ export class GoalAuthority {
       if (input.action === 'set') return this.set(task, run ?? null, current, input);
       if (!current) fail('GOAL_NOT_FOUND');
       if (current.state === 'COMPLETE') fail('GOAL_ALREADY_COMPLETE');
+      if (current.state === 'CANCELLED') fail('GOAL_CANCELLED');
       const ref = { taskId: task.id, expectedRevision: task.revision };
+      if (input.action === 'cancel') {
+        if (
+          run &&
+          run.id === current.managedRunId &&
+          run.state !== 'STOPPED' &&
+          !['CANCELLED', 'ACCEPTED'].includes(task.status)
+        )
+          this.tasks.userStop({
+            ...ref,
+            expectedRunId: run.id,
+            expectedOwnerEpoch: task.ownerEpoch,
+            action: 'INTERRUPT',
+          });
+        return setGoalState(this.store, current, 'CANCELLED', 'USER_CANCELLED');
+      }
       if (input.action === 'resume') {
         if (current.tokenBudget !== null && current.tokensUsed >= current.tokenBudget)
           fail('GOAL_TOKEN_BUDGET_EXHAUSTED');
@@ -96,7 +112,7 @@ export class GoalAuthority {
     if (['CANCELLED', 'ACCEPTED'].includes(task.status)) fail('TASK_STOPPED');
     const now = new Date().toISOString();
     const goal: SessionGoal =
-      current && current.state !== 'COMPLETE'
+      current && current.state !== 'COMPLETE' && current.state !== 'CANCELLED'
         ? current
         : {
             id: randomUUID(),

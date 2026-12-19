@@ -74,7 +74,7 @@ describe('compact composer attachment rendering', () => {
         ],
       }),
     );
-    expect(html).toContain('文件清单已冻结');
+    expect(html).not.toContain('待核对');
     expect(html).toContain('aria-label="已冻结附件"');
     expect(html).not.toContain('aria-label="草稿附件"');
   });

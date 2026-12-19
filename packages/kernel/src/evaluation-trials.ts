@@ -1,4 +1,9 @@
 import { findTaskRun } from './task-run-record.js';
+import { requireTrialManual, trialExposure } from './evaluation-agent-md.js';
+import type {
+  EvaluationManual,
+  EvaluationExposure,
+} from '../../contracts/src/evaluation-agent-md.js';
 import { workUserWaits } from './work-timing-events.js';
 import { executionRoleFacts } from './role-calibration.js';
 import { assertEvaluationCanIssue } from './evaluation-budget.js';
@@ -30,6 +35,7 @@ import { trialProcedureCounts } from '../../storage/src/evaluation-records.js';
 export { EvaluationGraderSchema } from './evaluation-grading.js';
 
 export interface EvaluationTrial {
+  agentMd?: EvaluationManual;
   treatmentHash?: string;
   cloneHash?: string;
   version?: 3;
@@ -85,6 +91,7 @@ export interface EvaluationTrialReceipt {
   executionJobs: string[];
   burden?: { userInterventions: number; userWaits: ReturnType<typeof workUserWaits> };
   diagnostics?: {
+    agentMd?: EvaluationExposure[];
     costUnit: string;
     costsByRole: Record<string, number>;
     nativeTokens: Record<string, string>;
@@ -219,6 +226,7 @@ export class EvaluationTrialAuthority {
     input: Omit<
       EvaluationTrial,
       | 'architecture'
+      | 'agentMd'
       | 'resourcesHash'
       | 'initialStateHash'
       | 'startedAt'
@@ -230,6 +238,8 @@ export class EvaluationTrialAuthority {
     >,
     pack: EvaluationPack,
   ) {
+    if ('agentMd' in input)
+      throw new HoraeError('EVAL_MANUAL_CHANGED', 'AgentMD is assigned only by the frozen pack');
     const previous = this.store.getRecord<EvaluationTrial>('evaluation-trial', input.id);
     if (previous) {
       if (
@@ -271,8 +281,10 @@ export class EvaluationTrialAuthority {
       pack.delegation?.armBindings.find((a) => a.policyHash === input.policyHash) ??
       pack.baselineRecipes?.find((a) => a.policyHash === input.policyHash);
     const state = this.store.getRecord<UserTaskState>('user-state', input.taskId);
+    const agentMd = arm && 'agentMd' in arm ? arm.agentMd : undefined;
     if (
       !task ||
+      (agentMd && task.mode !== c?.agentMdMode) ||
       !run ||
       run.taskId !== task.id ||
       state?.runId !== run.id ||
@@ -314,6 +326,7 @@ export class EvaluationTrialAuthority {
         'EVAL_TREATMENT_MISMATCH',
         'Freeze the exact checkpoint treatment before binding this arm',
       );
+    if (agentMd) requireTrialManual(this.store, task.id, run.id, agentMd);
     const prefix = new Set(input.checkpointHash ? clone!.prefix.operationIds : []);
     if (
       this.store
@@ -353,6 +366,7 @@ export class EvaluationTrialAuthority {
     });
     const trial: EvaluationTrial = {
       ...input,
+      ...(agentMd ? { agentMd } : {}),
       ...(input.checkpointHash && clone?.treatmentHash
         ? { treatmentHash: clone.treatmentHash, cloneHash: clone.cloneHash }
         : {}),
@@ -639,6 +653,7 @@ export class EvaluationTrialAuthority {
           }
         : {}),
       diagnostics: {
+        ...trialExposure(this.store, this.artifacts, trial, models),
         costUnit: task.budgetUnit ?? 'UNKNOWN',
         costsByRole,
         nativeTokens: Object.fromEntries(

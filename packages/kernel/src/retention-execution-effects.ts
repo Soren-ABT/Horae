@@ -11,7 +11,11 @@ import { HostExecGrantSchema } from '../../contracts/src/host-exec-grant.js';
 import { BackgroundJobRecordSchema } from '../../contracts/src/background-job.js';
 import { NetGrantSchema, NetFetchRecordSchema } from '../../contracts/src/net.js';
 import { WebSearchProfileSchema } from '../../contracts/src/web-search.js';
-import { ManagedMcpServerSchema, McpTaskGrantSchema } from '../../contracts/src/mcp-registry.js';
+import {
+  ManagedMcpServerSchema,
+  McpModeDefaultsSchema,
+  McpTaskGrantSchema,
+} from '../../contracts/src/mcp-registry.js';
 import {
   PluginCatalogRecordSchema,
   PluginInstallRecordSchema,
@@ -395,6 +399,9 @@ export function effectsRecordRetentionPolicy(kind: string, _id: string, raw: unk
       return result();
     case 'managed-mcp-grant':
       McpTaskGrantSchema.parse(raw);
+      return result();
+    case 'managed-mcp-defaults':
+      McpModeDefaultsSchema.parse(raw);
       return result();
     case 'net-fetch': {
       const value = NetFetchRecordSchema.parse(raw);

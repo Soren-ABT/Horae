@@ -1,6 +1,8 @@
+import { t } from '../../i18n.js';
 import type { DesktopSnapshot } from '../../../shared/types.js';
 import { statusLabels } from '../../presentation.js';
-import { SettingsCard, SettingsPage, SettingsRow, SettingsSection } from '../../ui/index.js';
+import { SettingsPage, SettingsSection } from '../../ui/index.js';
+import './metrics.css';
 
 function countCalls(
   operations: { capability: string; status: string }[],
@@ -12,70 +14,71 @@ function countCalls(
 }
 
 export function UsageSettings({ snapshot }: { snapshot: DesktopSnapshot | null }) {
-  const tasks = snapshot?.tasks ?? [];
-  const running = tasks.filter((view) => view.task.status === 'RUNNING').length;
-  const finished = tasks.filter((view) => view.task.status === 'ACCEPTED').length;
-  const completedCalls = tasks.reduce(
-    (total, view) => total + countCalls(view.operations, ['SUCCEEDED', 'FAILED']),
-    0,
-  );
-  const pendingCalls = tasks.reduce(
-    (total, view) => total + countCalls(view.operations, ['DISPATCHED', 'UNKNOWN']),
-    0,
-  );
+  if (!snapshot)
+    return (
+      <SettingsPage title={t('使用情况')}>
+        <p role="status">{t('正在读取任务记录…')}</p>
+      </SettingsPage>
+    );
+  const rows = snapshot.tasks.map(({ task, operations }) => ({
+    task,
+    completed: countCalls(operations, ['SUCCEEDED', 'FAILED']),
+    pending: countCalls(operations, ['DISPATCHED', 'UNKNOWN']),
+  }));
+  const completed = rows.reduce((sum, row) => sum + row.completed, 0);
+  const pending = rows.reduce((sum, row) => sum + row.pending, 0);
+  const running = rows.filter(({ task }) => task.status === 'RUNNING').length;
+  const finished = rows.filter(({ task }) => task.status === 'ACCEPTED').length;
   return (
-    <SettingsPage title="使用情况" description="本机任务与模型调用的统计，全部来自当前工作区快照。">
-      <SettingsSection title="概览">
-        <SettingsCard>
-          <SettingsRow
-            label="任务总数"
-            description="当前工作区已保存的任务。"
-            control={<span className="st-value">{tasks.length}</span>}
-          />
-          <SettingsRow label="运行中" control={<span className="st-value">{running}</span>} />
-          <SettingsRow
-            label="已完成"
-            description="被接受或正常结束的任务。"
-            control={<span className="st-value">{finished}</span>}
-          />
-          <SettingsRow
-            label="模型调用"
-            description="已完成的生成调用 / 仍在等待结果。"
-            control={<span className="st-value">{completedCalls + ' / ' + pendingCalls}</span>}
-          />
-        </SettingsCard>
-      </SettingsSection>
-      <SettingsSection title="按任务">
-        <SettingsCard>
-          {tasks.length === 0 ? (
-            <SettingsRow
-              label="还没有任务记录"
-              description="发起第一个任务后，这里会显示调用统计。"
-              control={null}
-            />
-          ) : (
-            <table className="st-table">
-              <thead>
-                <tr>
-                  <th>任务</th>
-                  <th>状态</th>
-                  <th>已完成调用</th>
-                  <th>待确认调用</th>
+    <SettingsPage
+      className="st-usage"
+      title={t('使用情况')}
+      description={t('统计当前工作区的任务和模型调用。')}
+    >
+      <dl className="st-usage-summary" aria-label={t('概览')}>
+        <div>
+          <dt>{t('任务总数')}</dt>
+          <dd>{rows.length}</dd>
+          <dd>
+            {t('运行中')} {running} {t('· 已完成')} {finished}
+          </dd>
+        </div>
+        <div>
+          <dt>{t('已结束调用')}</dt>
+          <dd>{completed}</dd>
+          <dd>{t('包括成功和失败的调用')}</dd>
+        </div>
+        <div>
+          <dt>{t('待确认调用')}</dt>
+          <dd>{pending}</dd>
+          <dd>{t('等待结果或状态未知')}</dd>
+        </div>
+      </dl>
+      <SettingsSection title={t('按任务查看')}>
+        {rows.length === 0 ? (
+          <p className="st-section-desc">{t('开始第一个任务后，这里会显示调用记录。')}</p>
+        ) : (
+          <table className="st-table" aria-label={t('按任务统计模型调用')}>
+            <thead>
+              <tr>
+                <th scope="col">{t('任务')}</th>
+                <th scope="col">{t('状态')}</th>
+                <th scope="col">{t('已结束')}</th>
+                <th scope="col">{t('待确认')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(({ task, completed, pending }) => (
+                <tr key={task.id}>
+                  <th scope="row">{task.title}</th>
+                  <td>{t(statusLabels[task.status] ?? task.status)}</td>
+                  <td>{completed}</td>
+                  <td>{pending}</td>
                 </tr>
-              </thead>
-              <tbody>
-                {tasks.map((view) => (
-                  <tr key={view.task.id}>
-                    <td>{view.task.title}</td>
-                    <td>{statusLabels[view.task.status] ?? view.task.status}</td>
-                    <td>{countCalls(view.operations, ['SUCCEEDED', 'FAILED'])}</td>
-                    <td>{countCalls(view.operations, ['DISPATCHED', 'UNKNOWN'])}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </SettingsCard>
+              ))}
+            </tbody>
+          </table>
+        )}
       </SettingsSection>
     </SettingsPage>
   );

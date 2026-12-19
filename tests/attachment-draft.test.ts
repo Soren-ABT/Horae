@@ -181,7 +181,7 @@ describe('attachment draft and frozen request ownership', () => {
     ).toContain('未能保存');
     expect(local.data.get('horae.attachment-draft.v1:welcome')).toBe(before);
   });
-  it('keeps partial failures selected until explicit removal and never sends a pending/changed manifest', () => {
+  it('sends prepared files, keeps failed files in the draft, and rejects a changed manifest', () => {
     const ready = job(true),
       entries = [
         {
@@ -190,7 +190,16 @@ describe('attachment draft and frozen request ownership', () => {
           selectedItemIds: ['file-1', 'failed-2'],
         },
       ];
-    expect(attachmentSelections(entries, { 'attachment-1': ready }).error).toContain('移除');
+    const resolved = attachmentSelections(entries, { 'attachment-1': ready });
+    expect(resolved).toEqual({ selections: [selection], error: '', unsent: 1 });
+    expect(withoutSubmittedAttachments(entries, resolved.selections)).toMatchObject([
+      { selectedItemIds: ['failed-2'] },
+    ]);
+    expect(
+      attachmentSelections(withoutSubmittedAttachments(entries, resolved.selections), {
+        'attachment-1': ready,
+      }),
+    ).toEqual({ selections: [], error: '', unsent: 1 });
     expect(
       attachmentSelections(entriesFromSelections([selection]), { 'attachment-1': ready }),
     ).toEqual({ selections: [selection], error: '' });

@@ -1,0 +1,429 @@
+{
+  "evidence": "SCRIPTED_OFFLINE_ONLY",
+  "model": "offline-main",
+  "optionalWorkerModel": "offline-worker",
+  "planned": 16,
+  "maxCalls": 192,
+  "budgetPerArm": {
+    "calls": 12,
+    "elapsedMs": 120000,
+    "maxOutputTokens": 2048
+  },
+  "cardsHash": "4f71bcb00fa5b6e088b818f81fbecf624fea145eb8eeeca6c2d62c776fe4c7f5",
+  "buildHash": "2d22406efdd8506464f55510d3dcd5075eb168bee9902e0c2b0de80fed300cfe",
+  "packHash": "e569e963a825cf316b9ec1724f5d8dda17b1074d1a8eadf604b794a57c09a6c8",
+  "externalRequests": 0,
+  "sdkRequests": 80,
+  "protocolVerified": true,
+  "primaryPolicy": "CURRENT",
+  "comparisons": {
+    "CURRENT": {
+      "SINGLE": {
+        "planned": 4,
+        "passed": 4,
+        "passRate": 1,
+        "delegated": 0,
+        "recordedModelCalls": 8,
+        "recordedWorkerCalls": 0,
+        "recordedElapsedMs": 1135
+      },
+      "ULTRA": {
+        "planned": 4,
+        "passed": 4,
+        "passRate": 1,
+        "delegated": 4,
+        "recordedModelCalls": 32,
+        "recordedWorkerCalls": 8,
+        "recordedElapsedMs": 6239
+      },
+      "ultraWins": 0,
+      "ultraLosses": 0,
+      "ties": 4,
+      "unresolved": 0,
+      "ultraMinusSingle": 0,
+      "pairs": [
+        {
+          "card": "parallel-totals",
+          "split": "DEVELOPMENT",
+          "delta": 0
+        },
+        {
+          "card": "ordered-balance",
+          "split": "DEVELOPMENT",
+          "delta": 0
+        },
+        {
+          "card": "unique-orders",
+          "split": "CONFIRMATION",
+          "delta": 0
+        },
+        {
+          "card": "independent-joins",
+          "split": "CONFIRMATION",
+          "delta": 0
+        }
+      ]
+    },
+    "CONDITIONAL_RULES": {
+      "SINGLE": {
+        "planned": 4,
+        "passed": 4,
+        "passRate": 1,
+        "delegated": 0,
+        "recordedModelCalls": 8,
+        "recordedWorkerCalls": 0,
+        "recordedElapsedMs": 998
+      },
+      "ULTRA": {
+        "planned": 4,
+        "passed": 4,
+        "passRate": 1,
+        "delegated": 4,
+        "recordedModelCalls": 32,
+        "recordedWorkerCalls": 8,
+        "recordedElapsedMs": 6324
+      },
+      "ultraWins": 0,
+      "ultraLosses": 0,
+      "ties": 4,
+      "unresolved": 0,
+      "ultraMinusSingle": 0,
+      "pairs": [
+        {
+          "card": "parallel-totals",
+          "split": "DEVELOPMENT",
+          "delta": 0
+        },
+        {
+          "card": "ordered-balance",
+          "split": "DEVELOPMENT",
+          "delta": 0
+        },
+        {
+          "card": "unique-orders",
+          "split": "CONFIRMATION",
+          "delta": 0
+        },
+        {
+          "card": "independent-joins",
+          "split": "CONFIRMATION",
+          "delta": 0
+        }
+      ]
+    }
+  },
+  "rows": [
+    {
+      "card": "parallel-totals",
+      "split": "DEVELOPMENT",
+      "mode": "SINGLE",
+      "policy": "CURRENT",
+      "status": "PASS",
+      "accounting": "COMPLETE",
+      "terminalReason": "DELIVERED",
+      "receiptHash": "4f05ee3da40832df1f244c6cb8bd35cf108be4ef7e04ef7392154b2707adc4f4",
+      "modelCalls": 2,
+      "verificationCalls": 0,
+      "workerCalls": 0,
+      "models": [
+        "offline-main"
+      ],
+      "elapsedMs": 404,
+      "tools": 1,
+      "nativeTokens": null
+    },
+    {
+      "card": "parallel-totals",
+      "split": "DEVELOPMENT",
+      "mode": "ULTRA",
+      "policy": "CURRENT",
+      "status": "PASS",
+      "accounting": "COMPLETE",
+      "terminalReason": "DELIVERED",
+      "receiptHash": "661e21974932eb5b9c2133574794bc4b6707ce8eefcfc132ce24bfa6fa29e67b",
+      "modelCalls": 8,
+      "verificationCalls": 0,
+      "workerCalls": 2,
+      "models": [
+        "offline-worker",
+        "offline-main"
+      ],
+      "elapsedMs": 1605,
+      "tools": 2,
+      "nativeTokens": null
+    },
+    {
+      "card": "parallel-totals",
+      "split": "DEVELOPMENT",
+      "mode": "SINGLE",
+      "policy": "CONDITIONAL_RULES",
+      "status": "PASS",
+      "accounting": "COMPLETE",
+      "terminalReason": "DELIVERED",
+      "receiptHash": "95a35efd4d0dd4bf986932c3cabc388f8cf40283b7823bc0f737121c8a155572",
+      "modelCalls": 2,
+      "verificationCalls": 0,
+      "workerCalls": 0,
+      "models": [
+        "offline-main"
+      ],
+      "elapsedMs": 232,
+      "tools": 1,
+      "nativeTokens": null
+    },
+    {
+      "card": "parallel-totals",
+      "split": "DEVELOPMENT",
+      "mode": "ULTRA",
+      "policy": "CONDITIONAL_RULES",
+      "status": "PASS",
+      "accounting": "COMPLETE",
+      "terminalReason": "DELIVERED",
+      "receiptHash": "e1d232168ea62959f6bcc29490ef4c4343690aea94e78c96baa5c49734036b90",
+      "modelCalls": 8,
+      "verificationCalls": 0,
+      "workerCalls": 2,
+      "models": [
+        "offline-worker",
+        "offline-main"
+      ],
+      "elapsedMs": 1465,
+      "tools": 2,
+      "nativeTokens": null
+    },
+    {
+      "card": "ordered-balance",
+      "split": "DEVELOPMENT",
+      "mode": "ULTRA",
+      "policy": "CURRENT",
+      "status": "PASS",
+      "accounting": "COMPLETE",
+      "terminalReason": "DELIVERED",
+      "receiptHash": "e3b57961f2d7def5d61bcbe5d2d703096dc5cc505a095c22d83572c322780cce",
+      "modelCalls": 8,
+      "verificationCalls": 0,
+      "workerCalls": 2,
+      "models": [
+        "offline-worker",
+        "offline-main"
+      ],
+      "elapsedMs": 1523,
+      "tools": 2,
+      "nativeTokens": null
+    },
+    {
+      "card": "ordered-balance",
+      "split": "DEVELOPMENT",
+      "mode": "SINGLE",
+      "policy": "CURRENT",
+      "status": "PASS",
+      "accounting": "COMPLETE",
+      "terminalReason": "DELIVERED",
+      "receiptHash": "bd5796c4d8e96bf46656c5239c673696f0ee12bfaba7667da3e7c2b28255da18",
+      "modelCalls": 2,
+      "verificationCalls": 0,
+      "workerCalls": 0,
+      "models": [
+        "offline-main"
+      ],
+      "elapsedMs": 239,
+      "tools": 1,
+      "nativeTokens": null
+    },
+    {
+      "card": "ordered-balance",
+      "split": "DEVELOPMENT",
+      "mode": "ULTRA",
+      "policy": "CONDITIONAL_RULES",
+      "status": "PASS",
+      "accounting": "COMPLETE",
+      "terminalReason": "DELIVERED",
+      "receiptHash": "493807b2b8167f76fb1f6a3c6867299217bfb1f6a0e73829b1dbecbfb58d8d06",
+      "modelCalls": 8,
+      "verificationCalls": 0,
+      "workerCalls": 2,
+      "models": [
+        "offline-worker",
+        "offline-main"
+      ],
+      "elapsedMs": 1583,
+      "tools": 2,
+      "nativeTokens": null
+    },
+    {
+      "card": "ordered-balance",
+      "split": "DEVELOPMENT",
+      "mode": "SINGLE",
+      "policy": "CONDITIONAL_RULES",
+      "status": "PASS",
+      "accounting": "COMPLETE",
+      "terminalReason": "DELIVERED",
+      "receiptHash": "a91e9040532fa53ec05f4bd96435dd6510739c7490fa22d43306c3d9cddf4c31",
+      "modelCalls": 2,
+      "verificationCalls": 0,
+      "workerCalls": 0,
+      "models": [
+        "offline-main"
+      ],
+      "elapsedMs": 278,
+      "tools": 1,
+      "nativeTokens": null
+    },
+    {
+      "card": "unique-orders",
+      "split": "CONFIRMATION",
+      "mode": "SINGLE",
+      "policy": "CURRENT",
+      "status": "PASS",
+      "accounting": "COMPLETE",
+      "terminalReason": "DELIVERED",
+      "receiptHash": "9867fca9fc9d4eef8abef2f5c345a3d856ddfd08c9a9dd9fc18608aa68f3798c",
+      "modelCalls": 2,
+      "verificationCalls": 0,
+      "workerCalls": 0,
+      "models": [
+        "offline-main"
+      ],
+      "elapsedMs": 252,
+      "tools": 1,
+      "nativeTokens": null
+    },
+    {
+      "card": "unique-orders",
+      "split": "CONFIRMATION",
+      "mode": "ULTRA",
+      "policy": "CURRENT",
+      "status": "PASS",
+      "accounting": "COMPLETE",
+      "terminalReason": "DELIVERED",
+      "receiptHash": "ca220a3aecb2c0ddf4d62b20bee03006c8e6ff36b62b2c7b817c72dd265452c7",
+      "modelCalls": 8,
+      "verificationCalls": 0,
+      "workerCalls": 2,
+      "models": [
+        "offline-worker",
+        "offline-main"
+      ],
+      "elapsedMs": 1558,
+      "tools": 2,
+      "nativeTokens": null
+    },
+    {
+      "card": "unique-orders",
+      "split": "CONFIRMATION",
+      "mode": "SINGLE",
+      "policy": "CONDITIONAL_RULES",
+      "status": "PASS",
+      "accounting": "COMPLETE",
+      "terminalReason": "DELIVERED",
+      "receiptHash": "9505a3a86b6de25f774715fafe20afa6946437612739336c2818d2399ac7201a",
+      "modelCalls": 2,
+      "verificationCalls": 0,
+      "workerCalls": 0,
+      "models": [
+        "offline-main"
+      ],
+      "elapsedMs": 253,
+      "tools": 1,
+      "nativeTokens": null
+    },
+    {
+      "card": "unique-orders",
+      "split": "CONFIRMATION",
+      "mode": "ULTRA",
+      "policy": "CONDITIONAL_RULES",
+      "status": "PASS",
+      "accounting": "COMPLETE",
+      "terminalReason": "DELIVERED",
+      "receiptHash": "d43649946675bf949cf2dc29c76a71a4dfdc7e8dc12e8bbdf186c7c6152671e4",
+      "modelCalls": 8,
+      "verificationCalls": 0,
+      "workerCalls": 2,
+      "models": [
+        "offline-worker",
+        "offline-main"
+      ],
+      "elapsedMs": 1699,
+      "tools": 2,
+      "nativeTokens": null
+    },
+    {
+      "card": "independent-joins",
+      "split": "CONFIRMATION",
+      "mode": "ULTRA",
+      "policy": "CURRENT",
+      "status": "PASS",
+      "accounting": "COMPLETE",
+      "terminalReason": "DELIVERED",
+      "receiptHash": "17ea762b079c7f524a5e98aeb4ceac9962002586f52408cc18f2e2577a4d5963",
+      "modelCalls": 8,
+      "verificationCalls": 0,
+      "workerCalls": 2,
+      "models": [
+        "offline-worker",
+        "offline-main"
+      ],
+      "elapsedMs": 1553,
+      "tools": 2,
+      "nativeTokens": null
+    },
+    {
+      "card": "independent-joins",
+      "split": "CONFIRMATION",
+      "mode": "SINGLE",
+      "policy": "CURRENT",
+      "status": "PASS",
+      "accounting": "COMPLETE",
+      "terminalReason": "DELIVERED",
+      "receiptHash": "3bf7bd438d1b072d35985aec3a21bcd6b6178d79beb9301092a20835337b5fdc",
+      "modelCalls": 2,
+      "verificationCalls": 0,
+      "workerCalls": 0,
+      "models": [
+        "offline-main"
+      ],
+      "elapsedMs": 240,
+      "tools": 1,
+      "nativeTokens": null
+    },
+    {
+      "card": "independent-joins",
+      "split": "CONFIRMATION",
+      "mode": "ULTRA",
+      "policy": "CONDITIONAL_RULES",
+      "status": "PASS",
+      "accounting": "COMPLETE",
+      "terminalReason": "DELIVERED",
+      "receiptHash": "41f1af93163b26ff11af44eca2d7134e07d75c37865447697c5f4727624d3aad",
+      "modelCalls": 8,
+      "verificationCalls": 0,
+      "workerCalls": 2,
+      "models": [
+        "offline-worker",
+        "offline-main"
+      ],
+      "elapsedMs": 1577,
+      "tools": 2,
+      "nativeTokens": null
+    },
+    {
+      "card": "independent-joins",
+      "split": "CONFIRMATION",
+      "mode": "SINGLE",
+      "policy": "CONDITIONAL_RULES",
+      "status": "PASS",
+      "accounting": "COMPLETE",
+      "terminalReason": "DELIVERED",
+      "receiptHash": "87cb5a604432c2b5b8ec8bd9ae389c9d39a2e8679e52d8c68348507c63d7bed6",
+      "modelCalls": 2,
+      "verificationCalls": 0,
+      "workerCalls": 0,
+      "models": [
+        "offline-main"
+      ],
+      "elapsedMs": 235,
+      "tools": 1,
+      "nativeTokens": null
+    }
+  ]
+}

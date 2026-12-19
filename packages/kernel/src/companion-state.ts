@@ -15,6 +15,7 @@ import {
   type UserSubmissionResult,
 } from '../../contracts/src/user-task.js';
 import type { ArtifactStore, Store } from '../../storage/src/index.js';
+import { HistoricalToolOutcome } from './historical-tool-outcome.js';
 import { sessionMessageExcerpt, sessionMessageRows } from './session-public-history.js';
 import type { z } from 'zod';
 import { readSessionInfo } from './session-read.js';
@@ -87,7 +88,7 @@ export class CompanionAuthority {
   admin(raw: unknown): unknown {
     const input = CompanionAdminCommandSchema.parse(raw);
     const { taskId } = input;
-    if (!readSessionInfo(this.store, { taskId })) fail('SESSION_NOT_FOUND');
+    if (!readSessionInfo(this.store, this.artifacts, { taskId })) fail('SESSION_NOT_FOUND');
     if (input.action === 'list')
       return {
         tickets: this.store.recordsForTask<CompanionTicket>('companion-ticket', taskId),
@@ -179,11 +180,13 @@ export class CompanionAuthority {
 
   private view(device: CompanionDevice, after: number): CompanionView {
     const taskId = device.taskId;
-    const session = readSessionInfo(this.store, { taskId }) ?? fail('SESSION_NOT_FOUND');
+    const session =
+      readSessionInfo(this.store, this.artifacts, { taskId }) ?? fail('SESSION_NOT_FOUND');
+    const history = new HistoricalToolOutcome(this.store, this.artifacts, taskId);
     const entries = sessionMessageRows(this.store, taskId, after, 33);
     const messages = entries
       .slice(0, 32)
-      .map((row) => sessionMessageExcerpt(this.artifacts, row, 4096));
+      .map((row) => sessionMessageExcerpt(this.artifacts, row, 4096, history));
     return {
       device,
       lease: this.lease(taskId),

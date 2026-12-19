@@ -47,13 +47,15 @@ export const SETTINGS_LIMITS = Object.freeze({
 
 export const SETTINGS_KEY_PATTERN = /^[a-z][A-Za-z0-9._-]{0,63}$/;
 
+const appearanceFonts = ['theme', 'source-han', 'claude'] as const;
+
 /** `appearance` — see `apps/desktop/src/renderer/features/settings/appearance-store.ts`. */
 export const AppearanceSettingsSchema = z.object({
   style: z.enum(['daylight', 'paper', 'prism']).default('daylight'),
   prismLight: z.enum(['crystal', 'alabaster']).default('crystal'),
   prismDark: z.enum(['obsidian', 'charcoal']).default('obsidian'),
-  font: z.enum(['theme', 'source-han']).default('theme'),
-  contentFont: z.enum(['interface', 'theme', 'source-han']).default('interface'),
+  font: z.enum(appearanceFonts).default('theme'),
+  contentFont: z.enum(['interface', ...appearanceFonts]).default('interface'),
   colorMode: z.enum(['system', 'light', 'dark']).default('light'),
   interfaceSize: z.number().int().min(12).max(18).default(14),
   contentSize: z.number().int().min(13).max(22).nullable().default(null),

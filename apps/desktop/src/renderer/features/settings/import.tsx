@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import { toast } from '../../ui/toast.js';
 import { SettingsCard, SettingsPage, SettingsRow, SettingsSection } from '../../ui/index.js';
 
@@ -6,31 +7,30 @@ export function ImportSettings() {
   const run = (action: () => Promise<unknown>, done: string) => {
     void action()
       .then(() => toast({ title: done, tone: 'success' }))
-      .catch((error) => toast({ title: '导入未完成', description: String(error), tone: 'error' }));
+      .catch((error) =>
+        toast({ title: t('导入未完成'), description: String(error), tone: 'error' }),
+      );
   };
   return (
-    <SettingsPage
-      title="导入"
-      description="把本地资料、项目快照或 PDF 带进 Horae，导入后仍需在任务中显式绑定。"
-    >
-      <SettingsSection title="资料">
+    <SettingsPage title={t('导入')} description={t('导入后，在需要的任务中选择这些资料或快照。')}>
+      <SettingsSection title={t('资料')}>
         <SettingsCard>
           <SettingsRow
-            label="导入资料文件夹"
-            description="注册文件夹内的 Markdown 与纯文本，作为可检索的资料集合。"
+            label={t('导入资料文件夹')}
+            description={t('搜索文件夹中的 Markdown 和纯文本。')}
             control={
               <button
                 type="button"
                 className="st-button"
-                onClick={() => run(() => window.horae.importKnowledgeCollection(), '资料已导入')}
+                onClick={() => run(() => window.horae.importKnowledgeCollection(), t('资料已导入'))}
               >
-                选择文件夹
+                {t('选择文件夹')}
               </button>
             }
           />
           <SettingsRow
-            label="导入 PDF"
-            description="提取文本层并保存原件；不包含 OCR。"
+            label={t('导入 PDF')}
+            description={t('保存原件并提取文字。扫描件暂不支持文字识别。')}
             control={
               <button
                 type="button"
@@ -38,28 +38,28 @@ export function ImportSettings() {
                 onClick={() =>
                   run(
                     () => window.horae.importKnowledgePdfs({ requestId: crypto.randomUUID() }),
-                    'PDF 已导入',
+                    t('PDF 已导入'),
                   )
                 }
               >
-                选择文件
+                {t('选择文件')}
               </button>
             }
           />
         </SettingsCard>
       </SettingsSection>
-      <SettingsSection title="项目">
+      <SettingsSection title={t('项目')}>
         <SettingsCard>
           <SettingsRow
-            label="导入项目快照"
-            description="只读快照，导入时捕获文件内容；源目录后的修改不会自动同步。"
+            label={t('导入项目快照')}
+            description={t('保存当前文件的只读副本。源文件后续的改动不会同步。')}
             control={
               <button
                 type="button"
                 className="st-button"
-                onClick={() => run(() => window.horae.importProjectSnapshot(), '项目快照已导入')}
+                onClick={() => run(() => window.horae.importProjectSnapshot(), t('项目快照已导入'))}
               >
-                选择文件夹
+                {t('选择文件夹')}
               </button>
             }
           />

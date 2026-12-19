@@ -1,6 +1,7 @@
 import type { Store } from '../../storage/src/index.js';
 import { PUBLIC_MESSAGE } from '../../storage/src/task-read-indexes.js';
 import type { UserMessageRecord, UserTurnRecord } from '../../contracts/src/user-task.js';
+import type { ModelFailure } from '../../contracts/src/model-execution.js';
 
 type Source = Pick<Store, 'db'>;
 interface Row {
@@ -25,6 +26,54 @@ export function publicAnswerForTurn(source: Source, turn: UserTurnRecord) {
     message.contractVersion === turn.contractVersion
   )
     return message;
+}
+
+/** Read only display facts for this page. Never materialize the full model ledger
+ * per message or pass response artifacts and internal transcripts to the view. */
+export function publicMessageResults(
+  source: Source,
+  taskId: string,
+  page: ReadonlyArray<
+    Pick<UserMessageRecord, 'role' | 'operationId' | 'reasoningWorkUnitId' | 'internal'>
+  >,
+) {
+  type Facts = {
+    taskId: string;
+    failure?: ModelFailure;
+    reasoningSummary?: string;
+    reasoningSummaryTruncated?: true;
+  };
+  const ids = new Set<string>();
+  for (const m of page)
+    if (m.role === 'assistant' && m.operationId && !m.reasoningWorkUnitId && !m.internal)
+      ids.add(m.operationId);
+  const facts = new Map<string, Facts>();
+  if (ids.size) {
+    const rows = source.db
+      .prepare<
+        [string, string],
+        { id: string; summary: string | null; clipped: number | null; failure: string | null }
+      >(
+        `SELECT r.id,
+          CASE WHEN json_type(r.json,'$.reasoningSummary')='text'
+            THEN json_extract(r.json,'$.reasoningSummary') END AS summary,
+          json_type(r.json,'$.reasoningSummaryTruncated')='true' AS clipped,
+          CASE WHEN json_type(r.json,'$.failure')='object'
+            THEN json_extract(r.json,'$.failure') END AS failure
+        FROM json_each(?) ops CROSS JOIN records r
+        WHERE r.kind='model-result' AND r.id=ops.value
+          AND json_extract(r.json,'$.taskId')=? AND json_extract(r.json,'$.operationId')=r.id`,
+      )
+      .all(JSON.stringify([...ids]), taskId);
+    for (const row of rows)
+      facts.set(row.id, {
+        taskId,
+        ...(row.summary && { reasoningSummary: row.summary }),
+        ...(row.summary && row.clipped && { reasoningSummaryTruncated: true as const }),
+        ...(row.failure && { failure: JSON.parse(row.failure) as ModelFailure }),
+      });
+  }
+  return (id: string) => facts.get(id);
 }
 
 /** Public message paging only. Authority/context compilation must keep complete task ledgers. */

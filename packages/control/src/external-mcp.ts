@@ -151,7 +151,7 @@ async function useServer<T>(
       connectedAction(connected, current, launchHash),
     );
   }
-  if (config.transport === 'plugin')
+  if (config.transport === 'plugin' || config.transport === 'builtin')
     fail(
       'PLUGIN_INSTALLATION_REQUIRED',
       'Use the profile integration to call a locked plugin tool',

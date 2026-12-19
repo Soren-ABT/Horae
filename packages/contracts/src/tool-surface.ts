@@ -1,8 +1,8 @@
 import { z } from 'zod';
 export const TOOL_SURFACE_PROTOCOL =
-  'For actual tools, invoke native horae_tool with {call:{name,arguments}} when native tools are available. ' +
-  'For text-only tool requests return exactly {version:1,kind:"tool",message:"reason",frontier:{summary:"state",nextSteps:[],unresolved:[]},tool:{name:"issued tool name",arguments:{}}}. ' +
-  'The native wrapper field call and textual proposal field tool are different. Every textual proposal requires version:1, kind, message and frontier. ' +
+  'For a tool request, send one JSON object as the whole assistant message. Put the public explanation inside its message string and the requested function inside its tool field. ' +
+  'Use this shape with the advertised name and its required arguments: {"version":1,"kind":"tool","message":"purpose","frontier":{"summary":"state","nextSteps":[],"unresolved":[]},"tool":{"name":"<advertised tool>","arguments":{}}}. ' +
+  'Wait for the recorded result before describing what happened. ' +
   'Use only the tools advertised in this request. tools.discover expands granted tools in the following request; it never grants access. ' +
   'DIRECT advertises direct tools; PROGRAM uses workspace.run and the existing broker for object primitives. Return candidate JSON only after reading actual source content.';
 export const ToolSurfaceSchema = z.strictObject({

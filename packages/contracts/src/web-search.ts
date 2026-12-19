@@ -3,7 +3,21 @@ import { NetSearchInputSchema, NetSearchResultSchema } from './net.js';
 import { Hash, Id, Revision } from './user-task-shared.js';
 
 export const WEB_SEARCH_HOST = 'api.search.brave.com';
+export const DEEPSEEK_SEARCH_HOST = 'api.deepseek.com';
+export const EXA_SEARCH_HOST = 'mcp.exa.ai';
 export const WEB_SEARCH_RESULT_BYTES = 32_768;
+export const WebSearchProviderSchema = z.enum(['public', 'deepseek', 'brave']);
+export type WebSearchProvider = z.infer<typeof WebSearchProviderSchema>;
+export const webSearchHosts: Record<WebSearchProvider, string> = {
+  public: EXA_SEARCH_HOST,
+  deepseek: DEEPSEEK_SEARCH_HOST,
+  brave: WEB_SEARCH_HOST,
+};
+
+export function isOfficialDeepSeekEndpoint(endpoint: string): boolean {
+  const url = URL.parse(endpoint);
+  return url?.origin === 'https://' + DEEPSEEK_SEARCH_HOST && !url.username && !url.password;
+}
 
 export const WebSearchToolCallSchema = z.strictObject({
   name: z.literal('net.search'),
@@ -53,7 +67,7 @@ export type WebSearchToolResult = z.infer<typeof WebSearchToolResultSchema>;
 
 export const WebSearchReceiptSchema = z.strictObject({
   version: z.literal(1),
-  executorVersion: z.literal('brave-search-v1'),
+  executorVersion: z.enum(['brave-search-v1', 'deepseek-search-v1', 'exa-search-v1']),
   requestId: Id,
   attemptId: Id,
   argsHash: Hash,
@@ -66,5 +80,8 @@ export interface WebSearchToolDescriptor {
   attemptId: string;
   argsHash: string;
   call: WebSearchToolCall;
-  webSearch: { profileRevision: number; credentialRef: string };
+  webSearch: { profileRevision: number } & (
+    | { provider: 'brave' | 'deepseek'; credentialRef: string }
+    | { provider: 'exa'; credentialRef: null }
+  );
 }

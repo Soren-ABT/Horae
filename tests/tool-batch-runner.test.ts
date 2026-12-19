@@ -182,4 +182,26 @@ describe('released tool batch adapter', () => {
       'A tool batch needs at least one released call',
     );
   });
+
+  it('records cancellation in order even when the underlying read ignores its signal', async () => {
+    const fake = fakeClient();
+    const controller = new AbortController();
+    const started: number[] = [];
+    await runReleasedToolBatch(fake.client, 'data', [fixture(0).issued, fixture(1).issued], {
+      signal: controller.signal,
+      toolWork: async (issued) => {
+        started.push(issued.request!.batchIndex!);
+        if (started.length === 2) controller.abort();
+        return new Promise<ReleasedToolWork>(() => {});
+      },
+    });
+    expect(started).toEqual([0, 1]);
+    expect(fake.settled).toEqual(['request-0', 'request-1']);
+    for (const receipt of fake.receipts) {
+      expect(JSON.parse(fake.artifacts.get(receipt.resultHash)!)).toMatchObject({
+        status: 'ERROR',
+        payload: { code: 'TOOL_CANCELLED' },
+      });
+    }
+  });
 });

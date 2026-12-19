@@ -1,17 +1,14 @@
-# 压缩与恢复
+# Compact and restore context
 
-先判断是容量问题、重复工具正文，还是错误路线使上下文难以使用。优先移出可恢复的低价值正文，保留合法原生历史；只有需要重建工作状态时才提议 REBASE。
+Determine whether the problem is capacity, repeated tool output or a mistaken approach. Remove recoverable, low-value bodies first. Retain valid native history. Propose `REBASE` only when the working state needs rebuilding.
 
-续接摘要按以下内容组织：当前目标和已完成状态；变量、单位、量词、公式与精确来源；已确认内容；假设和未验证判断；冲突与反例；失败路线及其失败条件；下一待办；需回读的原件。
+A continuation summary should let the consumer resume correctly. Include the goal and progress, variables, units, quantifiers, formulas and exact sources, confirmed findings, hypotheses and unverified judgments, conflicts and counterexamples, failed approaches and their failure conditions, next action and originals to reread. Concision and keywords alone cannot establish completeness.
 
-正文精简，关键精确内容用 exactBlockIds 保留。sourceReads 只列真实读取回执。不要重写工具效果，不把未完成工作改成完成，不把撤回的结论恢复为事实。
+Keep prose short. Preserve exact content with `exactBlockIds`. Cite only actual receipts in `sourceReads`. Preserve tool effects, unfinished work and retractions.
 
-每个被移出正文的重要对象保留 restoreBlockIds 或其它可解析引用。若消费者指出压缩丢了单位、条件或推导关系，沿摘要来源找到最小原文范围，补读后只修受影响部分。不要默认再次总结全篇能修复丢失。
+Keep `restoreBlockIds` or another resolvable reference for each important removed item. If units, conditions or derivation links were lost, trace the summary to the smallest relevant original range, reread it and repair only the affected part.
 
-REBASE 指定本次 selection 中的 continuationSummaryId 和恢复引用。内核负责检查未结算工具、原生配对、版本和预算，并创建新 session；你不能用输出文本重置它们。
+- `REBASE` requires a `continuationSummaryId` in this reply's `selection` and restoration references. The kernel checks pending tools, native pairs, versions and budget, then creates a session. Reply text cannot reset this state.
+- `CLEAR` lists obsolete optional `blockIds` and `restoreBlockIds`. The kernel keeps recovery locations and retires complete paired history containing those bodies. Never clear required material or select a cleared original in the same reply.
 
-判断摘要是否有用的标准是消费者能否正确继续。语句流畅、短、包含关键词，都不足以证明接续状态完整。
-
-CLEAR 指定不再需要的可选 blockIds 和 restoreBlockIds；内核保留恢复定位并退役包含这些正文的完整已配对历史。不要 CLEAR 必需内容或同时选择其原文。
-
-修复已有摘要时，summaries 中填写 replacesSummaryHash、repairGapId，并引用实际重新读到的 sourceReads。内核将记录旧/新摘要和原件恢复范围。修复报告不等于质量验收；仍有不确定性时保留 gap。
+For repairs, include `replacesSummaryHash`, `repairGapId` and actual reread `sourceReads` in `summaries`. The kernel records both versions and ranges. A repair report cannot certify quality. Keep a gap for unresolved uncertainty.

@@ -1,0 +1,121 @@
+.st-storage,
+.st-usage {
+  container-type: inline-size;
+  font-variant-numeric: tabular-nums;
+}
+.st-storage .st-storage-body {
+  padding: 0 0 14px;
+  border-bottom: 1px solid var(--line);
+}
+.st-storage .st-storage-bar {
+  height: 7px;
+  border-radius: 3px;
+  background: var(--surface-sunken);
+}
+.st-storage .st-storage-legend {
+  grid-template-columns: repeat(auto-fit, minmax(min(216px, 100%), 1fr));
+  gap: 10px 28px;
+  margin: 4px 0;
+}
+.st-storage .st-storage-legend div {
+  flex-wrap: wrap;
+}
+.st-storage .st-storage-total {
+  font-size: var(--text-base);
+  font-weight: 550;
+}
+.st-storage .st-storage-legend :is(dt, dd),
+.st-storage .st-storage-body details {
+  font-size: var(--text-sm);
+}
+.st-storage .st-storage-legend :is(dt, small),
+.st-storage .st-storage-body details {
+  color: var(--text-secondary);
+}
+.st-storage-body summary {
+  width: fit-content;
+  padding-block: 4px;
+  cursor: pointer;
+}
+.st-storage-kinds {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0 4px;
+}
+.st-storage-kinds div {
+  display: grid;
+  grid-template-columns: 5em minmax(0, 1fr);
+  gap: 8px;
+}
+.st-storage-kinds dd {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.st-usage-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 22px;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.55;
+}
+.st-usage-summary dd {
+  margin: 0;
+  font-size: var(--text-xs);
+}
+.st-usage-summary dd:first-of-type {
+  margin-block: 4px;
+  font-size: var(--page-title-size, var(--text-xl));
+  font-weight: 550;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.st-usage .st-table {
+  table-layout: fixed;
+  font-size: var(--text-sm);
+}
+.st-usage .st-table :is(th, td) {
+  padding: 12px 0;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.st-usage .st-table thead th,
+.st-usage .st-table td:nth-child(2) {
+  color: var(--text-secondary);
+}
+.st-usage .st-table tbody th {
+  color: var(--text);
+  font-size: var(--text-base);
+  font-weight: 500;
+  padding-inline-end: 16px;
+}
+.st-usage .st-table thead th:nth-child(2) {
+  width: 24%;
+}
+.st-usage .st-table :is(th, td):nth-last-child(-n + 2) {
+  text-align: end;
+  width: min(18%, 7em);
+}
+.st-usage .st-table tr:last-child th[scope='row'] {
+  border-bottom: 0;
+}
+@container (max-width: 490px) {
+  .st-usage-summary {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .st-usage-summary > div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .st-usage-summary dd:first-of-type {
+    grid-row: 1 / span 2;
+    grid-column: 2;
+    align-self: center;
+    margin: 0;
+    font-size: var(--text-lg);
+  }
+}

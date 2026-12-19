@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import type { AppController } from './app.js';
 import { type WindowMenuItem } from './desktop-titlebar.js';
 import { SHORTCUTS } from './shortcuts.js';
@@ -54,19 +55,24 @@ export function createAppWindowMenus({
   };
   const windowMenus: Array<{ label: string; items: WindowMenuItem[] }> = [
     {
-      label: '文件',
+      label: t('文件'),
       items: [
-        { id: 'new-chat', label: '新聊天', shortcut: SHORTCUTS.newChat, invoke: () => newChat() },
+        {
+          id: 'new-chat',
+          label: t('新聊天'),
+          shortcut: SHORTCUTS.newChat,
+          invoke: () => newChat(),
+        },
         {
           id: 'create-project',
-          label: '新建项目…',
+          label: t('新建项目…'),
           enabled: !firstSend && !restoringFirstDraft,
           invoke: () => setProjectEditor(null),
         },
-        { id: 'library', label: '资料空间', invoke: () => setScreen('library') },
+        { id: 'library', label: t('资料空间'), invoke: () => setScreen('library') },
         {
           id: 'archives',
-          label: showArchived ? '查看最近聊天' : '查看归档聊天',
+          label: showArchived ? t('查看最近聊天') : t('查看归档聊天'),
           invoke: () => {
             setShowArchived((value) => !value);
             setRecentOpen(true);
@@ -75,43 +81,43 @@ export function createAppWindowMenus({
         },
         {
           id: 'settings',
-          label: '设置…',
+          label: t('设置…'),
           shortcut: SHORTCUTS.settings,
           divider: true,
           invoke: () => openSettings('presets'),
         },
-        { id: 'refresh', label: '刷新状态', invoke: () => void perform('refresh', refresh) },
+        { id: 'refresh', label: t('刷新状态'), invoke: () => void perform('refresh', refresh) },
         {
           id: 'close',
-          label: '关闭窗口，保留后台',
+          label: t('关闭窗口，保留后台'),
           divider: true,
           invoke: () => void window.horae.closeWindow(),
         },
         {
           id: 'exit',
-          label: '停止后台并退出',
+          label: t('停止后台并退出'),
           enabled: !isPending('shutdown'),
           invoke: () => void perform('shutdown', () => window.horae.shutdownAndExit()),
         },
       ],
     },
     {
-      label: '编辑',
+      label: t('编辑'),
       items: [
-        { id: 'undo', label: '撤销', shortcut: SHORTCUTS.undo, invoke: () => edit('undo') },
-        { id: 'redo', label: '重做', shortcut: SHORTCUTS.redo, invoke: () => edit('redo') },
+        { id: 'undo', label: t('撤销'), shortcut: SHORTCUTS.undo, invoke: () => edit('undo') },
+        { id: 'redo', label: t('重做'), shortcut: SHORTCUTS.redo, invoke: () => edit('redo') },
         {
           id: 'cut',
-          label: '剪切',
+          label: t('剪切'),
           shortcut: SHORTCUTS.cut,
           divider: true,
           invoke: () => edit('cut'),
         },
-        { id: 'copy', label: '复制', shortcut: SHORTCUTS.copy, invoke: () => edit('copy') },
-        { id: 'paste', label: '粘贴', shortcut: SHORTCUTS.paste, invoke: () => edit('paste') },
+        { id: 'copy', label: t('复制'), shortcut: SHORTCUTS.copy, invoke: () => edit('copy') },
+        { id: 'paste', label: t('粘贴'), shortcut: SHORTCUTS.paste, invoke: () => edit('paste') },
         {
           id: 'selectAll',
-          label: '全部',
+          label: t('全部'),
           shortcut: SHORTCUTS.selectAll,
           divider: true,
           invoke: () => edit('selectAll'),
@@ -119,18 +125,18 @@ export function createAppWindowMenus({
       ],
     },
     {
-      label: '视图',
+      label: t('视图'),
       items: [
         {
           id: 'sidebar',
-          label: sidebar ? '隐藏左侧栏' : '显示左侧栏',
+          label: sidebar ? t('隐藏左侧栏') : t('显示左侧栏'),
           shortcut: SHORTCUTS.sidebar,
           checked: sidebar,
           invoke: () => setSidebar((value) => !value),
         },
         {
           id: 'search',
-          label: '搜索与命令令',
+          label: t('搜索与命令'),
           shortcut: SHORTCUTS.search,
           invoke: () => setSearchOpen(true),
         },
@@ -144,17 +150,22 @@ export function createAppWindowMenus({
                 invoke: command.invoke,
               }))
           : []),
-        { id: 'zoom-in', label: '放大', divider: true, invoke: () => zoom('in') },
-        { id: 'zoom-out', label: '缩小', invoke: () => zoom('out') },
-        { id: 'zoom-reset', label: '实际大小', invoke: () => zoom('reset') },
+        { id: 'zoom-in', label: t('放大'), divider: true, invoke: () => zoom('in') },
+        { id: 'zoom-out', label: t('缩小'), invoke: () => zoom('out') },
+        { id: 'zoom-reset', label: t('实际大小'), invoke: () => zoom('reset') },
       ],
     },
     {
-      label: '帮助',
+      label: t('帮助'),
       items: [
-        { id: 'about', label: '关于 Horae', invoke: () => openSettings('about') },
-        { id: 'usage', label: '使用情况', invoke: () => openSettings('usage') },
-        { id: 'models', label: 'API 与模型', divider: true, invoke: () => openSettings('models') },
+        { id: 'about', label: t('关于 Horae'), invoke: () => openSettings('about') },
+        { id: 'usage', label: t('使用情况'), invoke: () => openSettings('usage') },
+        {
+          id: 'models',
+          label: t('API 与模型'),
+          divider: true,
+          invoke: () => openSettings('models'),
+        },
       ],
     },
   ];

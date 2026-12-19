@@ -393,7 +393,8 @@ describe('ordinary task retention graph', () => {
       );
       expect(
         f.store.getRecord<{ proposalKind: string }>('user-turn', pending.turn!.id)?.proposalKind,
-      ).toBe('review');
+      ).toBeNull();
+      expect(f.current().messages.at(-1)).toMatchObject({ kind: 'answer', excerpt: envelope.message });
       f.store.releaseOwner(f.owner.id, f.owner.epoch);
       const plan = planArtifactRetention(f.store, f.artifacts);
       expect(plan.status).toBe('BLOCKED');

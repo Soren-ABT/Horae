@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import { useEffect, useState } from 'react';
 import {
   WorkProposalSchema,
@@ -5,8 +6,8 @@ import {
   type UserTaskView,
 } from '../../../../../../packages/contracts/src/user-task.js';
 import { Icon } from '../../icons.js';
-import { activityHeadline, activityIcon, rowsOf, type ActivityGroup } from './activity-format.js';
-import { ActivityRows } from './activity-inline.js';
+import { activityIcon, activityNote, type ActivityGroup } from './activity-format.js';
+import { ActivityBurst } from './activity-burst.js';
 import { ChatContent } from './chat-ui.js';
 import { projectToolCards, type ToolCard } from './tool-card.js';
 const clusterNames = {
@@ -46,8 +47,8 @@ function CallFacts({ card }: { card: ToolCard }) {
 function CallHead({ card }: { card: ToolCard }) {
   return (
     <span className="tool-card-call-head">
-      <Icon name={activityIcon(card)} size={13} />
-      <strong>{card.known ? card.label : '未知工具'}</strong>
+      <Icon name={activityIcon(card)} size={15} />
+      <strong>{card.known ? card.label : t('未知工具')}</strong>
       {card.target && (
         <code className="tool-card-target" title={card.target}>
           {card.target}
@@ -55,7 +56,7 @@ function CallHead({ card }: { card: ToolCard }) {
       )}
       {card.risk && (
         <span className={'tool-card-risk is-' + card.risk.toLowerCase()}>
-          {riskNames[card.risk] ?? card.risk}
+          {riskNames[card.risk] ? t(riskNames[card.risk]!) : card.risk}
         </span>
       )}
     </span>
@@ -72,16 +73,24 @@ function useToolProposal(hash: string | null, needed: boolean) {
         const parsed = WorkProposalSchema.parse(JSON.parse(artifact.content));
         if (active) setResult({ hash, proposal: parsed });
       })
-      .catch((error) => {
-        if (active)
-          setResult({ hash, error: error instanceof Error ? error.message : '提议原件读取失败' });
+      .catch(() => {
+        if (active) setResult({ hash, error: t('暂时无法读取这次操作的详情。') });
       });
     return () => {
       active = false;
     };
   }, [hash, needed, result?.hash]);
-  if (!hash) return { error: '本页未提供结构化提议原件。', proposal: undefined };
+  if (!needed || !hash) return { error: undefined, proposal: undefined };
   return hash === result?.hash ? result : { proposal: undefined, error: undefined };
+}
+
+function clusterActionDetail(action: NonNullable<WorkProposal['cluster']>) {
+  if ('packet' in action) return action.packet.goal;
+  if ('reason' in action) return action.reason;
+  if ('message' in action) return action.message;
+  if ('scopeIds' in action) return action.scopeIds.join(t('、'));
+  if ('target' in action) return action.target;
+  return action.scopeId;
 }
 
 export function ToolActivity({
@@ -90,7 +99,6 @@ export function ToolActivity({
   proposalHash,
   kind,
   excerpt,
-  onOriginal,
   task,
 }: {
   group?: ActivityGroup | undefined;
@@ -98,36 +106,49 @@ export function ToolActivity({
   proposalHash: string | null;
   kind: string;
   excerpt: string;
-  onOriginal: (() => void) | undefined;
   task: UserTaskView;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const { proposal, error } = useToolProposal(proposalHash, !group || expanded);
+  const { proposal, error } = useToolProposal(proposalHash, !group);
+  const note = activityNote(excerpt);
+  if (group)
+    return (
+      <ActivityBurst
+        parts={[{ group, note: note ? excerpt : null }]}
+        task={task}
+        hash={hash}
+        proposalHash={proposalHash}
+      />
+    );
   const action = proposal?.cluster;
   const cards = proposal ? projectToolCards(proposal) : [];
   const primary = cards[0];
-  const firstIcon = activityIcon(group?.entries[0] ?? primary);
-  const icon =
-    kind === 'cluster'
-      ? 'cluster'
-      : group?.entries.some((entry) => activityIcon(entry) !== firstIcon)
-        ? 'activity'
-        : firstIcon;
+  const icon = kind === 'cluster' ? 'cluster' : activityIcon(primary);
   const isTool = !!proposal && proposal.kind === 'tool';
+  const showExcerpt = !!note && (kind === 'tool' || excerpt.trim() !== note);
+  const clusterDetail = action && clusterActionDetail(action);
   const title = action
-    ? '提议' + clusterNames[action.kind]
+    ? t('提议{action}', { action: t(clusterNames[action.kind]) })
     : isTool && cards.length === 0
-      ? '提议未知工具'
+      ? t('提议未知工具')
       : primary
         ? cards.length > 1
-          ? '提议 ' + cards.length + ' 个工具调用'
-          : '提议' + (primary.known ? primary.label : '未知工具')
+          ? t('提议 {count} 个工具调用', { count: cards.length })
+          : t('提议{action}', { action: primary.known ? primary.label : t('未知工具') })
         : kind === 'recall'
-          ? '回顾已保存的上下文'
-          : '读取活动提议';
+          ? t('回顾已保存的上下文')
+          : kind === 'cluster'
+            ? t('协作请求')
+            : kind === 'progress'
+              ? excerpt.startsWith('Native tool batch rejected:')
+                ? t('工具请求待修正')
+                : t('进度更新')
+              : t('工具请求');
+  const displayTitle = kind === 'tool' ? title : (note ?? title);
   const proposalDetails = expanded && (
     <>
-      {onOriginal && <ChatContent text={excerpt} />}
+      {showExcerpt && <ChatContent text={excerpt} />}
+      {clusterDetail && clusterDetail !== excerpt && <ChatContent text={clusterDetail} />}
       {isTool && cards.length > 0 && (
         <div className="tool-card-calls">
           {cards.length === 1 ? (
@@ -149,83 +170,67 @@ export function ToolActivity({
             .filter((card) => !card.known)
             .map((card) => (
               <p className="model-reason" role="alert" key={card.tool + ':unknown'}>
-                本构建没有 {card.tool} 这个工具；这条提议不会被释放执行。
+                {t('工具 {name} 不可用。', { name: card.tool })}
               </p>
             ))}
         </div>
-      )}
-      {proposal && (onOriginal || action || proposal.tool) && (
-        <details className="activity-proposal">
-          <summary>
-            结构化提议{action ? ' · ' + action.kind : primary ? ' · ' + primary.tool : ''}
-          </summary>
-          <pre>
-            {JSON.stringify(
-              action ??
-                (proposal.tool
-                  ? {
-                      tool: proposal.tool,
-                      ...(proposal.toolBatch ? { toolBatch: proposal.toolBatch } : {}),
-                    }
-                  : proposal),
-              null,
-              2,
-            )}
-          </pre>
-        </details>
       )}
       {error && (
         <p className="model-reason" role="alert">
           {error}
         </p>
       )}
-      {onOriginal && (
-        <button className="text-button" onClick={onOriginal}>
-          查看公开原件 ↗
-        </button>
-      )}
+      {!error && !proposal && proposalHash && !excerpt && <p role="status">{t('正在读取…')}</p>}
     </>
   );
+  if (!showExcerpt && !clusterDetail && !cards.length && !error && (proposal || !proposalHash)) {
+    return (
+      <div className="flow-head flow-note" data-message-hash={hash}>
+        <Icon name={icon} size={15} />
+        <span>{displayTitle}</span>
+        {kind === 'tool' && <small>{t('暂无执行记录')}</small>}
+      </div>
+    );
+  }
   return (
     <details
-      className={'tool-activity' + (group ? ' has-records' : '')}
-      data-activity-turn-id={group?.turnId}
+      className="tool-activity flow-single"
       data-message-hash={hash}
       data-proposal-hash={proposalHash ?? undefined}
+      onKeyDown={(event) => {
+        if (
+          !expanded ||
+          event.key !== 'Escape' ||
+          event.defaultPrevented ||
+          event.nativeEvent.isComposing
+        )
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        event.currentTarget.open = false;
+        event.currentTarget.querySelector('summary')?.focus();
+      }}
       onToggle={(event) => {
         if (event.target === event.currentTarget) setExpanded(event.currentTarget.open);
       }}
     >
-      <summary className="tool-card-head">
+      <summary className="tool-card-head" title={displayTitle}>
         <span className="tool-card-tile">
-          <Icon name={icon} size={16} />
+          <Icon name={icon} size={15} />
         </span>
         <span className="tool-card-title">
-          {group ? activityHeadline(group) : title}
-          {!group && primary && (
+          {displayTitle}
+          {kind === 'tool' && <small>{t('暂无执行记录')}</small>}
+          {primary?.target && (
             <small>
-              {primary.target ?? primary.tool}
-              {cards.length > 1 ? ' 等 ' + cards.length + ' 次' : ''}
+              {primary.target}
+              {cards.length > 1 ? ' ' + t('等 {count} 次', { count: cards.length }) : ''}
             </small>
           )}
         </span>
         <Icon name="chevron" size={14} />
       </summary>
-      {expanded && (
-        <div className="tool-card-body">
-          {group ? (
-            <>
-              <ActivityRows task={task} rows={group.entries.flatMap(rowsOf)} />
-              <details className="activity-proposal">
-                <summary>查看最初提议</summary>
-                <div className="tool-proposal-content">{proposalDetails}</div>
-              </details>
-            </>
-          ) : (
-            proposalDetails
-          )}
-        </div>
-      )}
+      {expanded && <div className="tool-card-body">{proposalDetails}</div>}
     </details>
   );
 }

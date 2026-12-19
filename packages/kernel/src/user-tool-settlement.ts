@@ -1,3 +1,4 @@
+import { reusedPrefix } from './workspace-write-budget.js';
 import { remainingReasoningSteps } from '../../contracts/src/reasoning-run-allowance.js';
 import { HoraeError, canonicalJson, type Task, type Operation } from '../../contracts/src/index.js';
 import {
@@ -73,6 +74,7 @@ export interface ToolSettlementReads {
     binding: KnowledgeBinding,
     call: KnowledgeToolCall,
     result: unknown,
+    ranking?: UserToolRequest['knowledgeRanking'],
   ): KnowledgeToolResult;
   view(taskId: string): TaskView;
 }
@@ -84,7 +86,7 @@ export interface ToolSettlementHost {
   ): ReturnType<ProcedureValidationAuthority['finish']>;
   finishClusterJob(task: Task, job: ExecutionJob): boolean;
   fence(task: Task, input: { ownerEpoch: number }): void;
-  workspaceAccount(taskId: string, used: number, reserved: number): void;
+  workspaceAccount(taskId: string, used: number, reserved: number, reused?: number): void;
   materialize(
     previousRevisionHash: string,
     nextRevisionHash: string,
@@ -235,6 +237,15 @@ export class UserToolSettlement {
             ? (request.writtenBytesReserved ?? 0)
             : 0,
         -(request.writtenBytesReserved ?? 0),
+        result.status === 'OK' &&
+          result.payload.kind === 'edit' &&
+          request.call.name === 'workspace.edit'
+          ? reusedPrefix(
+              request.call.arguments.edits,
+              result.payload.writtenBytes,
+              result.scannedBytes,
+            )
+          : 0,
       );
     if (workspace && workspace.id === request.workspaceId) {
       if (current && nextRevision && result.payload.kind === 'edit') {
@@ -259,12 +270,12 @@ export class UserToolSettlement {
       this.records.putRecord('user-workspace', task.id, workspace);
     }
     request.writtenBytesReserved = 0;
-    request.state = current
-      ? result.status === 'ERROR' || result.status === 'INVALID_REQUEST'
-        ? 'FAILED'
-        : 'SUCCEEDED'
-      : 'STALE';
-    request.reason = current ? null : 'HISTORICAL_TOOL_RESULT';
+    request.state = current ? (result.status === 'OK' ? 'SUCCEEDED' : 'FAILED') : 'STALE';
+    request.reason = current
+      ? result.payload.kind === 'error'
+        ? result.payload.code
+        : null
+      : 'HISTORICAL_TOOL_RESULT';
     request.settledAt = new Date().toISOString();
     this.records.putRecord('user-tool-request', request.id, request);
     if (current) {
@@ -340,6 +351,7 @@ export class UserToolSettlement {
       request.knowledge!,
       request.call as KnowledgeToolCall,
       JSON.parse(bytes.toString('utf8')),
+      request.knowledgeRanking,
     );
     if (request.state !== 'STALE' && result.scannedBytes > request.scannedBytesReserved)
       fail('INVALID_TOOL_RECEIPT', 'Knowledge scan exceeds reservation');
@@ -417,17 +429,16 @@ export class UserToolSettlement {
     const raw = JSON.parse(bytes.toString('utf8'));
     const mcpResult = mcp ? McpToolResultSchema.parse(raw) : null;
     if (mcpResult) verifyMcpToolResult(request, mcpResult);
-    const result =
-      mcpResult ??
-      (search ? WebSearchToolResultSchema.parse(raw) : BrowserToolResultSchema.parse(raw));
+    const searchResult = search ? WebSearchToolResultSchema.parse(raw) : null;
+    const result = mcpResult ?? searchResult ?? BrowserToolResultSchema.parse(raw);
+    if ('userFeedback' in result)
+      fail('INVALID_TOOL_RECEIPT', 'User approval feedback requires a local decision');
     if (
       search &&
-      'name' in result &&
-      result.name === 'net.search' &&
-      result.status === 'OK' &&
-      (result.payload.provider !== 'brave' ||
-        result.payload.query !== search.arguments.query ||
-        result.payload.results.length > search.arguments.limit)
+      searchResult?.status === 'OK' &&
+      (receipt.executorVersion !== searchResult.payload.provider + '-search-v1' ||
+        searchResult.payload.query !== search.arguments.query ||
+        searchResult.payload.results.length > search.arguments.limit)
     )
       fail('TOOL_RECEIPT_MISMATCH', 'Search result does not match the authorized query');
     const scannedBytes = 'scannedBytes' in result ? result.scannedBytes : 0;
@@ -460,7 +471,11 @@ export class UserToolSettlement {
     request.receiptArtifactHash = receiptArtifactHash;
     request.resultStatus = result.status;
     request.state = current ? (result.status === 'OK' ? 'SUCCEEDED' : 'FAILED') : 'STALE';
-    request.reason = current ? null : 'HISTORICAL_TOOL_RESULT';
+    request.reason = !current
+      ? 'HISTORICAL_TOOL_RESULT'
+      : searchResult?.status === 'ERROR'
+        ? searchResult.payload.code
+        : null;
     request.settledAt = new Date().toISOString();
     this.records.putRecord('user-tool-request', request.id, request);
     if (current) {

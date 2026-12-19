@@ -1,3 +1,4 @@
+import { locale, t, useInterfaceLanguage } from './i18n.js';
 import {
   memo,
   useCallback,
@@ -43,10 +44,17 @@ type SidebarProcessProps = ComposerProps &
 function roundLabel(round: DialogueRound, previousCount?: number) {
   if (previousCount !== undefined) {
     const number = previousCount + Math.floor(round.round / 2) + 1;
-    if (round.independent !== undefined) return round.phase === 'DRAFT' ? `第 ${number} 轮` : null;
-    return `第 ${number} 轮 · ${round.phase === 'DRAFT' ? '独立作答' : '交换修订'}`;
+    if (round.independent !== undefined)
+      return round.phase === 'DRAFT' ? t('第 {number} 轮', { number: String(number) }) : null;
+    return t('第 {number} 轮 · {value2}', {
+      number: String(number),
+      value2: String(round.phase === 'DRAFT' ? t('独立作答') : t('交换修订')),
+    });
   }
-  return `第 ${round.round + 1} 轮 · ${dialoguePhaseLabels[round.phase]}`;
+  return t('第 {value1} 轮 · {value2}', {
+    value1: String(round.round + 1),
+    value2: String(t(dialoguePhaseLabels[round.phase]!)),
+  });
 }
 
 function pairedPoints(rounds: readonly DialogueRound[]) {
@@ -83,7 +91,7 @@ function ConversationAgreement({
       className="rd-disclosure rd-round-result"
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary>{staged || offer ? '本轮判断' : '本轮共同结论'}</summary>
+      <summary>{staged || offer ? t('本轮判断') : t('本轮共同结论')}</summary>
       {open && offer && <ChatContent text={offer.nextStep} />}
       {open && review && <ChatContent text={review.reason} />}
       {open && refs.map((ref) => <ChatContent key={ref} text={points.get(ref) ?? ''} />)}
@@ -103,9 +111,9 @@ function ModelMessage({
     <article
       className="rd-message chat-message"
       data-speaker={receipt.seat}
-      aria-label={receipt.seat === 'A' ? '左侧答复' : '右侧答复'}
+      aria-label={receipt.seat === 'A' ? t('左侧答复') : t('右侧答复')}
     >
-      {proposal.kind === 'needs_input' && <p className="rd-process-note">请求补充</p>}
+      {proposal.kind === 'needs_input' && <p className="rd-process-note">{t('请求补充')}</p>}
       <div className="rd-message-body">
         <ReasoningMessageContent
           text={proposal.message}
@@ -147,17 +155,17 @@ function ConversationRound({
       {(label || !complete) && (
         <div className="rd-stage-divider">
           {label && <h4>{label}</h4>}
-          {archived && label && <span>补充前</span>}
+          {archived && label && <span>{t('补充前')}</span>}
           {!complete && (
             <span>
-              {submitted}/{directed ? 4 : 2} 已提交
+              {submitted}/{directed ? 4 : 2} {t('已提交')}
             </span>
           )}
         </div>
       )}
       {round.focus && !(round.phase === 'RESPOND' && result) && (
-        <aside className="rd-round-focus" aria-label="本轮需核查">
-          <strong>本轮需核查</strong>
+        <aside className="rd-round-focus" aria-label={t('本轮需核查')}>
+          <strong>{t('本轮需核查')}</strong>
           <ChatContent text={round.focus.check} />
           <ChatContent text={round.focus.impact} />
         </aside>
@@ -180,7 +188,7 @@ function ConversationRound({
         </>
       ) : (
         <p className="rd-process-note rd-round-wait">
-          {stopped ? '本轮未收齐双方答复。' : '答复齐全后一起显示。'}
+          {stopped ? t('本轮未收齐双方答复。') : t('答复齐全后一起显示。')}
         </p>
       )}
     </li>
@@ -201,7 +209,7 @@ function VerificationMessage({
   return (
     <li className="rd-conversation-turn">
       <div className="rd-stage-divider">
-        <h4>独立复核</h4>
+        <h4>{t('独立复核')}</h4>
       </div>
       <article className="rd-message" data-speaker="verification">
         <div className="rd-message-body">
@@ -214,12 +222,12 @@ function VerificationMessage({
                 className="rd-artifact"
                 onClick={() => onArtifact(result.artifactHash)}
               >
-                复核原件 <Icon name="external" size={12} />
+                {t('复核原件')} <Icon name="external" size={12} />
               </button>
             </>
           ) : (
             <p className="rd-process-note">
-              {stopped ? '本次复核没有返回结果。' : '等待复核答复。'}
+              {stopped ? t('本次复核没有返回结果。') : t('等待复核答复。')}
             </p>
           )}
         </div>
@@ -245,10 +253,10 @@ function ConversationComposer({
   } = props;
   const inputId = useId();
   const direct = allowedActions.answerDelivery === 'CONSUMER_UNREVIEWED';
-  const recipient = direct ? props.consumerLabel : '两位助手';
+  const recipient = direct ? props.consumerLabel : t('两位助手');
   const sendDescription = direct
-    ? `本轮额度不足。结束讨论，将补充原文交给${recipient}。`
-    : '发送给两位助手';
+    ? t('本轮额度不足。结束讨论，将补充原文交给{recipient}。', { recipient: String(recipient) })
+    : t('发送给两位助手');
   const canSend =
     allowedActions.answer && !busy && !answerPending && !answerError && !!answer.trim();
   const showInput = allowedActions.answer || !!answer || !!answerPending;
@@ -258,7 +266,11 @@ function ConversationComposer({
       {showInput && (
         <form
           className="chat-composer"
-          aria-label={direct ? `向${recipient}交回补充` : '向两位助手补充'}
+          aria-label={
+            direct
+              ? t('向{recipient}交回补充', { recipient: String(recipient) })
+              : t('向两位助手补充')
+          }
           onSubmit={(event) => {
             event.preventDefault();
             if (!canSend) return;
@@ -268,9 +280,13 @@ function ConversationComposer({
         >
           <ChatInput
             id={inputId}
-            aria-label="补充这次推理需要的信息"
+            aria-label={t('补充这次推理需要的信息')}
             aria-describedby={`${inputId}-hint`}
-            placeholder={direct ? `给${recipient}补充…` : '给两位助手留言…'}
+            placeholder={
+              direct
+                ? t('给{recipient}补充…', { recipient: String(recipient) })
+                : t('给两位助手留言…')
+            }
             maxLength={8192}
             value={answer}
             readOnly={!!answerPending}
@@ -285,10 +301,10 @@ function ConversationComposer({
             <span className="rd-composer-scope" title={sendDescription}>
               <Icon name="reasoning" size={16} />
               {direct
-                ? `结束讨论并交给${recipient}`
+                ? t('结束讨论并交给{recipient}', { recipient: String(recipient) })
                 : allowedActions.answer || answerPending
-                  ? '本次推理'
-                  : '未发送草稿'}
+                  ? t('本次推理')
+                  : t('未发送草稿')}
             </span>
             <span className="sr-only" id={`${inputId}-hint`}>
               {sendDescription}
@@ -300,7 +316,7 @@ function ConversationComposer({
             <button
               type="submit"
               className="composer-send"
-              aria-label="发送"
+              aria-label={t('发送')}
               title={sendDescription}
               disabled={!canSend}
             >
@@ -311,10 +327,10 @@ function ConversationComposer({
       )}
       {answerPending && (
         <div className="rd-composer-receipt">
-          <span role="status">{busy ? '正在发送补充…' : '等待补充回执'}</span>
+          <span role="status">{busy ? t('正在发送补充…') : t('等待补充回执')}</span>
           {!busy && (
             <button type="button" className="rd-artifact" onClick={retryAnswer}>
-              核对并重试
+              {t('核对并重试')}
             </button>
           )}
         </div>
@@ -519,31 +535,35 @@ export function ReasoningSidebarProcess(props: SidebarProcessProps) {
     showReview,
     verification?.result?.turnId,
   );
+  const language = locale();
   const entries = useMemo(
     () =>
       [...segments, current].flatMap((segment, index) =>
         segment.rounds.flatMap((round) => {
           const label = roundLabel(round, segment.completedBefore);
           if (!label) return [];
-          const prefix = !dialogue.discussion && segments.length ? `第 ${index + 1} 段 · ` : '';
+          const prefix =
+            !dialogue.discussion && segments.length
+              ? t('第 {value1} 段 · ', { value1: String(index + 1) })
+              : '';
           return [{ id: roundId(segment.id, round), label: prefix + label }];
         }),
       ),
-    [segments, current, dialogue.discussion, roundId],
+    [segments, current, dialogue.discussion, roundId, language],
   );
   return (
-    <section className="rd-process" aria-label="双助手推理过程" ref={section}>
+    <section className="rd-process" aria-label={t('双助手推理过程')} ref={section}>
       <div className="rd-process-header" ref={header}>
-        <h3 className="rd-section-title">讨论</h3>
+        <h3 className="rd-section-title">{t('讨论')}</h3>
         <div className="rd-process-navigation">
           {entries.length > 1 && (
             <select
-              aria-label="跳到轮次"
+              aria-label={t('跳到轮次')}
               value=""
               onChange={(event) => jumpToRound(event.target.value)}
             >
               <option value="" disabled>
-                跳到轮次
+                {t('跳到轮次')}
               </option>
               {entries.map((entry) => (
                 <option key={entry.id} value={entry.id}>
@@ -561,7 +581,7 @@ export function ReasoningSidebarProcess(props: SidebarProcessProps) {
                 end.current?.focus({ preventScroll: true });
               }}
             >
-              回到最新讨论 <Icon name="arrow-down" size={13} />
+              {t('回到最新讨论')} <Icon name="arrow-down" size={13} />
             </button>
           )}
         </div>
@@ -579,13 +599,15 @@ export function ReasoningSidebarProcess(props: SidebarProcessProps) {
         className="rd-conversation-end"
         ref={end}
         role="group"
-        aria-label="最新讨论"
+        aria-label={t('最新讨论')}
         tabIndex={-1}
       />
       <ConversationComposer
         {...props}
         onBeforeSubmit={jumpToLatest}
-        consumerLabel={unit.consumer && unit.consumer.scopeId !== 'root' ? '发起方' : '主会话'}
+        consumerLabel={
+          unit.consumer && unit.consumer.scopeId !== 'root' ? t('发起方') : t('主会话')
+        }
       />
     </section>
   );
@@ -606,6 +628,7 @@ const DiscussionMessages = memo(function DiscussionMessages({
   verification: BilateralDialogueState['verification'];
   onArtifact: ArtifactAction;
 }) {
+  useInterfaceLanguage();
   const renderRounds = (segment: typeof current, archived: boolean) =>
     segment.rounds.map((round) => (
       <ConversationRound
@@ -621,7 +644,7 @@ const DiscussionMessages = memo(function DiscussionMessages({
       />
     ));
   return (
-    <ol className="rd-conversation chat-composer-width" aria-label="推理消息">
+    <ol className="rd-conversation chat-composer-width" aria-label={t('推理消息')}>
       {segments.flatMap((segment) => [
         ...renderRounds(segment, true),
         ...(segment.review
@@ -638,7 +661,7 @@ const DiscussionMessages = memo(function DiscussionMessages({
           <article
             className="rd-message chat-message from-user"
             data-speaker="user"
-            aria-label="你的补充"
+            aria-label={t('你的补充')}
           >
             <div className="rd-message-body">
               <ReasoningMessageContent text={segment.message.text} />

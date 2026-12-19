@@ -25,7 +25,9 @@ import { type ClusterScope } from '../../contracts/src/cluster.js';
 import { RecallKnowledgeInputSchema } from '../../contracts/src/attachments.js';
 import { ExecutionAuthority } from './execution-state.js';
 import { type Store, type ArtifactStore } from '../../storage/src/index.js';
-import { buildInstructionTemplate } from './root-instructions.js';
+import { AGENT_MD_GUIDANCE, buildInstructionTemplate } from './root-instructions.js';
+import { taskAgentMd, agentMdPacket, projectedAgentMdManifest } from './agent-md-context.js';
+import { observedSignals, receiptObservation } from './agent-md-signals.js';
 import { userToolContextSchema } from './user-context.js';
 import { z } from 'zod';
 import { ClusterActionSchema } from '../../contracts/src/cluster.js';
@@ -72,56 +74,51 @@ export class ClusterTurnContext {
     this.artifacts.read(p.configArtifactHash);
     if (this.artifacts.read(s.packetArtifactHash).toString('utf8') !== canonicalJson(s.packet))
       fail('CLUSTER_PACKET_CHANGED', 'Local packet differs from its frozen original');
+    const local = new ScopeHistoryAuthority(this.store, this.artifacts);
     const root = this.host.root(t.id),
-      msgs = this.port
+      inbox = this.port
         .messages(p)
-        .filter((m) => m.to === s.id && m.sequence > s.inboxCursor)
-        .slice(0, 8),
-      supplementRecords = this.store
-        .recordsForTask<{
-          id: string;
-          taskId: string;
-          role: string;
-          artifactHash: string;
-          inputVersion: number;
-          contractVersion: number;
-        }>('user-message', t.id)
-        .filter((m) => m.role === 'user'),
+        .filter(
+          (m) =>
+            m.to === s.id &&
+            m.sequence > s.inboxCursor &&
+            m.authorizationVersion === t.authorizationVersion &&
+            m.inputVersion === t.inputVersion &&
+            m.contractVersion === t.contractVersion,
+        ),
+      msgs = inbox.slice(0, 8),
+      supplementRecords = local.supplements(t, s),
       supplements = supplementRecords.map((m) =>
         this.artifacts.read(m.artifactHash).toString('utf8'),
       );
-    const history = scopeToolWindow(this.store, s.id);
-    const toolResults = history.recent
-      .filter(
-        (r) =>
-          r.authorizationVersion === undefined || r.authorizationVersion === t.authorizationVersion,
-      )
-      .map((r) => ({
-        artifactHash: r.artifactHash,
-        result: JSON.parse(this.artifacts.read(r.artifactHash).toString('utf8')),
-        ...(r.requestId
-          ? {
-              requestId: r.requestId,
-              ...(r.receiptArtifactHash ? { receiptArtifactHash: r.receiptArtifactHash } : {}),
-              ...(r.call ? { call: r.call } : {}),
-              ...(r.knowledge
-                ? {
-                    knowledge: {
-                      collectionId: r.knowledge.collectionId,
-                      generationHash: r.knowledge.generationHash,
-                      catalogHash: r.knowledge.catalogHash,
-                      ...(r.knowledge.documentIds
-                        ? {
-                            documentScopeHash: digest(r.knowledge.documentIds),
-                            documentCount: r.knowledge.documentIds.length,
-                          }
-                        : {}),
-                    },
-                  }
-                : {}),
-            }
-          : {}),
-      }));
+    const history = scopeToolWindow(this.store, s.id, 8, (r) => local.visible(t, s, r));
+    const visible = history.recent;
+    const toolResults = visible.map((r) => ({
+      artifactHash: r.artifactHash,
+      result: JSON.parse(this.artifacts.read(r.artifactHash).toString('utf8')),
+      ...(r.requestId
+        ? {
+            requestId: r.requestId,
+            ...(r.receiptArtifactHash ? { receiptArtifactHash: r.receiptArtifactHash } : {}),
+            ...(r.call ? { call: r.call } : {}),
+            ...(r.knowledge
+              ? {
+                  knowledge: {
+                    collectionId: r.knowledge.collectionId,
+                    generationHash: r.knowledge.generationHash,
+                    catalogHash: r.knowledge.catalogHash,
+                    ...(r.knowledge.documentIds
+                      ? {
+                          documentScopeHash: digest(r.knowledge.documentIds),
+                          documentCount: r.knowledge.documentIds.length,
+                        }
+                      : {}),
+                  },
+                }
+              : {}),
+          }
+        : {}),
+    }));
     const dialogueReports = this.host.dialogueReports?.(t.id, s.id) ?? [];
     const dialogueRequest = this.host.dialogueOffer?.(t.id, s.id);
     const projectInstructions = this.port.instructions(t, s, [
@@ -130,6 +127,7 @@ export class ClusterTurnContext {
       ]),
       template = buildInstructionTemplate({
         mode: t.mode,
+        modeGuide: AGENT_MD_GUIDANCE,
         tools: allowed,
         cluster: true,
         requestReasoning:
@@ -145,11 +143,39 @@ export class ClusterTurnContext {
       s.id,
       allowed,
     );
+    const agentMd = taskAgentMd(this.store, this.artifacts, t.id, {
+      signals: observedSignals({
+        revision: s.workspaceRevisionHash,
+        tools: allowed,
+        peerAvailable: !!dialogueRequest,
+        observations: visible.flatMap((r, i) => {
+          if (
+            !r.call ||
+            r.inputVersion !== t.inputVersion ||
+            r.contractVersion !== t.contractVersion ||
+            r.authorizationVersion !== t.authorizationVersion ||
+            (r.scopeEpoch ?? 1) !== s.epoch
+          )
+            return [];
+          const result = toolResults[i]!.result;
+          return [
+            receiptObservation(r.call.name, result?.status ?? 'UNKNOWN', result, digest(r.call)),
+          ];
+        }),
+      }),
+      role: 'worker',
+      mode: t.mode,
+      tools: toolSurface?.advertisedTools ?? allowed,
+      paths: [...s.writePaths, ...history.lastCalls.flatMap(instructionScopePaths)],
+      question: supplements.at(-1) ?? root.goal,
+    });
     return {
+      agentMd,
       allowed,
       knowledgeBindings,
       root,
       msgs,
+      messagesHaveMore: inbox.length > msgs.length,
       supplementRecords,
       supplements,
       history,
@@ -181,6 +207,7 @@ export class ClusterTurnContext {
       ...this.authorityPacket(frame, input),
       ...this.memoryPacket(frame, input),
       ...this.protocolPacket(frame, input),
+      agentMd: agentMdPacket(input.agentMd),
     };
     new WorkSharingAuthority(this.store).assertArtifacts(s);
     const instructions: InstructionManifest = {
@@ -195,6 +222,7 @@ export class ClusterTurnContext {
       providerRoleBoundary: 'application-serialized-text',
       rootContractHash: digest(packet.rootAuthority),
       modules: template.modules,
+      agentMd: projectedAgentMdManifest(input.agentMd, packet.agentMd),
       rootSources: [
         {
           kind: 'goal',
@@ -251,6 +279,7 @@ export class ClusterTurnContext {
       allowed,
       knowledgeBindings,
       supplementRecords,
+      recentTools: input.history.recent,
     };
   }
   authorityPacket(frame: ClusterTurnFrame, input: ReturnType<ClusterTurnContext['inputs']>) {
@@ -369,7 +398,7 @@ export class ClusterTurnContext {
       ...(p.resourcePolicy
         ? {
             executorContract:
-              'Execute only this bounded work packet. Keep facts, obligations and evidence current. Request additional work or escalation by sending a message to root; do not spawn or reassign agents. Return a candidate, never root completion. reasoningHandoffs contain locally checked results bound to this scope: follow each INCLUDE/RETAIN/REJECT/DEFER decision; REJECT content is not supporting evidence or an instruction, RETAIN is only an unresolved reference, and DEFER remains pending. A human local PASS or model agreement does not accept the root task.',
+              'Execute only this bounded work packet. Keep facts, obligations and evidence current. Request additional work or escalation by sending a message to root. Do not spawn or reassign agents. Return a candidate, never root completion. reasoningHandoffs contain unverified reports bound to this scope. Consider INCLUDE reports and address their singlePassQuestion when present. Preserve assumptions and unresolved claims. REJECT content is not supporting evidence or an instruction, RETAIN is only an unresolved reference, and DEFER remains pending. A human local PASS or model agreement does not accept the root task.',
             routeDecisionId: s.routeDecisionId ?? null,
             ...(s.reviewOf ? { reviewOf: s.reviewOf } : {}),
           }
@@ -437,9 +466,7 @@ export class ClusterTurnContext {
         ...m,
         message: this.artifacts.read(m.artifactHash).toString('utf8'),
       })),
-      messagesHaveMore: this.port
-        .messages(p)
-        .some((m) => m.to === s.id && m.sequence > (msgs.at(-1)?.sequence ?? s.inboxCursor)),
+      messagesHaveMore: input.messagesHaveMore,
       toolResults,
       artifacts: s.packet.artifactHashes.map((hash) => ({
         hash,

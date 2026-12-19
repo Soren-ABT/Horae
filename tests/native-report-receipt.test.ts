@@ -30,7 +30,7 @@ const candidate = {
 };
 const raw = canonicalJson(candidate);
 
-it('accepts a declared delivery only for one matching sealed report and without another action', () => {
+it('delivers one declared answer and attributes only a matching sealed report', () => {
   const call = {
     id: 'delivery-1',
     providerId: 'delivery-1',
@@ -73,9 +73,16 @@ it('accepts a declared delivery only for one matching sealed report and without 
     message: expect.stringContaining('NOT_ADVERTISED'),
   });
   const changed = { dialogueReports: [{ ...report, reportArtifactHash: 'c'.repeat(64) }] };
-  expect(convert(changed)).toMatchObject({
-    kind: 'progress',
-    message: expect.stringContaining('INVALID_ARGUMENTS'),
+  const unattributed = convert(changed);
+  expect(unattributed).toMatchObject({ kind: 'candidate', message: candidate.message });
+  expect(unattributed).not.toHaveProperty('dialogueUse');
+  expect(nativeReportReference(changed)).not.toBe(ref);
+  const rebound = { ...call, arguments: {
+    ...call.arguments, dialogueUse: { ...call.arguments.dialogueUse, reportRef: nativeReportReference(changed)! },
+  } };
+  expect(convert(changed, [rebound])).toMatchObject({
+    kind: 'candidate', message: candidate.message,
+    dialogueUse: { ...identity, reportArtifactHash: 'c'.repeat(64), ...disposition },
   });
   const companion = { ...call, id: 'read', providerId: 'read', name: 'agent_delegate' };
   expect(convert(packet, [call, companion])).toMatchObject({

@@ -23,7 +23,7 @@ export function useScheduledSidebarController() {
   });
   const [collapsed, setCollapsed] = useState<Record<Group, boolean>>({
     running: false,
-    paused: true,
+    paused: false,
     done: true,
   });
   const { tasks, failures, error, setError, load, isCurrent } = useScheduledLedger(trash);
@@ -111,6 +111,7 @@ export function useScheduledSidebarController() {
     closeHistory,
     statusFilter,
     hasStatusFilter,
+    empty: tasks?.length === 0 && !error,
     showNoMatches: tasks !== null && !error && !visible.length && (hasStatusFilter || !!searchText),
     setStatusFilter,
     collapsed,

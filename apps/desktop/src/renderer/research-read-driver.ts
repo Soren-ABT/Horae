@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import type { UserResearchView } from '../../../../packages/contracts/src/research.js';
 import { PanelReadOwner } from './panel-read-owner.js';
 import { errorMessage } from './research-labels.js';
@@ -42,7 +43,7 @@ export function createResearchStateReader(ports: Ports) {
                 (item) => item && item.taskId !== ports.taskId,
               )
             )
-              throw new Error('科研证据的任务身份不匹配，未显示结果。');
+              throw new Error(t('科研证据的任务身份不匹配，未显示结果。'));
             return { key, version, ok: true as const, value };
           } catch (error) {
             return { key, version, ok: false as const, error };

@@ -31,7 +31,6 @@ import {
   createWorkspaceResearchIdentity,
   useWorkspaceResearchRead,
 } from './workspace-research-read.js';
-import { createWorkspaceReviewActions } from './workspace-review-actions.js';
 import { createWorkspaceRunAction } from './workspace-run-action.js';
 import { useWorkspaceShortcuts } from './workspace-shortcuts.js';
 import { useWorkspaceActivityInspection } from './workspace-activity-inspection.js';
@@ -99,7 +98,7 @@ export function useUserWorkspaceController({
 }: {
   task: UserTaskView;
   connections: ConnectionSummary[];
-  modelExecution: boolean;
+  modelExecution: boolean | undefined;
   background: boolean;
   busy: string;
   isPending: (label: string) => boolean;
@@ -150,7 +149,6 @@ export function useUserWorkspaceController({
     String(storedSubmission.value?.runPolicy?.maxSteps ?? task.run?.maxSteps ?? presetSteps),
   );
   const [handoffOpen, setHandoffOpen] = useState(false);
-  const [collaborationOpen, setCollaborationOpen] = useState(false);
   const [cursor, setCursor] = useState<MessagePageCursor>('latest');
   const [atBottom, setAtBottom] = useState(true);
 
@@ -172,7 +170,6 @@ export function useUserWorkspaceController({
     resolvedSearchJump,
     reset: resetMessagePage,
   } = useMessagePage(task, cursor, searchJump);
-  const activityGroups = useActivityGroups(page);
   const lastSearchJump = useRef<string | null>(null);
   const locatedSearchJump = useRef<string | null>(null);
   const [runEvents, setRunEvents] = useState(events);
@@ -269,6 +266,8 @@ export function useUserWorkspaceController({
   };
   useWorkspaceHistoryRead({ panel, view, setRunEvents, setRunEventsError });
   const approvals = useTaskApprovals(view.task.id, view.task.revision);
+  const activityGroups = useActivityGroups(page, approvals.view?.requests);
+  const awaitingApproval = !!approvals.view?.pendingCount;
   /*
    * The task's frozen permission preset. Loaded here rather than in the composer
    * so the chip in the task header and the menu in the composer read one value.
@@ -283,14 +282,6 @@ export function useUserWorkspaceController({
   // Sequence gaps are never interpreted as a public-message count.
   const ref = { taskId: view.task.id, expectedRevision: view.task.revision };
   const openResources = () => openPanel('context');
-  const openCollaboration = () => {
-    openPanel('models');
-    setCollaborationOpen(true);
-  };
-  const collaborationModel =
-    task.collaboration?.state.phase === 'REVIEW'
-      ? task.collaboration.reviewer.modelBinding.model
-      : root.modelBinding.model;
   useWorkspaceMessageNavigation({
     messageNavigation,
     lastSearchJump,
@@ -308,7 +299,7 @@ export function useUserWorkspaceController({
     page,
   });
 
-  const { connectionIssue, primaryConnectionIssue } = workspaceConnectionState({
+  const connectionState = workspaceConnectionState({
     modelExecution,
     task,
     connections,
@@ -345,11 +336,14 @@ export function useUserWorkspaceController({
           : requiresQueue
             ? '下个边界应用并推进'
             : '提交并推进';
-  const updateMessage = (value: string) => {
+  const updateMessage = (value: string, requireSaved = false) => {
+    const issue = saveMessageDraft(view.task.id, value);
+    setDraftSaveError(issue);
+    if (issue && requireSaved) return false;
     messageRef.current = value;
     setMessage(value);
     onDraftChange?.(value);
-    setDraftSaveError(saveMessageDraft(view.task.id, value));
+    return true;
   };
   const reasoning = useTaskReasoning({
     authorityIdentity: taskReadIdentity(task.view.task),
@@ -378,7 +372,7 @@ export function useUserWorkspaceController({
     reasoningBlocked,
   } = workspaceReasoningState({
     taskResources,
-    primaryConnectionIssue,
+    primaryConnectionIssue: connectionState.primaryConnectionIssue,
     reasoning,
     message,
     run,
@@ -416,6 +410,8 @@ export function useUserWorkspaceController({
   const { receiveSubmission, requestComposerSubmit, submitMessage, applyQueued } =
     createWorkspaceSubmissionActions({
       setSubmissionReceipt,
+      submissionReceipt,
+      workspaceAlive,
       pendingSubmissionRef,
       attachments,
       view,
@@ -431,14 +427,16 @@ export function useUserWorkspaceController({
       allowedActions,
       delivery,
       validSteps,
-      connectionIssue,
+      connectionIssue: connectionState.connectionIssue,
       requiresQueue,
+      queuedMessages,
       run,
       maximum,
       perform,
     });
   useWorkspaceSubmissionReads({
     pendingSubmission,
+    isPending,
     submissionReceipt,
     view,
     receiveSubmission,
@@ -461,7 +459,6 @@ export function useUserWorkspaceController({
     isPending,
     setReviewedCandidateHash,
   });
-
   const sendDisabled =
     isPending('submit-user') ||
     isPending('start-user') ||
@@ -470,10 +467,14 @@ export function useUserWorkspaceController({
     (!pendingSubmission &&
       (message.trim() || attachments.hasItems
         ? !allowedActions.append ||
+          (!message.trim() && attachments.selections.length === 0) ||
           !attachments.ready ||
           messageTooLarge ||
-          (delivery !== 'save' && (!validSteps || !!connectionIssue))
-        : (!allowedActions.start && !allowedActions.resume) || !!connectionIssue || !validSteps));
+          (delivery !== 'save' && (!validSteps || !!connectionState.connectionIssue))
+        : awaitingApproval ||
+          (!allowedActions.start && !allowedActions.resume) ||
+          !!connectionState.connectionIssue ||
+          !validSteps));
   const continueTask = createWorkspaceRunAction({
     currentSubmissionAction,
     submitMessage,
@@ -504,23 +505,6 @@ export function useUserWorkspaceController({
     page,
     activityGroups,
   );
-  const review = createWorkspaceReviewActions({
-    task,
-    currentCandidate,
-    approved,
-    cancelled,
-    busy,
-    allowedActions,
-    message,
-    reviewedCandidateHash,
-    candidate,
-    researchLoading,
-    researchError,
-    researchView,
-    researchAcknowledgment,
-    perform,
-    ref,
-  });
   const toggleHelpful = (hash: string) => {
     setHelpful((old) => {
       const next = { ...old };
@@ -538,7 +522,7 @@ export function useUserWorkspaceController({
     }
     synth.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = 'zh-CN';
+    utterance.lang = /[\u3400-\u9fff]/u.test(text) ? 'zh-CN' : 'en-US';
     synth.speak(utterance);
   };
   return {
@@ -555,10 +539,8 @@ export function useUserWorkspaceController({
     candidate,
     closeWorkspaceTab,
     clusterStrategy,
-    collaborationModel,
-    collaborationOpen,
     commandActions,
-    connectionIssue,
+    ...connectionState,
     connections,
     continueTask,
     conversationTitle,
@@ -593,7 +575,6 @@ export function useUserWorkspaceController({
     openSettings,
     onTaskResources,
     openCandidate,
-    openCollaboration,
     openDeliveredAnswer,
     openPanel,
     openPublic,
@@ -607,6 +588,7 @@ export function useUserWorkspaceController({
     panel,
     panelNames,
     pendingApproval,
+    awaitingApproval,
     pendingSubmission,
     pendingSubmissionRef,
     perform,
@@ -640,7 +622,6 @@ export function useUserWorkspaceController({
     resetMessagePage,
     resolvedSearchJump,
     resources,
-    review,
     reviewedCandidateHash,
     revokeAttachment,
     root,
@@ -652,7 +633,6 @@ export function useUserWorkspaceController({
     sendDisabled,
     setAtBottom,
     setAutomatic,
-    setCollaborationOpen,
     setCursor,
     setDelivery,
     setHandoffOpen,
@@ -709,7 +689,7 @@ function UserTaskWorkspaceInstance(props: UserTaskWorkspaceProps) {
   const appendNote = useEffectEvent((event: Event) => {
     const { taskId, text } = (event as CustomEvent<{ taskId: string; text: string }>).detail;
     if (taskId === model.view.task.id)
-      model.updateMessage([model.message, text].filter(Boolean).join('\n\n'));
+      model.updateMessage([model.messageRef.current, text].filter(Boolean).join('\n\n'));
   });
   useEffect(() => {
     const append = (event: Event) => appendNote(event);

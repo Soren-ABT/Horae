@@ -1,3 +1,4 @@
+import { t } from '../i18n.js';
 import { useState } from 'react';
 import type { ResourcePreferences } from '../../../../../packages/contracts/src/model-resources.js';
 
@@ -13,15 +14,15 @@ export function ResourceLimits({
   const [limits, setLimits] = useState(preferences.limits);
   return (
     <details>
-      <summary>运行上限</summary>
+      <summary>{t('运行上限')}</summary>
       <div className="form-columns">
         {(
           [
-            ['maxCalls', '调用次数', 1, 1000000],
-            ['maxSteps', '主线轮次', 1, 200],
-            ['maxActive', '并行调用', 2, 4],
-            ['maxScopes', '工作包数量', 1, 32],
-            ['maxTurnsPerScope', '每工作包轮次', 1, 200],
+            ['maxCalls', t('调用次数'), 1, 1000000],
+            ['maxSteps', t('主线轮次'), 1, 200],
+            ['maxActive', t('并行调用'), 2, 4],
+            ['maxScopes', t('工作包数量'), 1, 32],
+            ['maxTurnsPerScope', t('每工作包轮次'), 1, 200],
           ] as const
         ).map(([key, label, min, max]) => (
           <label key={key}>
@@ -42,7 +43,7 @@ export function ResourceLimits({
         disabled={disabled}
         onClick={() => onSave(limits)}
       >
-        保存上限
+        {t('保存上限')}
       </button>
     </details>
   );

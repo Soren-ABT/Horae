@@ -18,6 +18,7 @@ import { hasUnixControl, openUnixControl } from './unix-control.js';
 import type { UserHostExecView } from '../../contracts/src/host-exec-grant.js';
 import type { SessionInfo } from '../../contracts/src/session-api.js';
 import { PtySessions } from './pty-sessions.js';
+import { openPreviewChannel } from './preview-channel.js';
 import { markUpgradeBackup } from '../../storage/src/upgrade-backup-origin.js';
 
 export interface EndpointFile extends EndpointIdentity {
@@ -38,12 +39,29 @@ export function endpointPath(dataDir: string): string {
   return join(dataDir, 'control-endpoint.json');
 }
 
+function publishEndpoint(path: string, endpoint: EndpointFile | UnixEndpointFile) {
+  const temporary = `${path}.${endpoint.instanceId}.tmp`;
+  const fd = openSync(temporary, 'wx', 0o600);
+  try {
+    try {
+      writeFileSync(fd, JSON.stringify(endpoint));
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(temporary, path);
+  } finally {
+    if (existsSync(temporary)) unlinkSync(temporary);
+  }
+}
+
 export async function servePipeDaemon(dataDir: string): Promise<void> {
   const unix = hasUnixControl();
   const client = await KernelClient.open(dataDir);
   const key = randomBytes(32);
   let server: { close(): Promise<void> } | undefined;
   let terminals: PtySessions | undefined;
+  let preview: Awaited<ReturnType<typeof openPreviewChannel>> | undefined;
   const instanceId = randomUUID();
   const path = endpointPath(dataDir);
   let closeResolve!: () => void;
@@ -70,6 +88,15 @@ export async function servePipeDaemon(dataDir: string): Promise<void> {
       ownerEpoch: info.ownerEpoch,
     };
     const service = new DesktopService(client, dataDir, () => {}, undefined, true);
+    try {
+      preview = await openPreviewChannel(key, identity, (input) =>
+        service.handle('desktop.readAssistantPreview', input),
+      );
+    } catch (error) {
+      // A profile that cannot bind loopback can still serve preview reads over its native pipe.
+      const code = (error as NodeJS.ErrnoException).code;
+      if (!['EACCES', 'EPERM', 'EADDRINUSE', 'EADDRNOTAVAIL'].includes(code ?? '')) throw error;
+    }
     terminals = new PtySessions(dataDir, async (taskId) => {
       const task = await client.request<SessionInfo | null>('control.sessionInfo', { taskId });
       if (!task) return null;
@@ -88,7 +115,11 @@ export async function servePipeDaemon(dataDir: string): Promise<void> {
       async (method, params, mutationId) => {
         if (shuttingDown || preparingUpdate) throw new Error('DAEMON_STOPPING');
         if (method === 'ping')
-          return { ...identity, eventCursor: await client.request('event.cursor') };
+          return {
+            ...identity,
+            eventCursor: await client.request('event.cursor'),
+            ...(preview && { assistantPreviewPort: preview.port }),
+          };
         if (method === 'profile.backup') {
           if (typeof params !== 'string' || params.length > 4096 || !isAbsolute(params))
             throw new Error('INVALID_BACKUP_DESTINATION');
@@ -143,20 +174,7 @@ export async function servePipeDaemon(dataDir: string): Promise<void> {
     };
     server = await (unix ? openUnixControl(options) : NativePipeServer.open(options));
     if (actorStopped) throw new Error('ACTOR_STOPPED');
-    const endpoint: EndpointFile | UnixEndpointFile = { ...identity, pipeName, ...secret };
-    const temporary = `${path}.${instanceId}.tmp`;
-    const fd = openSync(temporary, 'wx', 0o600);
-    try {
-      try {
-        writeFileSync(fd, JSON.stringify(endpoint));
-        fsyncSync(fd);
-      } finally {
-        closeSync(fd);
-      }
-      renameSync(temporary, path);
-    } finally {
-      if (existsSync(temporary)) unlinkSync(temporary);
-    }
+    publishEndpoint(path, { ...identity, pipeName, ...secret });
     process.once('SIGTERM', stop);
     process.once('SIGINT', stop);
     await closed;
@@ -167,6 +185,7 @@ export async function servePipeDaemon(dataDir: string): Promise<void> {
     if (shutdownTimer) clearTimeout(shutdownTimer);
     unsubscribeStopped();
     unsubscribeEvents();
+    preview?.close();
     await server?.close();
     await terminals?.shutdown();
     key.fill(0);

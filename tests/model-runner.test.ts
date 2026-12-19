@@ -14,6 +14,7 @@ import {
   reconcileModelTask,
 } from '../dist/packages/kernel/src/model-runner.js';
 import { estimateReservation } from '../dist/packages/providers/src/billing.js';
+import { MODEL_STREAM_LIMITS } from '../dist/packages/providers/src/evidence.js';
 import { OFFICIAL_ENDPOINTS } from '../dist/packages/providers/src/types.js';
 import { ArtifactStore, StreamSpool } from '../dist/packages/storage/src/index.js';
 import type { ModelRunOptions, ModelRunPhase } from '../packages/kernel/src/model-runner.js';
@@ -527,26 +528,32 @@ describe('ledger-fenced single-model execution through real SDKs', () => {
     expect(result.evidence).toEqual([]);
   });
 
-  it('records an oversized native frame as uncertain instead of replaying the request', async () => {
-    const { directory, client, taskId } = await setup();
-    let requests = 0;
-    const result = await runModelTask(
-      client,
-      directory,
-      taskId,
-      options('openai', {
-        fetch: async () => {
-          requests++;
-          return response('openai', frames('openai', 'x'.repeat(300 * 1024)));
-        },
-      }),
-    );
-    expect(requests).toBe(1);
-    expect(result.task.status).toBe('BLOCKED');
-    expect(result.operations[0]?.status).toBe('UNKNOWN');
-    expect(result.evidence).toEqual([]);
-    expect(StreamSpool.inspect(directory, result.operations[0]!.id).manifest.state).toBe('error');
-  });
+  it.each([
+    [300 * 1024, 'completed'],
+    [MODEL_STREAM_LIMITS.maxFrameBytes + 1, 'error'],
+  ] as const)(
+    'records a %i-byte native payload as %s and never replays an uncertain operation',
+    async (size, state) => {
+      const { directory, client, taskId } = await setup();
+      let requests = 0;
+      const result = await runModelTask(
+        client,
+        directory,
+        taskId,
+        options('openai', {
+          fetch: async () => {
+            requests++;
+            return response('openai', frames('openai', 'x'.repeat(size)));
+          },
+        }),
+      );
+      expect(requests).toBe(1);
+      expect(result.task.status).toBe('BLOCKED');
+      expect(result.operations[0]?.status).toBe('UNKNOWN');
+      expect(result.evidence).toEqual([]);
+      expect(StreamSpool.inspect(directory, result.operations[0]!.id).manifest.state).toBe(state);
+    },
+  );
 
   it('preserves the durable budget-bound violation without attempting acceptance', async () => {
     const { directory, client, taskId } = await setup();

@@ -1,0 +1,28 @@
+export const toolDetail: Record<string, string> = {
+  文件自动换行: 'Wrap file contents',
+  复制读取片段: 'Copy recorded excerpt',
+  '复制输出（仅当前段）': 'Copy output (current section only)',
+  前一段输出: 'Previous output',
+  最后一段输出: 'Last output',
+  '第 {current} 段，共 {count} 段': 'Section {current} of {count}',
+  '无法加载这次命令的记录。': 'Could not load the record for this command.',
+  '无法加载这段输出。': 'Could not load this section of output.',
+  '命令因内存不足而终止。': 'The command ran out of memory.',
+  '此操作被工具规则阻止。': 'A tool rule blocked this action.',
+  '此操作需要审批，当前已关闭审批。':
+    'This action requires approval, which is currently turned off.',
+  '当前策略不允许此操作。': 'The current policy does not allow this action.',
+  '此操作超出沙箱授权范围。': 'This action is outside the sandbox permissions.',
+  '审批已过期。': 'The approval expired.',
+  '此请求未获批准。': 'This request was declined.',
+  '运行权限已更改。': 'Run permissions have changed.',
+  '已达到运行时限。': 'The execution time limit was reached.',
+  '运行环境不可用。': 'The execution environment is unavailable.',
+  '无法确认命令是否已启动。': 'Could not confirm whether the command started.',
+  '命令可能已截短。': 'The command may be truncated.',
+  '这次请求使用了旧版本的工作副本。': 'This request used an earlier version of the working copy.',
+  '当前工作副本中没有这个工作目录。':
+    'The working directory is missing from this version of the working copy.',
+  '本次任务的运行额度已用完。': 'The execution budget for this task is exhausted.',
+  '运行位置已更改。': 'The execution location changed.',
+};

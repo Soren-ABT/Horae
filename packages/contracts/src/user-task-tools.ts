@@ -10,6 +10,7 @@ import {
 } from './research-tool.js';
 import {
   KnowledgeBindingSchema,
+  type KnowledgeRanking,
   type KnowledgeToolCall,
   type KnowledgeToolResult,
   type KnowledgeBinding,
@@ -88,6 +89,8 @@ export interface UserToolRequest {
   webSearchRevision?: number;
   mcpBinding?: McpTaskBinding;
   knowledge?: KnowledgeBinding;
+  /** Frozen on release. Older requests replay the generation's original scoring. */
+  knowledgeRanking?: KnowledgeRanking;
   research?: ResearchBinding;
   executionJobId?: string;
   workspaceId?: string;

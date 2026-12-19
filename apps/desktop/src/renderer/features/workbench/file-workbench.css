@@ -5,7 +5,7 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  background: #fff;
+  background: var(--workspace-paper);
 }
 
 .file-workbench[hidden] {
@@ -21,8 +21,8 @@
   gap: 2px;
   overflow: hidden;
   white-space: nowrap;
-  color: #8b8d8e;
-  font-size: 13px;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
 }
 
 .workbench-segment {
@@ -34,11 +34,11 @@
 
 .workbench-separator {
   padding: 0 3px;
-  color: #c2c2c0;
+  color: var(--text-faint);
 }
 
 .workbench-path strong {
-  color: #2b2d2e;
+  color: var(--text);
   font-weight: 500;
 }
 .file-crumbs {
@@ -95,7 +95,7 @@
   top: -5px;
   background: var(--surface);
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 .crumb-menu-heading button {
   display: grid;
@@ -112,7 +112,7 @@
 .crumb-menu > button {
   width: 100%;
   border-radius: 6px;
-  font-size: 13px;
+  font-size: var(--text-sm);
   text-align: start;
 }
 .crumb-menu button:is(:hover, :focus-visible) {
@@ -121,7 +121,7 @@
 .crumb-menu p,
 .crumb-menu small {
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: var(--text-xs);
 }
 .crumb-menu p {
   padding: 0 8px;
@@ -131,14 +131,13 @@
   min-height: 0;
   overflow: auto;
   scrollbar-gutter: stable;
-  padding: 20px clamp(18px, 4%, 40px) 48px;
+  padding: 24px clamp(18px, 5%, 48px) 48px;
 }
 .workbench-document .chat-content {
-  max-width: 80ch;
+  max-width: min(80ch, 44em);
   margin-inline: auto;
   color: var(--text);
-  font-size: 14px;
-  line-height: 1.8;
+  font: var(--chat-text-size)/1.8 var(--chat-font);
   overflow-wrap: anywhere;
 }
 .workbench-document .chat-content > :first-child {
@@ -154,16 +153,16 @@
   height: 28px;
   line-height: 20px;
   padding: 0 11px;
-  border: 1px solid #e5e5e2;
-  border-radius: 999px;
-  background: #fff;
-  color: #4a4d4f;
-  font-size: 13px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--workspace-paper);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
 }
 
 .workbench-toggle:hover:not(:disabled),
 .workbench-toggle.is-on {
-  background: #f3f3f1;
+  background: var(--surface-soft);
 }
 .workbench-toggle:disabled {
   opacity: 0.45;
@@ -175,9 +174,9 @@
   min-height: 0;
   overflow: auto;
   padding: 5px 0 48px;
-  background: #fff;
+  background: var(--workspace-paper);
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: var(--text-sm);
   line-height: 20px;
 }
 
@@ -193,15 +192,15 @@
   grid-row: 1;
   text-align: center;
   color: var(--text-muted);
-  font: 13px/24px var(--font-mono);
+  font: var(--text-sm)/24px var(--font-mono);
   user-select: none;
 }
 
 .workbench-ln {
   grid-column: 1;
   grid-row: 1;
-  color: #85898b;
-  font-size: 12px;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
   line-height: 24px;
   text-align: right;
   user-select: none;
@@ -211,55 +210,55 @@
   display: block;
   min-width: max-content;
   padding: 0 16px 0 0;
-  color: #24272a;
+  color: var(--text);
   margin: 0;
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: var(--text-sm);
   line-height: 24px;
   white-space: pre;
 }
 
 .workbench-line.is-add {
   background: var(--diff-add-bg);
-  border-inline-start-color: #029e42;
+  border-inline-start-color: var(--diff-add);
 }
 
 .workbench-line.is-add .workbench-ln,
 .workbench-line.is-add .workbench-sign {
-  color: #5d9a6f;
+  color: var(--diff-add);
 }
 
 .workbench-line.is-remove {
   background: var(--diff-remove-bg);
-  border-inline-start-color: #b7212f;
+  border-inline-start-color: var(--diff-remove);
 }
 
 .workbench-line.is-remove .workbench-ln,
 .workbench-line.is-remove .workbench-sign {
-  color: #b77c7c;
+  color: var(--diff-remove);
 }
 
 .workbench-token.is-string {
-  color: #2f8a4f;
+  color: var(--diff-add);
 }
 
 .workbench-token.is-keyword {
-  color: #8a5cd6;
+  color: var(--accent-strong);
 }
 
 .workbench-token.is-number {
-  color: #2f6fb0;
+  color: color-mix(in srgb, var(--warning) 66%, var(--text));
 }
 
 .workbench-token.is-comment {
-  color: #90959a;
+  color: var(--text-secondary);
 }
 
 .workbench-message {
   margin: 0;
   padding: 20px;
-  color: #8b8b8b;
-  font-size: 13px;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
 }
 .bench-page-footer {
   flex: none;
@@ -278,7 +277,9 @@
   flex: 0 0 auto;
   max-height: 200px;
   overflow: auto;
-  padding: 8px 12px;
+  padding: 10px 14px;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
   border-bottom: 1px solid var(--line);
   font-size: var(--text-xs);
 }

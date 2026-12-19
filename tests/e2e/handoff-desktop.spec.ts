@@ -107,7 +107,7 @@ test('desktop handoff keeps task authority and drafts, then explicitly advances 
         id: 'offline-handoff-calls',
         provider: 'openai',
         model: a.model,
-        inputTokenCeiling: 1000,
+        inputTokenCeiling: 10000,
         maxOutputTokens: 100,
       }),
     })) as TaskView;

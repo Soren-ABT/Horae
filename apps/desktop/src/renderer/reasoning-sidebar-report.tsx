@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { useState, type ReactNode } from 'react';
 import {
   usesDialogueEvidence,
@@ -77,18 +78,18 @@ function ArtifactButton({
 
 function CheckEvidence({ checks }: { checks: DialogueClaimCheck[] }) {
   return (
-    <Disclosure label="核查依据">
+    <Disclosure label={t('核查依据')}>
       <ul className="rd-report-list">
         {checks.map((c, i) => (
           <li key={i}>
             <ChatContent text={[c.probe, c.observed, c.consequence].join('\n\n')} />
             {c.witness?.kind === 'CALCULATION' && (
               <span className="rd-point-meta">
-                算术已复算 · {c.witness.operands.join('，')} → {c.witness.result}
+                {t('算术已复算 ·')} {c.witness.operands.join(t('，'))} → {c.witness.result}
               </span>
             )}
             {c.witness?.kind === 'QUOTE' && (
-              <blockquote title="已与本席读到的原文逐字核对">{c.witness.text}</blockquote>
+              <blockquote title={t('已与本席读到的原文逐字核对')}>{c.witness.text}</blockquote>
             )}
             {c.sources?.map((source) => (
               <code key={source}>{source}</code>
@@ -107,7 +108,7 @@ function PointReplies({ replies }: { replies: Reply[] }) {
         <li key={`${reply.turnId}:${reply.target}`}>
           <div className="rd-point-meta">
             <span className="rd-badge" data-disposition={reply.disposition}>
-              {dispositions[reply.disposition]}
+              {t(dispositions[reply.disposition]!)}
             </span>
           </div>
           <div className="rd-point-body">
@@ -138,7 +139,7 @@ function ReportPoint({
     <article className="rd-point" data-point-status={point.status}>
       <div className="rd-point-meta">
         <span className="rd-badge">
-          {point.kind && `${kindLabels[point.kind]} · `}
+          {point.kind && `${t(kindLabels[point.kind]!)} · `}
           {point.basis}
         </span>
       </div>
@@ -158,7 +159,7 @@ function ReportPoint({
       )}
       {point.conditions.length > 0 && (
         <dl className="rd-report-scope">
-          <dt>{point.kind === 'no_gain' ? '覆盖范围' : '适用条件'}</dt>
+          <dt>{point.kind === 'no_gain' ? t('覆盖范围') : t('适用条件')}</dt>
           {point.conditions.map((condition, index) => (
             <dd key={index}>{condition}</dd>
           ))}
@@ -169,13 +170,13 @@ function ReportPoint({
         replies.some((reply) => reply.disposition === 'RETAIN') ? (
           <PointReplies replies={replies} />
         ) : (
-          <Disclosure className="rd-point-responses" label="双方回应" count={replies.length}>
+          <Disclosure className="rd-point-responses" label={t('双方回应')} count={replies.length}>
             <PointReplies replies={replies} />
           </Disclosure>
         ))}
       {answer && <ReasoningAnswerDisclosure answer={answer} preview={point.text} />}
       {sources.length > 0 && (
-        <Disclosure className="rd-sources" label="引用来源" count={sources.length}>
+        <Disclosure className="rd-sources" label={t('引用来源')} count={sources.length}>
           <ul>
             {sources.map((source) => (
               <li key={source}>
@@ -222,8 +223,8 @@ function ReportVerification({
   return (
     <section className="rd-section">
       <h3 className="rd-section-title">
-        独立核查
-        {result.result === 'NEEDS_INPUT' && <span className="rd-badge">待补充</span>}
+        {t('独立核查')}
+        {result.result === 'NEEDS_INPUT' && <span className="rd-badge">{t('待补充')}</span>}
       </h3>
       <div className="rd-point rd-verification">
         <p className="rd-verification-question">{result.question}</p>
@@ -231,7 +232,7 @@ function ReportVerification({
           <ChatContent text={result.summary} />
         </div>
         {result.points.length > 0 && (
-          <Disclosure label="核查记录" count={result.points.length}>
+          <Disclosure label={t('核查记录')} count={result.points.length}>
             <ul>
               {result.points.map((point) => (
                 <li key={point.id}>
@@ -247,7 +248,7 @@ function ReportVerification({
           </Disclosure>
         )}
         <ArtifactButton hash={result.artifactHash} onArtifact={onArtifact}>
-          查看核查原件
+          {t('查看核查原件')}
         </ArtifactButton>
       </div>
     </section>
@@ -309,30 +310,31 @@ function StageResult({ report }: { report: DialogueReport }) {
     <section className="rd-section rd-report-lead">
       <h3 className="rd-section-title">
         {proposal.actionKind === 'REVIEW'
-          ? '评价结果'
+          ? t('评价结果')
           : stage.state === 'UNCONFIRMED'
-            ? '待确认的下一步'
-            : '下一步'}
+            ? t('待确认的下一步')
+            : t('下一步')}
       </h3>
       <ChatContent text={numericSummary ?? proposal.nextStep} />
       {stage.unreadOffer && (
         <p className="rd-conditions">
-          对方已收到提案文本的 {stage.unreadOffer.seen} / {stage.unreadOffer.total} 个字符。
+          {t('对方已收到提案文本的')} {stage.unreadOffer.seen} / {stage.unreadOffer.total}{' '}
+          {t('个字符。')}
         </p>
       )}
       <dl className="rd-report-scope">
-        <dt>适用范围</dt>
+        <dt>{t('适用范围')}</dt>
         <dd>
           <ChatContent text={proposal.use} />
         </dd>
       </dl>
       {numericSummary && (
-        <Disclosure label="提案原文">
+        <Disclosure label={t('提案原文')}>
           <ChatContent text={proposal.nextStep} />
         </Disclosure>
       )}
       {proposal.comparison && (
-        <Disclosure label="路线在什么情形下不同">
+        <Disclosure label={t('路线在什么情形下不同')}>
           <ChatContent text={proposal.comparison.scenario} />
           <dl className="rd-conditions">
             {proposal.comparison.routes.map(({ ref, implication }) => (
@@ -349,21 +351,21 @@ function StageResult({ report }: { report: DialogueReport }) {
         </Disclosure>
       )}
       {proposal.experiment && (
-        <Disclosure label="比较判据">
+        <Disclosure label={t('比较判据')}>
           <dl className="rd-conditions">
-            <dt>观察</dt>
+            <dt>{t('观察')}</dt>
             <dd>
               <ChatContent text={proposal.experiment.observation} />
             </dd>
-            <dt>第一种结果</dt>
+            <dt>{t('第一种结果')}</dt>
             <dd>
               <ChatContent text={proposal.experiment.ifFirst} />
             </dd>
-            <dt>第二种结果</dt>
+            <dt>{t('第二种结果')}</dt>
             <dd>
               <ChatContent text={proposal.experiment.ifSecond} />
             </dd>
-            <dt>仍难区分时</dt>
+            <dt>{t('仍难区分时')}</dt>
             <dd>
               <ChatContent text={proposal.experiment.inconclusive} />
             </dd>
@@ -371,16 +373,16 @@ function StageResult({ report }: { report: DialogueReport }) {
         </Disclosure>
       )}
       {distinct.size > 0 && (
-        <Disclosure label="保留意见" count={distinct.size}>
+        <Disclosure label={t('保留意见')} count={distinct.size}>
           <ul className="rd-report-list">
             {[...distinct.entries()].map(([key, r]) => (
               <li key={key}>
                 <strong>
                   {r.impact === 'BLOCKS_ACTION'
-                    ? '影响下一步'
+                    ? t('影响下一步')
                     : r.impact === 'LIMITS_CONCLUSION'
-                      ? '限定结论'
-                      : '可后查'}
+                      ? t('限定结论')
+                      : t('可后查')}
                 </strong>
                 <ChatContent text={r.reason} />
               </li>
@@ -389,7 +391,7 @@ function StageResult({ report }: { report: DialogueReport }) {
         </Disclosure>
       )}
       {review && (
-        <Disclosure label="复核意见">
+        <Disclosure label={t('复核意见')}>
           <ChatContent text={review.reason} />
         </Disclosure>
       )}
@@ -495,7 +497,7 @@ export function ReasoningSidebarReport({
       <div className="rd-report">
         <p>{report.unresolved[0]}</p>
         <Disclosure
-          label="待复核的补充"
+          label={t('待复核的补充')}
           count={report.unreviewedInputs.length}
           className="rd-section"
         >
@@ -514,23 +516,23 @@ export function ReasoningSidebarReport({
         <section className="rd-section">
           <h3 className="rd-section-title">
             {action === 'COMPARE'
-              ? '候选路线'
+              ? t('候选路线')
               : action === 'EXPERIMENT'
-                ? '实验所据观点'
+                ? t('实验所据观点')
                 : action === 'REVIEW'
-                  ? '评价依据'
+                  ? t('评价依据')
                   : staged
-                    ? '已核查的判断'
+                    ? t('已核查的判断')
                     : shared
-                      ? '共同结论'
-                      : '主要结论'}
+                      ? t('共同结论')
+                      : t('主要结论')}
           </h3>
           {showPoints(spotlight)}
         </section>
       )}
       {(disputed.length > 0 || unresolved.length > 0) && (
         <section className="rd-section">
-          <h3 className="rd-section-title">分歧与待验证项</h3>
+          <h3 className="rd-section-title">{t('分歧与待验证项')}</h3>
           {disputed.length > 0 && showPoints(disputed)}
           {unresolved.length > 0 && (
             <ul className="rd-report-list">
@@ -543,7 +545,7 @@ export function ReasoningSidebarReport({
       )}
       {report.nextSteps.length > 0 && (
         <section className="rd-section">
-          <h3 className="rd-section-title">后续建议</h3>
+          <h3 className="rd-section-title">{t('后续建议')}</h3>
           <ul className="rd-report-list">
             {report.nextSteps.map((step, index) => (
               <li key={index}>{step}</li>
@@ -554,7 +556,7 @@ export function ReasoningSidebarReport({
       {report.verification && (
         <ReportVerification result={report.verification} onArtifact={onArtifact} />
       )}
-      <Disclosure className="rd-section" label="双方最终判断" count={report.decisions.length}>
+      <Disclosure className="rd-section" label={t('双方最终判断')} count={report.decisions.length}>
         <div className="rd-decisions">
           {report.decisions.map((decision) => (
             <article key={decision.seat} className="rd-point">
@@ -566,23 +568,23 @@ export function ReasoningSidebarReport({
         </div>
       </Disclosure>
       {other.length > 0 && (
-        <Disclosure className="rd-section" label="其他观察与前提" count={other.length}>
+        <Disclosure className="rd-section" label={t('其他观察与前提')} count={other.length}>
           {showPoints(other)}
         </Disclosure>
       )}
       {unreviewed.length > 0 && (
-        <Disclosure className="rd-section" label="尚未比较的观点" count={unreviewed.length}>
+        <Disclosure className="rd-section" label={t('尚未比较的观点')} count={unreviewed.length}>
           {showPoints(unreviewed)}
         </Disclosure>
       )}
       {addressed.length > 0 && (
-        <Disclosure className="rd-section" label="已回应的讨论" count={addressed.length}>
+        <Disclosure className="rd-section" label={t('已回应的讨论')} count={addressed.length}>
           {showPoints(addressed)}
         </Disclosure>
       )}
       <footer className="rd-report-footer">
         <ArtifactButton hash={reportHash} onArtifact={onArtifact}>
-          查看报告原文
+          {t('查看报告原文')}
         </ArtifactButton>
       </footer>
     </div>

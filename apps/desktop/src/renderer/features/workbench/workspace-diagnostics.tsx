@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import { useCallback, useEffect, useState } from 'react';
 import type { WorkspaceDiagnosticsPage } from '../../../../../../packages/contracts/src/workspace-diagnostics.js';
 
@@ -36,7 +37,7 @@ export function WorkspaceDiagnostics({
         setPage(result);
         setOffset(next);
       } catch (failure) {
-        setError(failure instanceof Error ? failure.message : '无法读取文件诊断。');
+        setError(failure instanceof Error ? failure.message : t('无法读取文件诊断。'));
       } finally {
         setBusy(false);
       }
@@ -47,33 +48,37 @@ export function WorkspaceDiagnostics({
     if (autoCheck) void read(0);
   }, [autoCheck, read]);
   return (
-    <section className="workbench-diagnostics" aria-label="文件诊断">
+    <section className="workbench-diagnostics" aria-label={t('文件诊断')}>
       <button
         type="button"
         className="workbench-toggle"
         disabled={busy}
         onClick={() => void read(0)}
       >
-        {busy ? '正在检查…' : autoCheck ? '重新检查' : '检查当前文件'}
+        {busy ? t('正在检查…') : autoCheck ? t('重新检查') : t('检查当前文件')}
       </button>
       {error && <p role="alert">{error}</p>}
-      {page && page.status !== 'READY' && <p role="status">{statusCopy[page.status]}</p>}
+      {page && page.status !== 'READY' && <p role="status">{t(statusCopy[page.status]!)}</p>}
       {page?.status === 'READY' && (
         <>
-          <p role="status">TypeScript / JavaScript 单文件诊断{page.truncated ? ' · 已截断' : ''}</p>
+          <p role="status">
+            {t('TypeScript / JavaScript 单文件诊断')}
+            {page.truncated ? ' ' + t('· 已截断') : ''}
+          </p>
           {page.items.length ? (
             <ul>
               {page.items.map((item, index) => (
                 <li key={offset + index}>
                   <strong>
-                    第 {item.start.line + 1} 行，第 {item.start.character + 1} 列 · {item.code}
+                    {t('第')} {item.start.line + 1} {t('行，第')} {item.start.character + 1}{' '}
+                    {t('列 ·')} {item.code}
                   </strong>
                   <p>{item.message}</p>
                 </li>
               ))}
             </ul>
           ) : (
-            <p>此文件没有诊断条目。</p>
+            <p>{t('此文件没有诊断条目。')}</p>
           )}
           {offset > 0 && (
             <button
@@ -82,7 +87,7 @@ export function WorkspaceDiagnostics({
               disabled={busy}
               onClick={() => void read(Math.max(0, offset - 30))}
             >
-              上一页
+              {t('上一页')}
             </button>
           )}
           {page.nextOffset !== null && (
@@ -92,7 +97,7 @@ export function WorkspaceDiagnostics({
               disabled={busy}
               onClick={() => void read(page.nextOffset!)}
             >
-              下一页
+              {t('下一页')}
             </button>
           )}
         </>

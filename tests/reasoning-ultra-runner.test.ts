@@ -103,6 +103,7 @@ it('an Ultra worker receives its routed four-round bilateral result after the co
   const policySaved = gate(),
     workerCanRequest = gate();
   const reportText = 'Only a conditional boundary can be returned at this scope.';
+  const seatCalls: Array<{ round: number; phase: string; seat: string; model: string }> = [];
   let rootCalls = 0,
     workerCalls = 0,
     delivered = 0;
@@ -111,8 +112,10 @@ it('an Ultra worker receives its routed four-round bilateral result after the co
       expect(model).toBe('commander');
       return replayRouting('DIAGNOSE');
     }
-    if (model === 'reasoner')
+    if (model === 'reasoner' || model === 'critic') {
+      seatCalls.push({ round: p.discussion.number, phase: p.phase, seat: p.seat, model });
       return replaySpeech(p as Parameters<typeof replaySpeech>[0], reportText, [], 4);
+    }
     if (model === 'worker') {
       workerCalls++;
       if (p.dialogueReports?.length) {
@@ -141,6 +144,7 @@ it('an Ultra worker receives its routed four-round bilateral result after the co
         },
       });
     }
+    expect(model).toBe('commander');
     expect(p.dialogueReports ?? []).toHaveLength(0);
     if (++rootCalls === 1) {
       await policySaved.promise;
@@ -178,7 +182,7 @@ it('an Ultra worker receives its routed four-round bilateral result after the co
   policySaved.release();
   await until(async () => workerCalls === 1 && !!(await e.cluster()).plan?.rootWaiting);
   await until(async () => !(e.service as any).jobs.has(e.taskId));
-  expect(e.calls).not.toContain('reasoner');
+  expect(seatCalls).toEqual([]);
   workerCanRequest.release();
   await until(async () => delivered === 1, 45000).catch(async () => {
     throw new Error(
@@ -196,7 +200,14 @@ it('an Ultra worker receives its routed four-round bilateral result after the co
     );
   });
   await e.service.drain();
-  expect(e.calls.filter((model) => model === 'reasoner')).toHaveLength(16);
+  expect(seatCalls).toEqual(
+    [1, 2, 3, 4].flatMap((round) =>
+      ['DRAFT', 'RESPOND'].flatMap((phase) => [
+        { round, phase, seat: 'A', model: 'reasoner' },
+        { round, phase, seat: 'B', model: 'critic' },
+      ]),
+    ),
+  );
   expect(
     await e.service.handle('desktop.getUserReasoningTriggers', { taskId: e.taskId }),
   ).toMatchObject({ triggers: [{ status: 'DIALOGUE_DELIVERED' }] });
@@ -359,31 +370,16 @@ it('the real supervisor wakes a waiting commander runner for scoped reasoning an
   expect(e.errors).toEqual([]);
 }, 20000);
 
-it('the real service runs V2 pool solver, critic and synthesis through the existing checked-return protocol', async () => {
+it('loads legacy V2 pool settings with only the solver and preserves checked report handoff', async () => {
   const report = {
     result: 'RESOLVED_IN_SCOPE',
     claims: [{ id: 'c', text: 'Bounded offline claim' }],
     assumptions: ['Explicit domain'],
     unresolved: [],
   };
-  const e = await setup(async (model, p) => {
+  const e = await setup(async (model) => {
     if (model === 'commander') return proposal('needs_input');
-    if (model === 'critic')
-      return proposal('review', {
-        review: {
-          candidateTurnId: p.reasoning.execution.candidate.turnId,
-          candidateArtifactHash: p.reasoning.execution.candidate.artifactHash,
-          findings: [{ id: 'f', kind: 'QUESTION', message: 'Keep the domain explicit.' }],
-        },
-      });
-    if (model === 'synthesis')
-      return proposal('candidate', {
-        reasoningReport: report,
-        reviewResponse: {
-          reviewArtifactHash: p.reasoning.execution.review.artifactHash,
-          responses: [{ id: 'f', disposition: 'RETAIN', reason: 'The domain stays explicit.' }],
-        },
-      });
+    expect(model).toBe('reasoner');
     return proposal('candidate', { reasoningReport: report });
   });
   await e.start();
@@ -416,21 +412,12 @@ it('the real service runs V2 pool solver, critic and synthesis through the exist
       taskId: e.taskId,
       workUnitId,
     }) as Promise<UserReasoningView>;
-  await until(async () => (await unit()).unit.waitReason === 'CHECK');
-  let current = await unit();
-  expect(current.unit.executionState?.phase).toBe('COMPLETE');
-  expect(e.calls).toEqual(['commander', 'reasoner', 'critic', 'synthesis']);
-  await e.service.handle('desktop.checkUserReasoning', {
-    taskId: e.taskId,
-    workUnitId,
-    expectedRevision: current.unit.revision,
-    expectedEpoch: current.unit.epoch,
-    candidateTurnId: current.unit.candidate!.turnId,
-    candidateArtifactHash: current.unit.candidate!.artifactHash,
-    status: 'PASS',
-    reason: 'Explicit offline human check fixture.',
-  });
-  current = await unit();
+  await until(async () => (await unit()).unit.state === 'RETURNED');
+  const current = await unit();
+  expect(current.unit.executionPlan).toBeUndefined();
+  expect(current.unit.callsAllocated).toBe(1);
+  expect(e.calls).toEqual(['commander', 'reasoner']);
+  expect(current.unit.checks).toEqual([]);
   const returned = (await e.service.handle('desktop.handoffUserReasoning', {
     taskId: e.taskId,
     workUnitId,

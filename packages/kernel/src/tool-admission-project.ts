@@ -1,3 +1,4 @@
+import { writeFits } from './workspace-write-budget.js';
 import { randomUUID } from 'node:crypto';
 import { dirname } from 'node:path';
 import { HoraeError, canonicalJson, type Task } from '../../contracts/src/index.js';
@@ -19,6 +20,7 @@ import type { ExecutionJob } from '../../contracts/src/user-execution.js';
 import { workspaceToolBounds } from '../../workspaces/src/index.js';
 import { isObjectTool } from '../../contracts/src/objects.js';
 import { InstructionManifestSchema } from '../../contracts/src/instructions.js';
+import { agentMdEditRefreshRequired } from './agent-md-context.js';
 import {
   instructionScopePaths,
   projectInstructionRefreshRequired,
@@ -54,7 +56,12 @@ type ProjectAdmissionHost = Pick<
   | 'view'
   | 'localToolResult'
 >;
-type LocalError = { status: 'INVALID_REQUEST' | 'CONFLICT'; code: string; message: string };
+type LocalError = {
+  status: 'INVALID_REQUEST' | 'CONFLICT';
+  code: string;
+  message: string;
+  userFeedback?: string;
+};
 interface Bounds {
   maxResultBytes: number;
   maxScannedBytes: number;
@@ -211,14 +218,21 @@ export class ProjectToolAdmission {
           const loaded = sourceContext?.manifest?.instructions
             ? InstructionManifestSchema.parse(sourceContext.manifest.instructions)
             : null;
-          if (projectInstructionRefreshRequired(applicable, loaded?.projectSources))
+          if (
+            projectInstructionRefreshRequired(applicable, loaded?.projectSources) ||
+            agentMdEditRefreshRequired(
+              this.artifacts,
+              loaded?.agentMd,
+              instructionScopePaths(request.call),
+            )
+          )
             instructionError = {
               status: 'INVALID_REQUEST',
               code: capability.allowedTools.includes('workspace.read')
                 ? 'PROJECT_INSTRUCTIONS_REQUIRED'
                 : 'PROJECT_INSTRUCTIONS_READ_DENIED',
               message:
-                'No edit was applied. Applicable project instructions were not loaded in this proposal context. The next task packet loads their complete scoped originals; reconsider the edit and submit a new proposal. If read access is absent, request the missing capability.',
+                'No edit was applied. The next task packet loads the project and AgentMD rules for these paths. Read the rules and reconsider the edit. If project read access is absent, request the missing capability.',
             };
         } catch (error) {
           instructionError = {
@@ -273,6 +287,7 @@ export class ProjectToolAdmission {
         localError = {
           status: 'INVALID_REQUEST',
           code: decision.code,
+          ...(decision.feedback ? { userFeedback: decision.feedback } : {}),
           message:
             'No effect was applied. This exact request was denied, expired or already released; reconsider using the recorded result instead of replaying it.',
         };
@@ -335,8 +350,7 @@ export class ProjectToolAdmission {
         USER_TASK_LIMITS.toolScannedBytes ||
       (workspace &&
         workspace.id === request.workspaceId &&
-        workspace.writtenBytesUsed + workspace.writtenBytesReserved + bounds.maxWrittenBytes >
-          32 * 1048576)
+        !writeFits(workspace, bounds.maxWrittenBytes))
     ) {
       request.state = 'FAILED';
       request.reason = executionExhausted ? 'EXECUTION_BUDGET_EXHAUSTED' : 'TOOL_QUOTA_EXHAUSTED';
@@ -447,7 +461,12 @@ export class ProjectToolAdmission {
           ExecutionRequestErrorResultSchema.parse({
             ...base,
             status: localError.status,
-            payload: { kind: 'error', code: localError.code, message: localError.message },
+            payload: {
+              kind: 'error',
+              code: localError.code,
+              message: localError.message,
+              ...(localError.userFeedback ? { userFeedback: localError.userFeedback } : {}),
+            },
           }),
         );
       else if (request.call.name === 'workspace.log') {

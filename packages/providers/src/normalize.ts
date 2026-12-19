@@ -77,6 +77,92 @@ interface ToolState {
   native: unknown;
 }
 
+function toolProtocolFailure(): ProviderEvent {
+  return {
+    type: 'error',
+    toolProtocolError: true,
+    error: classifyProviderError({ name: 'ProviderProtocolError' }),
+  };
+}
+
+class ResponseToolEvents {
+  readonly tools = new Map<string, ToolState>();
+  readonly finalArguments = new Set<string>();
+  readonly completedItems = new Set<string>();
+  hasTools = false;
+  failed = false;
+  *observe(event: ObjectValue): Generator<ProviderEvent> {
+    if (event.type === 'response.output_item.added' || event.type === 'response.output_item.done') {
+      const item = object(event.item);
+      if (item.type === 'function_call') {
+        const key = text(item.id) ?? String(event.output_index);
+        const existing = this.tools.get(key);
+        const tool = {
+          id: text(item.call_id) ?? text(item.id) ?? key,
+          name: text(item.name),
+          arguments: text(item.arguments) ?? existing?.arguments ?? '',
+          native: event.item,
+        };
+        this.tools.set(key, tool);
+        this.hasTools = true;
+        if (event.type === 'response.output_item.done') this.completedItems.add(key);
+        yield { type: 'tool', ...tool, complete: event.type === 'response.output_item.done' };
+      }
+    }
+    if (
+      event.type === 'response.function_call_arguments.delta' ||
+      event.type === 'response.function_call_arguments.done'
+    ) {
+      const key = text(event.item_id) ?? String(event.output_index);
+      const tool = this.tools.get(key);
+      if (!tool) {
+        this.failed = true;
+        yield toolProtocolFailure();
+        return;
+      }
+      tool.arguments = event.type.endsWith('.done')
+        ? (text(event.arguments) ?? tool.arguments)
+        : tool.arguments + (text(event.delta) ?? '');
+      if (event.type.endsWith('.done') && typeof event.arguments === 'string')
+        this.finalArguments.add(key);
+      // Native frames already carry each delta. Emitting the entire prefix again
+      // makes a long file write quadratic in the number of stream fragments.
+    }
+  }
+  *finish(response: ObjectValue, complete: boolean): Generator<ProviderEvent> {
+    for (const item of array(response.output)) {
+      const output = object(item);
+      if (output.type === 'function_call') {
+        this.hasTools = true;
+        const key = text(output.id) ?? text(output.call_id);
+        if (
+          complete &&
+          key &&
+          !this.completedItems.has(key) &&
+          typeof output.call_id === 'string' &&
+          typeof output.arguments === 'string'
+        ) {
+          yield {
+            type: 'tool',
+            id: output.call_id,
+            name: text(output.name),
+            arguments: output.arguments,
+            complete: true,
+            native: item,
+          };
+          this.completedItems.add(key);
+        }
+      }
+    }
+    if (complete) {
+      for (const key of this.finalArguments) {
+        const tool = this.tools.get(key);
+        if (tool && !this.completedItems.has(key)) yield { type: 'tool', ...tool, complete: true };
+      }
+    }
+  }
+}
+
 /** Native envelopes remain available; normalized fields are a projection, not a conversation format. */
 export async function* normalizeStream(
   provider: ProviderKind,
@@ -91,6 +177,7 @@ export async function* normalizeStream(
   let hasTools = false;
   let streamError = false;
   const tools = new Map<string, ToolState>();
+  const responseTools = new ResponseToolEvents();
   try {
     for await (const raw of source) {
       if (signal?.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
@@ -110,60 +197,33 @@ export async function* normalizeStream(
         continue;
       }
       if (provider === 'openai') {
-        if (event.type === 'response.output_text.delta' && typeof event.delta === 'string')
+        if (
+          !streamError &&
+          event.type === 'response.output_text.delta' &&
+          typeof event.delta === 'string'
+        )
           yield { type: 'text', delta: event.delta };
         if (event.type === 'response.refusal.delta' || event.type === 'response.refusal.done')
           refused = true;
-        if (
-          event.type === 'response.output_item.added' ||
-          event.type === 'response.output_item.done'
-        ) {
-          const item = object(event.item);
-          if (item.type === 'function_call') {
-            const key = text(item.id) ?? String(event.output_index);
-            const existing = tools.get(key);
-            const tool = {
-              id: text(item.call_id) ?? text(item.id) ?? key,
-              name: text(item.name),
-              arguments: text(item.arguments) ?? existing?.arguments ?? '',
-              native: event.item,
-            };
-            tools.set(key, tool);
-            hasTools = true;
-            yield { type: 'tool', ...tool, complete: event.type === 'response.output_item.done' };
-          }
-        }
-        if (
-          event.type === 'response.function_call_arguments.delta' ||
-          event.type === 'response.function_call_arguments.done'
-        ) {
-          const key = text(event.item_id) ?? String(event.output_index);
-          const tool = tools.get(key);
-          if (!tool)
-            throw Object.assign(new Error('Tool delta has no matching item'), {
-              name: 'ProviderProtocolError',
-            });
-          tool.arguments = event.type.endsWith('.done')
-            ? (text(event.arguments) ?? tool.arguments)
-            : tool.arguments + (text(event.delta) ?? '');
-          yield { type: 'tool', ...tool, complete: event.type.endsWith('.done'), native: raw };
-        }
+        if (!streamError) yield* responseTools.observe(event);
+        streamError ||= responseTools.failed;
         if (
           ['response.completed', 'response.incomplete', 'response.failed'].includes(
             String(event.type),
           )
         ) {
           const response = object(event.response);
+          if (response.chatToolProtocolError === true) hasTools = true;
           if (response.usage !== undefined && response.usage !== null) {
             usage = usageFor(provider, response.usage, usage);
             yield { type: 'usage', usage };
           }
-          for (const item of array(response.output)) {
-            const output = object(item);
-            if (output.type === 'function_call') hasTools = true;
-            if (array(output.content).some((part) => object(part).type === 'refusal'))
-              refused = true;
-          }
+          if (!streamError)
+            yield* responseTools.finish(response, event.type === 'response.completed');
+          hasTools ||= responseTools.hasTools;
+          refused ||= array(response.output).some((item) =>
+            array(object(item).content).some((part) => object(part).type === 'refusal'),
+          );
           terminal = true;
           nativeReason =
             text(object(response.incomplete_details).reason) ??
@@ -187,7 +247,7 @@ export async function* normalizeStream(
             yield { type: 'usage', usage };
           }
         }
-        if (event.type === 'content_block_start') {
+        if (!streamError && event.type === 'content_block_start') {
           const block = object(event.content_block);
           if (block.type === 'text' && typeof block.text === 'string' && block.text)
             yield { type: 'text', delta: block.text };
@@ -205,21 +265,22 @@ export async function* normalizeStream(
             yield { type: 'tool', ...tool, complete: false };
           }
         }
-        if (event.type === 'content_block_delta') {
+        if (!streamError && event.type === 'content_block_delta') {
           const delta = object(event.delta);
           if (delta.type === 'text_delta' && typeof delta.text === 'string')
             yield { type: 'text', delta: delta.text };
           if (delta.type === 'input_json_delta') {
             const tool = tools.get(String(event.index));
-            if (!tool)
-              throw Object.assign(new Error('Tool delta has no matching block'), {
-                name: 'ProviderProtocolError',
-              });
+            if (!tool) {
+              streamError = true;
+              yield toolProtocolFailure();
+              continue;
+            }
             tool.arguments += text(delta.partial_json) ?? '';
-            yield { type: 'tool', ...tool, complete: false, native: raw };
+            // Publish the assembled arguments once, on content_block_stop.
           }
         }
-        if (event.type === 'content_block_stop') {
+        if (!streamError && event.type === 'content_block_stop') {
           const tool = tools.get(String(event.index));
           if (tool)
             yield {
@@ -260,16 +321,17 @@ export async function* normalizeStream(
               name: 'ProviderProtocolError',
             });
           for (const partValue of array(object(candidate.content).parts)) {
+            if (streamError) break;
             const part = object(partValue);
             if (typeof part.text === 'string' && part.thought !== true)
               yield { type: 'text', delta: part.text };
             if (part.functionCall) {
               const call = object(part.functionCall);
-              if (call.partialArgs !== undefined || call.willContinue === true)
-                throw Object.assign(
-                  new Error('Partial function-call protocol requires a separate profile'),
-                  { name: 'ProviderProtocolError' },
-                );
+              if (call.partialArgs !== undefined || call.willContinue === true) {
+                streamError = true;
+                yield toolProtocolFailure();
+                continue;
+              }
               hasTools = true;
               const id = text(call.id) ?? `candidate-0-call-${tools.size}`;
               const tool = {

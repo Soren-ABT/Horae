@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { useEffect, useState } from 'react';
 import type {
   UserReasoningPolicyView,
@@ -18,7 +19,7 @@ export function useReasoningPolicy(taskId: string, revision: number) {
         }
       },
       (reason: unknown) => {
-        if (current) setError(reason instanceof Error ? reason.message : '推理设置读取失败');
+        if (current) setError(reason instanceof Error ? reason.message : t('推理设置读取失败'));
       },
     );
     return () => {
@@ -91,14 +92,14 @@ export function ReasoningTriggerHistory({
       className="rd-disclosure rd-history"
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary>自动触发记录</summary>
+      <summary>{t('自动触发记录')}</summary>
       {open &&
         (error ? (
-          <p role="alert">读取失败</p>
+          <p role="alert">{t('读取失败')}</p>
         ) : !page ? (
-          <p role="status">读取中…</p>
+          <p role="status">{t('读取中…')}</p>
         ) : page.total === 0 ? (
-          <p>暂无记录</p>
+          <p>{t('暂无记录')}</p>
         ) : (
           <>
             <div className="rd-history-list">
@@ -110,20 +111,26 @@ export function ReasoningTriggerHistory({
                       className="text-button"
                       onClick={() => onOpenUnit(trigger.workUnitId!)}
                     >
-                      {triggerStates[trigger.status]}
+                      {t(triggerStates[trigger.status]!)}
                     </button>
                   ) : (
-                    <span>{triggerStates[trigger.status]}</span>
+                    <span>{t(triggerStates[trigger.status]!)}</span>
                   )}
-                  {triggerReasons[trigger.reason] && (
-                    <small>{triggerReasons[trigger.reason]}</small>
+                  {(triggerReasons[trigger.reason]
+                    ? t(triggerReasons[trigger.reason]!)
+                    : undefined) && (
+                    <small>
+                      {triggerReasons[trigger.reason]
+                        ? t(triggerReasons[trigger.reason]!)
+                        : undefined}
+                    </small>
                   )}
                   <button
                     type="button"
                     className="text-button"
                     onClick={() => onArtifact(trigger.artifactHash)}
                   >
-                    触发依据
+                    {t('触发依据')}
                   </button>
                 </div>
               ))}
@@ -135,14 +142,14 @@ export function ReasoningTriggerHistory({
                   disabled={offset === 0}
                   onClick={() => setOffset(Math.max(0, offset - 16))}
                 >
-                  上一页
+                  {t('上一页')}
                 </button>
                 <button
                   className="text-button"
                   disabled={page.nextOffset === null}
                   onClick={() => setOffset(page.nextOffset!)}
                 >
-                  下一页
+                  {t('下一页')}
                 </button>
               </div>
             )}
@@ -169,29 +176,34 @@ export function AdvisoryDisclosure({
   if (!advisories.length) return null;
   return (
     <details className="reasoning-advisory-disclosure">
-      <summary>包含 {advisories.length} 条未独立验证的自动建议</summary>
+      <summary>
+        {t('包含')} {advisories.length} {t('条未独立验证的自动建议')}
+      </summary>
       <p>
-        这些是模型诊断建议，检查覆盖为空。主线回应不构成独立证明；接受当前结果前请检查其适用范围。
+        {t(
+          '这些是模型诊断建议，检查覆盖为空。主线回应不构成独立证明；接受当前结果前请检查其适用范围。',
+        )}
       </p>
       {advisories.map((advisory) => (
         <article key={advisory.triggerId}>
-          <strong>未验证建议 · 无独立检查覆盖</strong>
-          {advisory.status === 'STALE' && <small>来源已变化，仅供历史查看</small>}
+          <strong>{t('未验证建议 · 无独立检查覆盖')}</strong>
+          {advisory.status === 'STALE' && <small>{t('来源已变化，仅供历史查看')}</small>}
           {advisory.disposition && (
             <>
               <p>
-                {advisoryDispositions[advisory.disposition.decision]}：{advisory.disposition.reason}
+                {t(advisoryDispositions[advisory.disposition.decision]!)}：
+                {advisory.disposition.reason}
               </p>
               <button
                 className="text-button"
                 onClick={() => onArtifact(advisory.disposition!.artifactHash)}
               >
-                查看主线回应原件 ↗
+                {t('查看主线回应原件 ↗')}
               </button>
             </>
           )}
           <button className="text-button" onClick={() => onOpen(advisory.workUnitId)}>
-            查看自动建议与报告
+            {t('查看自动建议与报告')}
           </button>
         </article>
       ))}

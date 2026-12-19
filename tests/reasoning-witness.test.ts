@@ -367,142 +367,148 @@ it('requires the other seat to read the original before endorsing a quotation it
   }
 });
 
-it('carries a recomputed numeric finding into the actual public answer and retries a changed value', () => {
-  const f = branchFixture(1000);
-  try {
-    const task = f.current().view.task,
-      workUnitId = 'confirmed-mean';
-    const id = { taskId: task.id, workUnitId };
-    const unit = () => f.engine.userReasoningGet(id).unit;
-    const deliver = (turn: ReturnType<typeof f.issue>, data: unknown) => {
-      expect(turn.execution, unit().reason ?? '').toBeTruthy();
-      f.settle(turn, data as WorkProposal);
-    };
-    f.engine.userReasoningStart({
-      ...id,
-      expectedRevision: task.revision,
-      expectedOwnerEpoch: task.ownerEpoch,
-      expectedRunId: null,
-      question: '给两个等权观测 2 kg 和 4 kg 的正式表格填入均值。',
-      maxCalls: 13,
-      execution: { kind: 'BILATERAL_DIALOGUE', maxDiscussionRounds: 2 },
-      runPolicy: { maxSteps: 20 },
-    });
-    const intent = {
-      purpose: 'DIAGNOSE',
-      stageGoal: 'DECISION',
-      subject: '表内均值',
-      deliverable: '正式表格的数值',
-      requirements: ['核对等权均值及单位'],
-      numericRequirements: ['q1'],
-    };
-    expect(DialogueIntentSchema.safeParse({ ...intent, numericRequirements: ['q2'] }).success).toBe(
-      false,
-    );
-    deliver(f.issue(), { relation: 'START', intent, affected: [] });
-    const a = f.issue(),
-      ref = a.turn!.id + '#mean';
-    deliver(a, {
-      ...speech('等权均值为 3 kg。'),
-      points: [
-        {
-          id: 'mean',
-          kind: 'finding',
-          basis: '推断',
-          text: '等权均值',
-          conditions: ['共同单位、等权'],
-          addresses: ['q1'],
-          sources: [],
-          result: { value: '3', unit: 'kg' },
-        },
-      ],
-    });
-    const check: DialogueClaimCheck = {
-      method: 'DERIVATION',
-      requirement: 'q1',
-      probe: '逐项相加除以项数。',
-      observed: '两数之和为 6 kg。',
-      consequence: '表中采用等权均值。',
-      witness: calculation,
-      forResult: true,
-    };
-    const reply = (c: DialogueClaimCheck) => ({
-      ...speech('我从原始观测独立复算。'),
-      replies: [{ target: ref, disposition: 'ACCEPT', reason: '复算后支持。', checks: [c] }],
-    });
-    const wrong = f.issue();
-    deliver(wrong, reply({ ...check, witness: { ...calculation, result: '4' } }));
-    expect(unit().reason).toBe('REASONING_CALCULATION_MISMATCH');
-    const retry = f.issue();
-    const readPacket = (turn: typeof retry) =>
-      JSON.parse(
-        JSON.parse(f.artifacts.read(turn.turn!.requestArtifactHash).toString())
-          .request.prompt.split('\n')
-          .at(-1)!,
-      );
-    expect(readPacket(retry)).toMatchObject({
-      seat: 'B',
-      lastAttempt: 'REASONING_CALCULATION_MISMATCH',
-    });
-    expect(readPacket(retry).correction).toContain('MEAN(2, 4)');
-    deliver(retry, reply(check));
-    const offer = f.issue();
-    expect(readPacket(offer)).not.toHaveProperty('correction');
-    expect(readPacket(offer)).not.toHaveProperty('lastAttempt');
-    deliver(offer, {
-      ...speech('表中填写已核对数值。'),
-      stage: {
-        kind: 'PROPOSE',
-        actionKind: 'APPLY',
-        nextStep: '填写等权均值。',
-        use: '仅用于此样本。',
-        items: [{ requirement: 'q1', refs: [ref], status: 'ANSWERED', resultRef: ref }],
-        reservations: [],
-      },
-    });
-    deliver(f.issue(), {
-      ...speech('此版本可用于表格。'),
-      stage: {
-        kind: 'ASSESS',
-        offerTurnId: offer.turn!.id,
-        readiness: 'READY',
-        reason: '精确值与独立计算相符。',
-        reservations: [],
-      },
-    });
-    const reportHash = unit().dialogue!.reportArtifactHash;
-    expect(unit().dialogue!.outcome?.kind).toBe('CONVERGED');
-    function publish(value: string, excerpt: string) {
-      const turn = f.issue();
-      deliver(turn, {
-        ...proposal('candidate', '正式表中填写 ' + value + '。'),
-        dialogueUse: {
-          workUnitId,
-          reportArtifactHash: reportHash,
-          decision: 'USED',
-          refs: [ref],
-          reason: '采用独立复算的值。',
-          stageUse: {
-            offerTurnId: offer.turn!.id,
-            scope: 'CONCLUSION',
-            reservationRefs: [],
-            valueMentions: [{ requirement: 'q1', excerpt }],
+it.each([
+  ['9 kg', '9 kg', false],
+  ['9 kg', '3 kg', false],
+  ['3 kg', '3 kg', true],
+] as const)(
+  'delivers %s in one turn and records numeric attribution only when its excerpt %s matches',
+  (value, excerpt, attributed) => {
+    const f = branchFixture(1000);
+    try {
+      const task = f.current().view.task,
+        workUnitId = 'confirmed-mean';
+      const id = { taskId: task.id, workUnitId };
+      const unit = () => f.engine.userReasoningGet(id).unit;
+      const deliver = (turn: ReturnType<typeof f.issue>, data: unknown) => {
+        expect(turn.execution, unit().reason ?? '').toBeTruthy();
+        f.settle(turn, data as WorkProposal);
+      };
+      f.engine.userReasoningStart({
+        ...id,
+        expectedRevision: task.revision,
+        expectedOwnerEpoch: task.ownerEpoch,
+        expectedRunId: null,
+        question: '给两个等权观测 2 kg 和 4 kg 的正式表格填入均值。',
+        maxCalls: 13,
+        execution: { kind: 'BILATERAL_DIALOGUE', maxDiscussionRounds: 2 },
+        runPolicy: { maxSteps: 20 },
+      });
+      const intent = {
+        purpose: 'DIAGNOSE',
+        stageGoal: 'DECISION',
+        subject: '表内均值',
+        deliverable: '正式表格的数值',
+        requirements: ['核对等权均值及单位'],
+        numericRequirements: ['q1'],
+      };
+      expect(
+        DialogueIntentSchema.safeParse({ ...intent, numericRequirements: ['q2'] }).success,
+      ).toBe(false);
+      deliver(f.issue(), { relation: 'START', intent, affected: [] });
+      const a = f.issue(),
+        ref = a.turn!.id + '#mean';
+      deliver(a, {
+        ...speech('等权均值为 3 kg。'),
+        points: [
+          {
+            id: 'mean',
+            kind: 'finding',
+            basis: '推断',
+            text: '等权均值',
+            conditions: ['共同单位、等权'],
+            addresses: ['q1'],
+            sources: [],
+            result: { value: '3', unit: 'kg' },
           },
+        ],
+      });
+      const check: DialogueClaimCheck = {
+        method: 'DERIVATION',
+        requirement: 'q1',
+        probe: '逐项相加除以项数。',
+        observed: '两数之和为 6 kg。',
+        consequence: '表中采用等权均值。',
+        witness: calculation,
+        forResult: true,
+      };
+      const reply = (c: DialogueClaimCheck) => ({
+        ...speech('我从原始观测独立复算。'),
+        replies: [{ target: ref, disposition: 'ACCEPT', reason: '复算后支持。', checks: [c] }],
+      });
+      const wrong = f.issue();
+      deliver(wrong, reply({ ...check, witness: { ...calculation, result: '4' } }));
+      expect(unit().reason).toBe('REASONING_CALCULATION_MISMATCH');
+      const retry = f.issue();
+      const readPacket = (turn: typeof retry) =>
+        JSON.parse(
+          JSON.parse(f.artifacts.read(turn.turn!.requestArtifactHash).toString())
+            .request.prompt.split('\n')
+            .at(-1)!,
+        );
+      expect(readPacket(retry)).toMatchObject({
+        seat: 'B',
+        lastAttempt: 'REASONING_CALCULATION_MISMATCH',
+      });
+      expect(readPacket(retry).correction).toContain('MEAN(2, 4)');
+      deliver(retry, reply(check));
+      const offer = f.issue();
+      expect(readPacket(offer)).not.toHaveProperty('correction');
+      expect(readPacket(offer)).not.toHaveProperty('lastAttempt');
+      deliver(offer, {
+        ...speech('表中填写已核对数值。'),
+        stage: {
+          kind: 'PROPOSE',
+          actionKind: 'APPLY',
+          nextStep: '填写等权均值。',
+          use: '仅用于此样本。',
+          items: [{ requirement: 'q1', refs: [ref], status: 'ANSWERED', resultRef: ref }],
+          reservations: [],
         },
       });
-      return f.current().messages.find((m) => m.turnId === turn.turn!.id);
+      deliver(f.issue(), {
+        ...speech('此版本可用于表格。'),
+        stage: {
+          kind: 'ASSESS',
+          offerTurnId: offer.turn!.id,
+          readiness: 'READY',
+          reason: '精确值与独立计算相符。',
+          reservations: [],
+        },
+      });
+      const reportHash = unit().dialogue!.reportArtifactHash;
+      expect(unit().dialogue!.outcome?.kind).toBe('CONVERGED');
+      function publish(value: string, excerpt: string) {
+        const turn = f.issue();
+        deliver(turn, {
+          ...proposal('candidate', '正式表中填写 ' + value + '。'),
+          dialogueUse: {
+            workUnitId,
+            reportArtifactHash: reportHash,
+            decision: 'USED',
+            refs: [ref],
+            reason: '采用独立复算的值。',
+            stageUse: {
+              offerTurnId: offer.turn!.id,
+              scope: 'CONCLUSION',
+              reservationRefs: [],
+              valueMentions: [{ requirement: 'q1', excerpt }],
+            },
+          },
+        });
+        return f.current().messages.find((m) => m.turnId === turn.turn!.id);
+      }
+      const message = publish(value, excerpt);
+      expect(f.artifacts.read(message!.artifactHash).toString()).toBe(
+        '正式表中填写 ' + value + '。',
+      );
+      expect(Boolean(unit().dialogue!.directed!.use)).toBe(attributed);
+      expect(message!.reportRequest?.workUnitId).toBe(workUnitId);
+      expect(Boolean(message!.reportRequest?.numericUnconfirmed)).toBe(!attributed);
+      expect(f.current().run).toMatchObject({ state: 'STOPPED', reason: 'DELIVERED' });
+      expect(unit().dialogue!.deliveredTurnId).toBe(message!.turnId);
+    } finally {
+      f.close();
     }
-    expect(publish('9 kg', '9 kg')).toBeUndefined();
-    expect(unit().dialogue!.deliveredTurnId).toBeUndefined();
-    expect(publish('9 kg', '3 kg')).toBeUndefined();
-    const { run, view } = f.current();
-    expect(run).toMatchObject({ state: 'PAUSED', reason: 'REASONING_REPORT_RECEIPT_LIMIT' });
-    expect(f.issue().turn).toBeNull();
-    f.engine.userResume({ taskId: task.id, runId: run!.id, expectedRevision: view.task.revision });
-    const message = publish('3 kg', '3 kg');
-    expect(f.artifacts.read(message!.artifactHash).toString()).toBe('正式表中填写 3 kg。');
-    expect(unit().dialogue!.deliveredTurnId).toBe(message!.turnId);
-  } finally {
-    f.close();
-  }
-});
+  },
+);

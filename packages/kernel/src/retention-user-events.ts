@@ -65,6 +65,7 @@ const runControl: Readonly<Record<string, z.ZodType>> = {
     researchDossier: ResearchDossierRefSchema.optional(),
   }),
   UserInputInterruptRequested: z.strictObject({ submissionId: Id }),
+  UserInboxQueueChanged: z.strictObject({ order: z.array(Id).max(32) }),
   UserRunYieldedToInbox: z.strictObject({
     runId: Id,
     submissionId: Id,

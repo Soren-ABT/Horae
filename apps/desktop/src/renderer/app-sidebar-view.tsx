@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { useState } from 'react';
 import type {
   ConversationRecord,
@@ -10,6 +11,7 @@ import { LibrarySidebar } from './features/library/library-sidebar.js';
 import { ScheduledSidebar } from './features/scheduled/scheduled-tasks.js';
 import { Icon } from './icons.js';
 import { ModeMenu } from './mode-menu.js';
+import { RailMore } from './app-rail-view.js';
 import { PanelResizeHandle } from './panel-resize.js';
 import { newWorkMode } from './presentation.js';
 import { SettingsNavigation } from './profile.js';
@@ -47,14 +49,14 @@ export function ProjectNavigationItem(props: ProjectNavigationItemProps) {
           <span>{props.item.name}</span>
         </button>
         <SidebarMenu
-          label={'项目菜单 ' + props.item.name}
-          menuLabel="项目操作"
+          label={t('项目菜单 {name}', { name: props.item.name })}
+          menuLabel={t('项目操作')}
           actions={[
-            { label: '编辑项目', run: () => props.setProjectEditor(props.item) },
-            { label: '新聊天', run: () => props.newChat(props.item.id) },
+            { label: t('编辑项目'), run: () => props.setProjectEditor(props.item) },
+            { label: t('新聊天'), run: () => props.newChat(props.item.id) },
             {
-              label: '移除项目',
-              description: '保留聊天、文件和运行记录。',
+              label: t('移除项目'),
+              description: t('保留聊天、文件和运行记录。'),
               run: commands.deleteProject,
             },
           ]}
@@ -75,7 +77,7 @@ export function ProjectNavigationItem(props: ProjectNavigationItemProps) {
               })
             }
           >
-            {props.expanded ? '收起' : '展开显示'}
+            {props.expanded ? t('收起') : t('展开显示')}
           </button>
         )}
       </div>
@@ -148,7 +150,7 @@ export function ProjectNavigationSection(props: ProjectNavigationSectionProps) {
           aria-expanded={props.projectsOpen}
           onClick={() => props.setProjectsOpen((value) => !value)}
         >
-          项目
+          {t('项目')}
           <Icon
             name="chevron"
             size={13}
@@ -213,7 +215,7 @@ export function ConversationNavigation(props: ConversationNavigationProps) {
               aria-expanded={pinnedOpen}
               onClick={() => setPinnedOpen((open) => !open)}
             >
-              置顶
+              {t('置顶')}
               <Icon
                 name="chevron"
                 size={13}
@@ -243,15 +245,15 @@ export function ConversationNavigation(props: ConversationNavigationProps) {
             aria-expanded={props.recentOpen}
             onClick={() => props.setRecentOpen((old) => !old)}
           >
-            {props.showArchived ? '已归档' : '最近'}
+            {props.showArchived ? t('已归档') : t('最近')}
           </button>
           <div className="nav-group-actions">
             <SidebarMenu
-              label="最近列表菜单"
-              menuLabel="最近列表操作"
+              label={t('最近列表菜单')}
+              menuLabel={t('最近列表操作')}
               actions={[
                 {
-                  label: props.showArchived ? '查看最近聊天' : '查看归档聊天',
+                  label: props.showArchived ? t('查看最近聊天') : t('查看归档聊天'),
                   run: () => {
                     props.setShowArchived((value) => !value);
                     props.setRecentOpen(true);
@@ -263,14 +265,16 @@ export function ConversationNavigation(props: ConversationNavigationProps) {
         </div>
         {props.recentOpen && recent.map(conversationRow)}
         {props.recentOpen && props.showArchived && !props.visibleConversations.length && (
-          <p className="sidebar-empty">暂无归档聊天</p>
+          <p className="sidebar-empty">{t('暂无归档聊天')}</p>
         )}
       </section>
       {(props.pageCursor || props.nextCursor) && (
         <div className="nav-group-heading">
-          {props.pageCursor && <button onClick={() => props.setPageCursor(null)}>返回首页</button>}
+          {props.pageCursor && (
+            <button onClick={() => props.setPageCursor(null)}>{t('返回首页')}</button>
+          )}
           {props.nextCursor && (
-            <button onClick={() => props.setPageCursor(props.nextCursor)}>下一页聊天</button>
+            <button onClick={() => props.setPageCursor(props.nextCursor)}>{t('下一页聊天')}</button>
           )}
         </div>
       )}
@@ -346,6 +350,7 @@ export function SidebarScroll(props: SidebarScrollProps) {
   return <div className="sidebar-scroll">{<TaskSidebarContent {...props} />}</div>;
 }
 type TaskSidebarProps = {
+  openSettings: AppController['openSettings'];
   view: AppController['view'];
   draft: AppController['draft'];
   setDraft: AppController['setDraft'];
@@ -392,17 +397,17 @@ export function TaskSidebar(props: TaskSidebarProps) {
         <div className="brand-actions">
           <button
             className={'icon-button brand-icon' + (props.activityOpen ? ' is-active' : '')}
-            aria-label="活动"
+            aria-label={t('活动')}
             aria-pressed={props.activityOpen}
-            title="活动 · 优先事项与最近更新"
+            title={t('活动 · 优先事项与最近更新')}
             onClick={() => props.setActivityOpen((value) => !value)}
           >
             <Icon name="bell" size={17} />
           </button>
           <button
             className="icon-button brand-icon"
-            aria-label="搜索"
-            title={'搜索与命令 · ' + SHORTCUTS.search}
+            aria-label={t('搜索')}
+            title={t('搜索与命令 · {key}', { key: SHORTCUTS.search })}
             onClick={() => props.setSearchOpen(true)}
           >
             <Icon name="search" size={17} />
@@ -412,22 +417,32 @@ export function TaskSidebar(props: TaskSidebarProps) {
       <div className="sidebar-nav">
         <button
           className="sidebar-action"
-          title={'新聊天 · ' + SHORTCUTS.newChat}
+          title={t('新聊天 · {key}', { key: SHORTCUTS.newChat })}
           onClick={() => props.newChat()}
         >
-          <Icon name="compose" size={16} />
-          新聊天{' '}
+          <Icon name="new-chat" size={18} />
+          {t('新聊天')}{' '}
         </button>
-        <button className="sidebar-action" onClick={() => props.setScreen('library')}>
-          <Icon name="copy" size={16} />
-          资料空间
+        <button
+          className="sidebar-action"
+          aria-label={t('打开资料空间')}
+          onClick={() => props.setScreen('library')}
+        >
+          <Icon name="library" size={18} />
+          {t('资料空间')}
         </button>
+        <button className="sidebar-action" onClick={() => props.setScreen('scheduled')}>
+          <Icon name="schedule" size={18} />
+          {t('定时任务')}
+        </button>
+        <RailMore {...props} />
       </div>
       <SidebarScroll {...props} />
     </>
   );
 }
 type SidebarContentProps = {
+  openSettings: AppController['openSettings'];
   screen: AppController['screen'];
   settingsSection: AppController['settingsSection'];
   setSettingsSection: AppController['setSettingsSection'];
@@ -494,6 +509,7 @@ export function SidebarContent(props: SidebarContentProps) {
   );
 }
 type AppSidebarProps = {
+  openSettings: AppController['openSettings'];
   sidebarRef: AppController['sidebarRef'];
   screen: AppController['screen'];
   sidebar: AppController['sidebar'];
@@ -541,16 +557,16 @@ export function AppSidebar(props: AppSidebarProps) {
       className={'sidebar' + (props.screen === 'settings' ? ' settings-sidebar' : '')}
       aria-label={
         props.screen === 'settings'
-          ? '设置导航'
+          ? t('设置导航')
           : props.screen === 'library'
-            ? '资料空间导航'
+            ? t('资料空间导航')
             : props.screen === 'scheduled'
-              ? '定时任务导航'
-              : '任务导航'
+              ? t('定时任务导航')
+              : t('任务导航')
       }
       inert={!props.sidebar}
     >
-      <PanelResizeHandle resize={props.sidebarResize} label="调整会话侧栏宽度" />
+      <PanelResizeHandle resize={props.sidebarResize} label={t('调整会话侧栏宽度')} />
       {<SidebarContent {...props} />}
     </aside>
   );

@@ -84,7 +84,7 @@ async function handleControlCommand(ports: ReadsRequestsPorts, raw?: unknown): P
 
 export const ReadsRequests = {
   'control.sessionInfo': (ports: ReadsRequestsPorts, payload?: unknown) =>
-    readSessionInfo(ports.store, payload),
+    readSessionInfo(ports.store, ports.artifacts, payload),
   'control.sessionSubmission': (ports: ReadsRequestsPorts, payload?: unknown) =>
     readSessionSubmission(ports.store, payload),
   'control.sessionMessages': (ports: ReadsRequestsPorts, payload?: unknown) =>

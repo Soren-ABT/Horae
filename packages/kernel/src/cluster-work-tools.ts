@@ -1,3 +1,4 @@
+import { reusedPrefix, writeFits, type WriteBudget } from './workspace-write-budget.js';
 import { ProcedureAuthority } from './procedure-state.js';
 import { ToolSurfaceAuthority } from './tool-surface.js';
 import { ContextInspectionAuthority } from './context-inspection.js';
@@ -32,12 +33,14 @@ import { ExecutionAuthority } from './execution-state.js';
 import { type Store, type ArtifactStore } from '../../storage/src/index.js';
 import { userToolContextSchema } from './user-context.js';
 import { toolSchemaHash } from './tool-registry.js';
+import { outsideIssuedTargets, permitsIssuedEdit } from './native-tool-proposal.js';
 import { evaluateToolRules } from './tool-rule-state.js';
 import {
   instructionScopePaths,
   projectInstructionRefreshRequired,
 } from './project-instructions.js';
 import { type InstructionManifest } from '../../contracts/src/instructions.js';
+import { agentMdEditRefreshRequired } from './agent-md-context.js';
 import { RuntimeAuthority } from './runtime-state.js';
 import { recordScopedProjectRead } from './scoped-project-receipt.js';
 import { EvidenceViewAuthority } from './evidence-view-state.js';
@@ -98,7 +101,9 @@ export class ClusterWorkTools {
     if (decision.decision === 'VETO') fail('TOOL_RULE_VETO', decision.reason);
     if (
       !s.allowedTools.includes(call.name as (typeof s.allowedTools)[number]) ||
-      !allowed.includes(call.name)
+      !allowed.includes(call.name) ||
+      outsideIssuedTargets([call], execution?.request?.prompt) ||
+      !permitsIssuedEdit(call, execution?.request?.prompt)
     )
       fail('CLUSTER_TOOL_DENIED', 'Tool exceeds scope or current grant');
     new ToolSurfaceAuthority(this.store, this.artifacts).assertIssued(turn.operationId, call.name);
@@ -289,7 +294,10 @@ export class ClusterWorkTools {
     const { t, s, turn } = frame;
     let bounds!: ScopedToolAdapter['bounds'], execute!: () => unknown;
 
-    bounds = { maxScannedBytes: 0, maxResultBytes: 8192 };
+    bounds = {
+      maxScannedBytes: call.arguments.agentMd?.maxBytes ?? 0,
+      maxResultBytes: call.arguments.agentMd ? 32768 : 8192,
+    };
     execute = () =>
       new ContextInspectionAuthority(this.store, this.artifacts).inspect(
         t,
@@ -297,6 +305,7 @@ export class ClusterWorkTools {
         turn.operationId,
         call.arguments.offset,
         call.arguments.limit,
+        call.arguments.agentMd,
       );
 
     return { bounds, execute };
@@ -361,8 +370,11 @@ export class ClusterWorkTools {
           JSON.parse(this.artifacts.read(turn.contextArtifactHash).toString('utf8')) as {
             manifest?: { instructions?: InstructionManifest };
           }
-        ).manifest?.instructions?.projectSources;
-      if (projectInstructionRefreshRequired(applicable, loaded)) {
+        ).manifest?.instructions;
+      if (
+        projectInstructionRefreshRequired(applicable, loaded?.projectSources) ||
+        agentMdEditRefreshRequired(this.artifacts, loaded?.agentMd, instructionScopePaths(c))
+      ) {
         const result = {
             status: 'INVALID_REQUEST',
             scannedBytes: 0,
@@ -584,14 +596,11 @@ export class ClusterWorkTools {
       budget.resultBytesUsed + budget.resultBytesReserved + bounds.maxResultBytes > 32 * 1048576
     )
       fail('TOOL_QUOTA_EXHAUSTED', 'Root shared tool bytes exhausted');
-    const writes = this.store.getRecord<{ writtenBytesUsed: number; writtenBytesReserved: number }>(
-      'workspace-write-budget',
-      t.id,
-    ) ?? { writtenBytesUsed: 0, writtenBytesReserved: 0 };
-    if (
-      writes.writtenBytesUsed + writes.writtenBytesReserved + (bounds.maxWrittenBytes ?? 0) >
-      32 * 1048576
-    )
+    const writes = this.store.getRecord<WriteBudget>('workspace-write-budget', t.id) ?? {
+      writtenBytesUsed: 0,
+      writtenBytesReserved: 0,
+    };
+    if (!writeFits(writes, bounds.maxWrittenBytes ?? 0))
       fail('WORKSPACE_QUOTA_EXHAUSTED', 'Root shared write allocation exhausted');
     if (!this.port.approveTool(t, p, s, turn, call, hash, id)) return;
     const result = execute() as {
@@ -655,6 +664,14 @@ export class ClusterWorkTools {
     this.store.putRecord('user-tool-budget', t.id, budget);
     if (result.status === 'OK' && result.payload?.kind === 'edit') {
       writes.writtenBytesUsed += result.payload.writtenBytes ?? 0;
+      if (call.name === 'workspace.edit') {
+        const reused = reusedPrefix(
+          call.arguments.edits,
+          result.payload.writtenBytes ?? 0,
+          result.scannedBytes ?? 0,
+        );
+        if (reused) writes.reusedPrefixBytes = (writes.reusedPrefixBytes ?? 0) + reused;
+      }
       this.store.putRecord('workspace-write-budget', t.id, writes);
       s.workspaceRevisionHash = result.payload.nextRevisionHash!;
       this.port.put(p, s);

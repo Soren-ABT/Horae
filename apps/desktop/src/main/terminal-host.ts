@@ -15,7 +15,12 @@ import type { DesktopController } from './ipc-types.js';
 const OUTPUT_LIMIT = 64 * 1024;
 const SESSION_LIMIT = 4;
 type Open = Extract<TerminalSessionInput, { action: 'OPEN' }>;
-type Scope = { rootPath: string; identity: string; grantVersion?: number };
+type Scope = {
+  rootPath: string;
+  identity: string;
+  projectRoot?: true;
+  grantVersion?: number;
+};
 interface TerminalController extends Pick<DesktopController, 'getUserHostExec' | 'onChange'> {
   readDesktop(input: { taskId: string; limit: number }): Promise<{
     selectedConversation: { taskId: string; projectId: string | null } | null;
@@ -34,6 +39,10 @@ interface TerminalSession {
   listeners: Set<() => void>;
 }
 
+async function isDirectory(path: string): Promise<boolean> {
+  return (await stat(path).catch(() => null))?.isDirectory() ?? false;
+}
+
 /** This window owns the user-typed shell. Opening it never grants model tools host access. */
 export class TerminalHost {
   private readonly sessions = new Map<string, TerminalSession>();
@@ -44,7 +53,10 @@ export class TerminalHost {
   private closed = false;
   private readonly stopObserving: () => void;
 
-  constructor(private readonly controller: TerminalController) {
+  constructor(
+    private readonly controller: TerminalController,
+    private readonly defaultDirectory = homedir(),
+  ) {
     this.stopObserving = controller.onChange(() => {
       this.change++;
       for (const session of this.sessions.values()) void this.verify(session).catch(() => {});
@@ -122,7 +134,11 @@ export class TerminalHost {
             'TERMINAL_REMOTE_ROOT',
             '项目主要文件夹位于远程设备，无法打开本机终端。',
           );
-        return { rootPath: root.path, identity: JSON.stringify(['project', projectId, root.id]) };
+        return {
+          rootPath: root.path,
+          identity: JSON.stringify(['project', projectId, root.id]),
+          projectRoot: true,
+        };
       }
     }
     const grant = await this.grant(taskId);
@@ -132,7 +148,7 @@ export class TerminalHost {
         identity: JSON.stringify(['grant', grant.authorizationVersion]),
         grantVersion: grant.authorizationVersion,
       };
-    return { rootPath: homedir(), identity: 'home' };
+    return { rootPath: this.defaultDirectory, identity: 'default' };
   }
 
   private async grant(taskId: string) {
@@ -198,6 +214,20 @@ export class TerminalHost {
     return false;
   }
 
+  private async resolveStartupDirectory(scope: Scope) {
+    // A fallback changes this shell's starting directory, while its project binding stays intact.
+    if (await isDirectory(scope.rootPath)) return { rootPath: scope.rootPath };
+    if (scope.grantVersion === undefined) {
+      for (const rootPath of new Set([this.defaultDirectory, homedir()])) {
+        if (rootPath === scope.rootPath || !(await isDirectory(rootPath))) continue;
+        return scope.projectRoot
+          ? { rootPath, unavailablePrimaryRoot: scope.rootPath }
+          : { rootPath };
+      }
+    }
+    throw new HoraeError('TERMINAL_ROOT_UNAVAILABLE', '无法打开终端目录：' + scope.rootPath);
+  }
+
   private async open(input: Open): Promise<TerminalSessionView> {
     const { taskId } = input;
     const retiring = this.stopping.get(taskId);
@@ -225,13 +255,12 @@ export class TerminalHost {
     }
     this.launching++;
     let child: TerminalSession['child'];
+    let directory: Pick<TerminalSessionView, 'rootPath' | 'unavailablePrimaryRoot'>;
     try {
-      const directory = await stat(scope.rootPath).catch(() => null);
-      if (!directory?.isDirectory())
-        throw new HoraeError('TERMINAL_ROOT_UNAVAILABLE', '无法打开终端目录：' + scope.rootPath);
+      directory = await this.resolveStartupDirectory(scope);
       if (this.closed) throw new HoraeError('TERMINAL_CLOSED', '终端已关闭。');
       child = await launchPty(
-        scope.rootPath,
+        directory.rootPath,
         { columns: input.cols ?? 80, rows: input.rows ?? 24 },
         { showBanner: true, useConptyDll: true },
       );
@@ -241,7 +270,7 @@ export class TerminalHost {
     const view: TerminalSessionView = {
       taskId,
       sessionId: randomUUID(),
-      rootPath: scope.rootPath,
+      ...directory,
       state: 'RUNNING',
       exitCode: null,
       output: '',

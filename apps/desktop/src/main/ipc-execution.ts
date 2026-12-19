@@ -23,6 +23,8 @@ export function executionHandlers(
     | 'getUserJobs'
     | 'jobTail'
     | 'enableUserNetwork'
+    | 'getWebSearchSettings'
+    | 'configureWebSearch'
     | 'revokeUserNetwork'
     | 'getUserNetwork'
     | 'getUserExecutions'
@@ -52,6 +54,8 @@ export function executionHandlers(
   | 'getUserJobs'
   | 'jobTail'
   | 'enableUserNetwork'
+  | 'getWebSearchSettings'
+  | 'configureWebSearch'
   | 'revokeUserNetwork'
   | 'getUserNetwork'
   | 'getUserExecutions'
@@ -123,6 +127,8 @@ export function executionHandlers(
     enableUserNetwork: async (call) => {
       return await controller.enableUserNetwork(call.args);
     },
+    getWebSearchSettings: async () => controller.getWebSearchSettings(),
+    configureWebSearch: async (call) => controller.configureWebSearch(call.args),
     revokeUserNetwork: async (call) => {
       return await controller.revokeUserNetwork(call.args);
     },

@@ -1,0 +1,62 @@
+.request-context header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+}
+.request-context small {
+  display: block;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+.request-context .rc-meter {
+  margin: 0;
+  row-gap: 6px;
+}
+.request-context dd {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.request-context progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  accent-color: var(--accent);
+  margin: 6px 0;
+}
+.request-context dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  gap: 9px 12px;
+  line-height: 1.5;
+  font-size: 12px;
+}
+.request-context dt {
+  color: var(--text-secondary);
+}
+.request-context dd {
+  margin: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.request-context .rc-scope {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.request-context .rc-scope label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.request-context .rc-scope input {
+  margin: 0;
+  width: auto;
+  accent-color: var(--accent);
+}

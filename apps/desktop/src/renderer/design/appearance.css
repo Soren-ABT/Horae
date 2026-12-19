@@ -53,16 +53,6 @@
   background: var(--surface-sunken);
   color: var(--text);
 }
-:root[data-appearance='paper'] .chat-message.from-assistant > .chat-content {
-  font-family: var(--font-reading);
-  font-size: 16px;
-}
-:root[data-appearance='paper'] .chat-message.from-assistant > .chat-content :is(p, li) {
-  line-height: 1.72;
-}
-:root[data-appearance='paper'] .chat-message.from-assistant > .chat-content :is(table, figcaption) {
-  font-family: var(--font-sans);
-}
 :root[data-appearance='paper'] .chat-content :is(th, td) {
   border-color: var(--line);
 }
@@ -88,4 +78,42 @@
 :root[data-interface-font='source-han'] {
   --font-sans: var(--font-source-han);
   --font-reading: var(--font-sans);
+}
+
+@font-face {
+  font-family: Poppins;
+  src: url('/fonts/poppins/Poppins-Latin-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: Poppins;
+  src: url('/fonts/poppins/Poppins-Latin-Medium.woff2') format('woff2');
+  font-weight: 500;
+  font-display: swap;
+}
+@font-face {
+  font-family: Poppins;
+  src: url('/fonts/poppins/Poppins-Latin-SemiBold.woff2') format('woff2');
+  font-weight: 600;
+  font-display: swap;
+}
+@font-face {
+  font-family: Poppins;
+  src: url('/fonts/poppins/Poppins-Latin-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: Lora;
+  src: url('/fonts/lora/Lora-Latin.woff2') format('woff2');
+  font-weight: 400 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: Lora;
+  src: url('/fonts/lora/Lora-Latin-Italic.woff2') format('woff2');
+  font-style: italic;
+  font-weight: 400 700;
+  font-display: swap;
 }

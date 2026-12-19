@@ -1,5 +1,10 @@
+import { freezeTaskPool, storeTaskSnapshot } from './resource-chat-snapshot.js';
 import { createHash, randomInt } from 'node:crypto';
-import { hasModelCredentials } from '../../contracts/src/model-backend.js';
+import { plainOpenAI } from '../../contracts/src/model-backend.js';
+import { resourceRoleIssue } from '../../contracts/src/resource-eligibility.js';
+import { directChatModel } from '../../contracts/src/chat-models.js';
+import { modelRecommendation } from '../../contracts/src/model-recommendation.js';
+import { legacyModelEntry } from './legacy-model-entry.js';
 import { readResourceCredential } from './resource-credential.js';
 import { canonicalJson, HoraeError, type Operation } from '../../contracts/src/index.js';
 import { ConnectionRecordSchema, type ConnectionRecord } from '../../contracts/src/connections.js';
@@ -16,6 +21,8 @@ import {
   SaveModelEntryInputSchema,
   SaveRolePoolInputSchema,
   SaveResourcePreferencesInputSchema,
+  ResourcePreferenceFieldsSchema,
+  ultraPinKeys,
   ImportModelEntriesInputSchema,
   ResourceDeleteInputSchema,
   type ApiConnectionRecord,
@@ -120,7 +127,10 @@ export class ModelResourceAuthority {
       old &&
       (old.provider !== record.provider ||
         normalized(old.endpoint) !== normalized(record.endpoint) ||
-        canonicalJson(old.backend ?? null) !== canonicalJson(record.backend ?? null))
+        (!(
+          plainOpenAI(record.provider, old.backend) && plainOpenAI(record.provider, record.backend)
+        ) &&
+          canonicalJson(old.backend ?? null) !== canonicalJson(record.backend ?? null)))
     )
       fail('API_IDENTITY_CHANGE_REQUIRES_NEW_CONNECTION');
     if (old && old.quotaGroupId !== record.quotaGroupId)
@@ -266,7 +276,20 @@ export class ModelResourceAuthority {
     for (const member of i.members) {
       const m = this.model(member.modelEntryId),
         a = m && this.api(m.apiConnectionId);
-      if (!m || m.deleted || !a || a.deleted) fail('POOL_MEMBER_UNAVAILABLE');
+      const issue = resourceRoleIssue(i.role, m, a);
+      if (issue) {
+        // Keep stale rows removable one at a time, but do not add or promote an invalid member.
+        const prior = old.members.find((row) => row.modelEntryId === member.modelEntryId);
+        if (
+          prior &&
+          canonicalJson(prior) === canonicalJson(member) &&
+          (i.defaultModelEntryId !== member.modelEntryId ||
+            old.defaultModelEntryId === member.modelEntryId)
+        )
+          continue;
+        fail('POOL_MEMBER_UNAVAILABLE');
+      }
+      if (!m || !a) fail('POOL_MEMBER_UNAVAILABLE');
       const parameters = resolveModelParameters(m.parameters, member.parameters);
       if (modelParameterIssue(a.provider, parameters)) fail('INVALID_MODEL_PARAMETERS');
       if (
@@ -285,7 +308,7 @@ export class ModelResourceAuthority {
     this.changed('RolePoolSaved', { role: i.role, revision: old.revision + 1 });
   }
   savePreferences(raw: unknown) {
-    const { expectedRevision, ...p } = SaveResourcePreferencesInputSchema.parse(raw);
+    const { expectedRevision, addToRole, ...p } = SaveResourcePreferencesInputSchema.parse(raw);
     const previous = this.preferences();
     if (previous.revision !== expectedRevision) fail('RESOURCE_VERSION_CONFLICT');
     if (
@@ -298,8 +321,23 @@ export class ModelResourceAuthority {
       })
     )
       fail('MEMORY_PROJECT_NOT_FOUND');
+    if (addToRole) {
+      const { role, expectedCatalogRevision } = addToRole;
+      if (expectedCatalogRevision !== this.revision()) fail('RESOURCE_VERSION_CONFLICT');
+      const modelEntryId = p[ultraPinKeys[role]];
+      const pool = this.pool(role);
+      if (p.strategy !== 'ULTRA' || !modelEntryId) fail('POOL_MEMBER_UNAVAILABLE');
+      this.writePool({
+        role,
+        expectedRevision: pool.revision,
+        members: [...pool.members, { modelEntryId }],
+        defaultModelEntryId: pool.defaultModelEntryId ?? modelEntryId,
+        strategy: pool.strategy,
+      });
+    }
     this.store.putRecord('resource-preferences', 'current', {
       ...p,
+      extraReview: false,
       ...((p.reasoning ?? previous.reasoning)
         ? { reasoning: p.reasoning ?? previous.reasoning }
         : {}),
@@ -317,7 +355,7 @@ export class ModelResourceAuthority {
     for (const model of new Set(i.models)) {
       let entry = findActiveModel(this.store, api.id, model);
       if (!entry) {
-        this.writeModel({ apiConnectionId: api.id, model });
+        this.writeModel({ apiConnectionId: api.id, model, ...modelRecommendation(api, model) });
         entry = this.model(`model-${hash([api.id, model]).slice(0, 32)}`)!;
       }
       ids.push(entry.id);
@@ -365,10 +403,7 @@ export class ModelResourceAuthority {
       this.writeModel({
         id: modelId,
         apiConnectionId: apiId,
-        model: c.model,
-        label: c.label,
-        parameters: c.parameters,
-        maxOutputTokens: Math.max(8192, (c.parameters?.thinkingBudgetTokens ?? 0) + 1024),
+        ...legacyModelEntry(c),
       });
       // Earlier V1 revisions were already invalidated. Migrating them would silently revive
       // obsolete recipients and could send the current key to an earlier endpoint.
@@ -424,12 +459,15 @@ export class ModelResourceAuthority {
       id: modelId,
       ...(keepModel ? { expectedRevision: oldModel.revision } : {}),
       apiConnectionId: api.id,
-      model: c.model,
-      label: c.label,
-      parameters: c.parameters,
-      maxOutputTokens: Math.max(
-        oldModel.maxOutputTokens,
-        (c.parameters?.thinkingBudgetTokens ?? 0) + 1024,
+      ...legacyModelEntry(
+        c,
+        keepModel ? oldModel : undefined,
+        keepModel
+          ? this.store.getRecord<ConnectionRecord>(
+              'connection-history',
+              `${c.id}:${c.revision - 1}`,
+            )
+          : undefined,
       ),
     });
     this.store.putRecord('resource-binding', `${c.id}:${c.revision}`, {
@@ -570,84 +608,54 @@ export class ModelResourceAuthority {
       fail('RESOURCE_VERSION_CONFLICT');
     const base = this.preferences();
     const { revision: _revision, ...settings } = { ...base, ...overrides };
-    const { expectedRevision: _, ...preferences } = SaveResourcePreferencesInputSchema.parse({
+    if (refresh) {
+      // Snapshots from before executor selection must not inherit pins from newer chats.
+      if (overrides.ultraLargeModelEntryId === undefined) delete settings.ultraLargeModelEntryId;
+      if (overrides.ultraSmallModelEntryId === undefined) delete settings.ultraSmallModelEntryId;
+    }
+    const { expectedRevision: _, ...preferences } = ResourcePreferenceFieldsSchema.parse({
       ...settings,
+      extraReview: false,
       expectedRevision: base.revision,
     });
+    const chosen =
+      preferences.strategy === 'SINGLE'
+        ? directChatModel(this.catalog(), { ...preferences, revision: base.revision })
+        : undefined;
     const body = {
       version: 2 as const,
       taskId,
       revision: (this.snapshot(taskId)?.revision ?? 0) + 1,
       catalogRevision: this.revision(),
-      preferences: { ...preferences, revision: base.revision },
-      pools: ResourceRoleSchema.options.map((role) => {
-        const p = this.pool(role);
-        return {
-          role,
-          revision: p.revision,
-          strategy: p.strategy,
-          defaultModelEntryId: p.defaultModelEntryId,
-          members: p.members
-            .filter((member) => {
-              const m = this.model(member.modelEntryId),
-                api = m && this.api(m.apiConnectionId);
-              return (
-                m &&
-                !m.deleted &&
-                m.enabled &&
-                (role === 'EMBEDDING'
-                  ? !!m.capabilities.embedding && api?.provider === 'openai'
-                  : m.capabilities.structuredText) &&
-                (role !== 'VISION' || m.capabilities.vision === true) &&
-                api &&
-                !api.deleted &&
-                api.enabled &&
-                hasModelCredentials(api)
-              );
-            })
-            .map((member) =>
-              this.materialize(
-                member.modelEntryId,
-                member.parameters,
-                role === 'EMBEDDING' || role === 'VISION' ? role : role === 'CONTEXT',
-              ),
-            ),
-        };
-      }),
+      preferences: {
+        ...preferences,
+        revision: base.revision,
+        pinnedModelEntryId: chosen?.id ?? preferences.pinnedModelEntryId,
+      },
+      ...(chosen && { directChatModelId: chosen.id }),
+      pools: ResourceRoleSchema.options.map((role) =>
+        freezeTaskPool(this, role, preferences, chosen?.id),
+      ),
     };
-    const snapshot: TaskResourceSnapshot = {
-      ...body,
-      artifactHash: this.artifacts.put(canonicalJson(body)).hash,
-    };
-    this.store.putRecord('task-resources', taskId, snapshot);
-    return snapshot;
+    return storeTaskSnapshot(this.store, this.artifacts, body);
   }
   available(c: FrozenResourceCandidate) {
-    const a = this.api(c.apiConnectionId),
-      m = this.model(c.modelEntryId);
-    return !!(
-      a &&
-      !a.deleted &&
-      a.enabled &&
-      hasModelCredentials(a) &&
-      m &&
-      !m.deleted &&
-      m.enabled &&
-      (c.slot.modelBinding.adapterProfile === 'embedding-v1'
-        ? m.capabilities.embedding
-        : c.slot.modelBinding.adapterProfile === 'vision-text-v1'
-          ? m.capabilities.vision && m.capabilities.structuredText
-          : m.capabilities.structuredText)
-    );
+    const profile = c.slot.modelBinding.adapterProfile;
+    const role =
+      profile === 'embedding-v1' ? 'EMBEDDING' : profile === 'vision-text-v1' ? 'VISION' : 'CHAT';
+    return !resourceRoleIssue(role, this.model(c.modelEntryId), this.api(c.apiConnectionId));
   }
-  route(i: {
-    taskId: string;
-    scopeId: string;
-    epoch: number;
-    role: ResourceRole;
-    pinnedModelEntryId?: string | null;
-    requestedModelEntryId?: string;
-  }) {
+  route(
+    i: {
+      taskId: string;
+      scopeId: string;
+      epoch: number;
+      role: ResourceRole;
+      pinnedModelEntryId?: string | null;
+      requestedModelEntryId?: string;
+    },
+    { checkAccountCapacity = true }: { checkAccountCapacity?: boolean } = {},
+  ) {
     const snapshot = this.snapshot(i.taskId) ?? fail('RESOURCE_SNAPSHOT_REQUIRED');
     const id = `route-${hash([i.taskId, i.scopeId, i.epoch, i.role]).slice(0, 48)}`;
     const old = this.store.getRecord<RouteDecision>('resource-route', id);
@@ -678,22 +686,29 @@ export class ModelResourceAuthority {
       return old;
     }
     const pool = snapshot.pools.find((p) => p.role === i.role) ?? fail('ROLE_POOL_UNAVAILABLE');
+    const direct =
+      snapshot.preferences.strategy === 'SINGLE' &&
+      i.role === snapshot.preferences.executorPool &&
+      i.scopeId === 'root'
+        ? snapshot.directChatModelId
+        : undefined;
+    const liveMembers = new Set(this.pool(i.role).members.map((m) => m.modelEntryId));
     const authorized = pool.members.filter(
-      (c) =>
-        this.available(c) &&
-        this.pool(i.role).members.some((m) => m.modelEntryId === c.modelEntryId),
+      (c) => this.available(c) && (c.modelEntryId === direct || liveMembers.has(c.modelEntryId)),
     );
     const selectedId = i.pinnedModelEntryId ?? i.requestedModelEntryId;
     if (selectedId && !authorized.some((candidate) => candidate.modelEntryId === selectedId))
       fail('LOCKED_MODEL_UNAVAILABLE');
-    const members = authorized.filter(
-      (candidate) =>
-        accountCapacity(
-          this.store,
-          this.api(candidate.apiConnectionId)!,
-          candidate.slot.maxOutputTokens,
-        ) === null,
-    );
+    const members = checkAccountCapacity
+      ? authorized.filter(
+          (candidate) =>
+            accountCapacity(
+              this.store,
+              this.api(candidate.apiConnectionId)!,
+              candidate.slot.maxOutputTokens,
+            ) === null,
+        )
+      : authorized;
     if (
       authorized.length &&
       (!members.length ||

@@ -2,9 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { runSubagent } from './subagent-runner.js';
 import type { SubagentRecord } from '../../contracts/src/subagent.js';
 import { HoraeError } from '../../contracts/src/index.js';
+import { hasNativeDialogueFunction } from './native-dialogue-control.js';
 import { allowsAssistantPreview } from '../../contracts/src/assistant-preview.js';
-import { dialogueAwarePreview } from './native-dialogue-text.js';
-import { attributionAwarePreview } from './native-dialogue-attribution-preview.js';
 import type {
   UserNextTurnResult,
   UserTaskView,
@@ -62,6 +61,8 @@ type UserRunOptions = Omit<ToolReleaseOptions, 'observeStream'> & {
     turn: UserTurnRecord | null,
     abort?: () => void,
     operationId?: string,
+    literalDialogueRequests?: boolean,
+    nativeTools?: boolean,
   ) => ModelStreamObserver | void;
 };
 
@@ -89,14 +90,14 @@ async function executeIssuedRootTurn(
   options: UserRunOptions,
 ): Promise<void> {
   const turnAbort = new AbortController();
-  const observer = options.onModelTurn?.(turn, () => turnAbort.abort());
-  const observeStream =
-    execution.request.native && observer && allowsAssistantPreview(turn)
-      ? attributionAwarePreview(
-          execution.request,
-          dialogueAwarePreview(execution.request, observer),
-        )
-      : undefined;
+  const observer = options.onModelTurn?.(
+    turn,
+    () => turnAbort.abort(),
+    turn.operationId,
+    hasNativeDialogueFunction(execution.request.native),
+    !!execution.request.native,
+  );
+  const observeStream = observer && allowsAssistantPreview(turn) ? observer : undefined;
   try {
     await executePreparedModelTurn(client, dataDir, execution, {
       ...options,
@@ -182,6 +183,7 @@ export function runUserTask(
       if (plan.members.length > 1) {
         const releases: UserToolNextResult[] = [];
         for (const member of plan.members) {
+          if (options.signal?.aborted) break;
           const released = await client.request<UserToolNextResult>('user.toolNext', {
             id: randomUUID(),
             taskId,
@@ -191,17 +193,13 @@ export function runUserTask(
           if (!released.released) break;
           releases.push(released);
         }
-        if (releases.length > 1) {
+        if (releases.length) {
           const view = await runReleasedToolBatch(client, dataDir, releases, options);
           await lifecycle.after(current, releases);
           return { view, again: true };
         }
-        if (releases.length === 1) {
-          await releaseTool(client, dataDir, taskId, releases[0]!, options);
-          await lifecycle.after(current, releases);
-          return { view: releases[0]!.view, again: true };
-        }
       }
+      if (options.signal?.aborted) return { view: current.view, again: false };
       const tool = await client.request<UserToolNextResult>('user.toolNext', {
         id: randomUUID(),
         taskId,

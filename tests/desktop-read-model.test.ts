@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Store } from '../packages/storage/src/index.js';
+import { ArtifactStore, Store } from '../packages/storage/src/index.js';
 import { DesktopReadModel } from '../packages/kernel/src/desktop-read.js';
 import { queryNavigation } from '../packages/kernel/src/navigation-query.js';
 import { readSessionInfo } from '../packages/kernel/src/session-read.js';
@@ -124,8 +124,12 @@ describe('transactional, rebuildable desktop read model', () => {
             cursorVersion,
           }).total,
         ).toBe(0);
-      expect(readSessionInfo(store, { title: bad.title })).toBeNull();
-      expect(readSessionInfo(store, { title: key })).toMatchObject({
+      expect(
+        readSessionInfo(store, new ArtifactStore(store.dataDir), { title: bad.title }),
+      ).toBeNull();
+      expect(
+        readSessionInfo(store, new ArtifactStore(store.dataDir), { title: key }),
+      ).toMatchObject({
         id: key,
         title: key,
         organizationRevision: 1,
@@ -152,7 +156,9 @@ describe('transactional, rebuildable desktop read model', () => {
     );
     migrated.putRecord('task', key, { ...f.task(key), id: foreign });
     expect(f.reader(migrated).read({}).total).toBe(2);
-    expect(readSessionInfo(migrated, { taskId: key })).toBeNull();
+    expect(
+      readSessionInfo(migrated, new ArtifactStore(migrated.dataDir), { taskId: key }),
+    ).toBeNull();
     migrated.putRecord('task', key, f.task(key));
     verify(migrated);
   });

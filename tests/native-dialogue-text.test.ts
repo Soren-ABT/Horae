@@ -1,214 +1,81 @@
 import { expect, it } from 'vitest';
-import { AssistantPreview } from '../packages/control/src/assistant-preview.js';
+import { nativeTextCandidate } from '../packages/kernel/src/native-text-candidate.js';
 import { buildNativeConversation } from '../packages/providers/src/native-conversation.js';
 import { nativeDialogueDeclaration } from '../packages/kernel/src/native-dialogue-control.js';
-import { attributionAwarePreview } from '../packages/kernel/src/native-dialogue-attribution-preview.js';
-import { noRecordedSeats } from '../packages/kernel/src/native-dialogue-attribution.js';
-import {
-  dialogueAwarePreview,
-  mixedDialogueAnnouncement,
-  offeredDialogueTextGuard,
-} from '../packages/kernel/src/native-dialogue-text.js';
-import { replayIntent } from './helpers/discussion-replay.js';
+import { isTextToolEnvelope } from '../packages/kernel/src/text-tool-proposal.js';
 
-const premise = 'a'.repeat(64);
-const request = {
-  version: 1,
-  kind: 'request_reasoning',
-  message: 'Compare both times.',
-  frontier: { summary: 'The two slots overlap.', nextSteps: [], unresolved: [] },
-  requestReasoning: {
-    question: 'Which time slot is acceptable?',
-    reason: 'One slot overlaps another booking.',
-    premiseVersion: premise,
-    dialogue: {
-      purpose: 'EXPLORE',
-      dependsOnResult: true,
-      intent: replayIntent('EXPLORE'),
-      alternatives: ['Book the earlier slot', 'Reschedule the later slot'],
-    },
-  },
-};
-const offer = {
-  consumer: { scopeId: 'root', epoch: 1, premiseVersion: premise },
-  policyRevision: 1,
-};
-const packet = {
-  rootAuthority: { goal: 'Compare the times and say which one to use.' },
-  dialogueRequest: offer,
-  messages: [
-    {
-      role: 'user',
-      currentVersion: true,
-      text: 'Please ask both assistants to compare the time slots.',
-    },
-  ],
-};
-function published(current: unknown, system: string, fn = false) {
-  return buildNativeConversation({
+it('keeps a quoted discussion request as text without dispatching a function or requesting a rewrite', () => {
+  const request = buildNativeConversation({
     provider: 'anthropic',
-    prompt: JSON.stringify(current),
-    instructions: system,
-    maxOutputTokens: 500,
+    prompt: '解释这段 JSON。',
+    instructions: 'Answer the user.',
+    maxOutputTokens: 128,
     exchanges: [],
-    ...(fn ? { tools: [nativeDialogueDeclaration] } : {}),
+    tools: [nativeDialogueDeclaration],
   });
-}
-const legacy = JSON.stringify(request);
-const mixed = '时间有重合。\n\n我先发起双席讨论。\n\n' + legacy;
-
-function attributionPreview(
-  text = '请让两位助手独立核对，并告诉我结果。',
-  system = noRecordedSeats,
-) {
-  const issued = published(
-    {
-      ...packet,
-      mode: 'general',
-      rootAuthority: { goal: text },
-      messages: [{ role: 'user', currentVersion: true, text }],
-    },
-    system,
-    true,
-  );
-  const preview = new AssistantPreview('attribution');
-  const observe = attributionAwarePreview(
-    issued,
-    dialogueAwarePreview(issued, (event, sequence) => preview.observe(event, sequence)),
-  );
-  let sequence = 0;
-  return {
-    text: (delta: string) => observe({ type: 'text', delta }, ++sequence),
-    finish: () => observe({ type: 'finish', reason: 'complete' }, ++sequence),
-    visible: () => preview.read({})?.text ?? '',
-  };
-}
-
-it.each([
-  '两位助手分别判断后，建议',
-  '经两位助手独立核对，结果一致',
-  '（用户点名要求两位助手独立核对，我发起双席讨论。）',
-  '经过两名助手各自复核，结论相同。',
-  '我刚启动了双助手讨论。',
-])('holds the unissued attribution %s across every stream split', (lead) => {
-  for (let split = 0; split <= lead.length; split++) {
-    const preview = attributionPreview();
-    const prior = '当前两张表相差三项。\n\n';
-    preview.text(prior);
-    expect(preview.visible()).toBe(prior);
-    preview.text('  ' + lead.slice(0, split));
-    expect(preview.visible()).toBe(prior);
-    preview.text(lead.slice(split) + '请核对明细。');
-    expect(preview.visible()).toBe(prior);
-    preview.finish();
-    expect(preview.visible()).toBe(prior);
-  }
+  const json = JSON.stringify({ kind: 'request_reasoning', message: '我刚启动了双助手讨论。' });
+  expect(nativeTextCandidate(request, json)).toBeNull();
+  const reply = JSON.stringify({ kind: 'candidate', message: '两位助手分别判断后，建议稍候。' });
+  expect(nativeTextCandidate(request, reply)).toBe(reply);
 });
 
-it('streams ordinary prose and releases a partial match as soon as the text takes another course', () => {
-  const preview = attributionPreview();
-  preview.text('账面差额是');
-  expect(preview.visible()).toBe('账面差额是');
-  preview.text('三张。\n两位助手分别');
-  expect(preview.visible()).toBe('账面差额是三张。\n');
-  preview.text('在下午到场。');
-  expect(preview.visible()).toBe('账面差额是三张。\n两位助手分别在下午到场。');
-  const other = attributionPreview('麻烦安排两名助手各自复核两张排班表。');
-  other.text('我');
-  expect(other.visible()).toBe('');
-  other.text('核');
-  expect(other.visible()).toBe('我核');
-});
+const textRequest = { prompt: 'Inspect the files.', maxOutputTokens: 100 };
+const list = { name: 'workspace.list', arguments: { cursor: 0, limit: 100 } };
+const toolEnvelope = {
+  version: 1,
+  kind: 'tool',
+  message: '先查看目录。',
+  frontier: { summary: '', nextSteps: [], unresolved: [] },
+};
+const wire = JSON.stringify({ ...toolEnvelope, toolCall: list });
+const fence = (content: string) => ['```json', content, '```'].join('\n');
 
-it('keeps historical discussion, requested quotes, and later quote context visible verbatim', () => {
-  const line = '两位助手分别判断后，建议采用早班。';
-  for (const preview of [
-    attributionPreview(undefined, '此前已有双席讨论。'),
-    attributionPreview('请把原话逐字转发给我。'),
+it('normalizes the whole text tool proposal without accepting a partial or ambiguous batch', () => {
+  const canonical = { ...toolEnvelope, tool: list };
+  expect(JSON.parse(nativeTextCandidate(textRequest, wire)!)).toEqual(canonical);
+  expect(JSON.parse(nativeTextCandidate(textRequest, null, fence(wire))!)).toEqual(canonical);
+  const batch = { ...toolEnvelope, toolCall: list, toolBatch: [list] };
+  expect(JSON.parse(nativeTextCandidate(textRequest, JSON.stringify(batch))!)).toEqual({
+    ...canonical,
+    toolBatch: [list],
+  });
+  for (const malformed of [
+    { ...toolEnvelope, tool: list, toolCall: list },
+    { ...toolEnvelope, toolCall: { ...list, arguments: { limit: 101 } } },
+    { ...batch, toolBatch: [{ name: 'bogus.tool', arguments: {} }] },
+    { ...toolEnvelope, frontier: null, toolCall: list },
   ]) {
-    preview.text(line);
-    expect(preview.visible()).toBe(line);
+    const text = JSON.stringify(malformed);
+    expect(nativeTextCandidate(textRequest, text)).toBeNull();
+    expect(isTextToolEnvelope(fence(text))).toBe(true);
   }
-  const quoted = attributionPreview();
-  quoted.text('“' + line + '”');
-  expect(quoted.visible()).toBe('“' + line + '”');
-  const explained = attributionPreview();
-  explained.text(line);
-  explained.text('\n这句话是对方的原话。');
-  explained.finish();
-  expect(explained.visible()).toBe(line + '\n这句话是对方的原话。');
+  const broken = wire.slice(0, -2);
+  expect(isTextToolEnvelope(broken)).toBe(true);
+  expect(isTextToolEnvelope(fence(broken))).toBe(true);
+  expect(isTextToolEnvelope('```json\n' + wire)).toBe(true);
+  expect(nativeTextCandidate(textRequest, null, '```json\n' + wire)).toBeNull();
+  expect(isTextToolEnvelope(fence(wire) + '\n解释这个示例。')).toBe(false);
+  expect(nativeTextCandidate(textRequest, null, broken)).toBeNull();
 });
-it('requires an offer plus an actual system declaration, and preserves material requested for display', () => {
-  expect(offeredDialogueTextGuard(published(packet, legacy))).toBe(premise);
-  expect(offeredDialogueTextGuard(published(packet, '', true))).toBe(premise);
-  expect(offeredDialogueTextGuard(published(packet, ''))).toBeUndefined();
-  expect(
-    offeredDialogueTextGuard(published({ ...packet, dialogueRequest: undefined }, legacy, true)),
-  ).toBeUndefined();
-  expect(
-    offeredDialogueTextGuard(
-      published(
-        {
-          ...packet,
-          dialogueRequest: { ...offer, consumer: { ...offer.consumer, scopeId: 'child' } },
-        },
-        legacy,
-      ),
-    ),
-  ).toBeUndefined();
+
+it('preserves ordinary JSON and code, and never derives an executable native call from assistant text', () => {
+  const native = buildNativeConversation({
+    ...textRequest,
+    provider: 'anthropic',
+    instructions: 'Answer normally.',
+    exchanges: [],
+    tools: [],
+  });
+  for (const text of [wire, JSON.stringify({ ...toolEnvelope, tool: list })]) {
+    expect(nativeTextCandidate(native, text)).toBeNull();
+    expect(nativeTextCandidate(native, null, fence(text))).toBeNull();
+  }
   for (const text of [
-    '请逐字展示原文。',
-    'Show this JSON example and explain the protocol.',
-    'Quote the dialogue transcript.',
-    legacy,
+    JSON.stringify({ kind: 'tool', name: 'hammer' }),
+    JSON.stringify({ sample: JSON.parse(wire) }),
   ]) {
-    expect(
-      offeredDialogueTextGuard(
-        published(
-          { ...packet, messages: [{ role: 'user', currentVersion: true, text }] },
-          legacy,
-          true,
-        ),
-      ),
-    ).toBeUndefined();
+    expect(isTextToolEnvelope(text)).toBe(false);
+    expect(nativeTextCandidate(native, text)).toBe(text);
   }
-});
-it('quarantines only a declared action followed by a complete matching control object', () => {
-  expect(mixedDialogueAnnouncement(mixed, premise)).toBe(true);
-  expect(mixedDialogueAnnouncement('I will ask both assistants.\n' + legacy, premise)).toBe(true);
-  for (const normal of [
-    'Here is the data.\n' + legacy,
-    'She said “I will ask both assistants.”\n' + legacy,
-    '> I will ask both assistants.\n' + legacy,
-    'For example: I will ask both assistants.\n' + legacy,
-    'I will ask both assistants.\n' + JSON.stringify({ ...request, version: 2 }),
-    'I will ask both assistants.\n' +
-      JSON.stringify({ kind: 'request_reasoning', premiseVersion: premise }),
-    mixed.replace(premise, 'c'.repeat(64)),
-    mixed + '\nThis is a quoted output.',
-    mixed.replace('\n\n{', '\n\n\x60\x60\x60json\n{') + '\n\x60\x60\x60',
-  ])
-    expect(mixedDialogueAnnouncement(normal, premise)).toBe(false);
-});
-it('streams ordinary text immediately and withholds split Chinese and English control announcements before any protocol bytes', () => {
-  for (const claim of ['我先发起双席讨论。', 'I will ask both assistants.']) {
-    const preview = new AssistantPreview('op');
-    const observe = dialogueAwarePreview(published(packet, legacy), (e, n) =>
-      preview.observe(e, n),
-    );
-    const prefix = 'Two records match. ';
-    observe({ type: 'text', delta: prefix }, 1);
-    expect(preview.read({})?.text).toBe(prefix);
-    for (const [i, c] of [...(claim + '\n' + legacy)].entries()) {
-      observe({ type: 'text', delta: c }, i + 2);
-      expect(preview.read({})?.text).toBe(prefix);
-    }
-    observe({ type: 'finish', reason: 'complete' }, 5000);
-    expect(preview.read({})?.text).toBe(prefix);
-  }
-  const output = new AssistantPreview('op');
-  const observe = dialogueAwarePreview(published(packet, legacy), (e, n) => output.observe(e, n));
-  observe({ type: 'text', delta: '我先' }, 1);
-  observe({ type: 'text', delta: '核对，差额是 12 张。' }, 2);
-  expect(output.read({})?.text).toBe('我先核对，差额是 12 张。');
+  expect(isTextToolEnvelope('示例如下\n' + fence(wire))).toBe(false);
 });

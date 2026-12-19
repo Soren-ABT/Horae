@@ -1,18 +1,22 @@
+import { t } from './i18n.js';
 import { Activity } from 'react';
+import { AGENT_MD_SIGNALS } from '../../../../packages/contracts/src/agent-md.js';
 import { ApprovalHistory } from './approval-ui.js';
 import { ChatContent } from './features/chat/chat-ui.js';
 import { UserKnowledge } from './knowledge.js';
 import { budgetAmount } from './presentation.js';
 import { UserProject } from './project.js';
 import { ResearchEvidence } from './research-ui.js';
-import { ResourceReviewStatus, ResourceTaskHandoff } from './resource-task-handoff.js';
-import { TaskCollaboration } from './task-collaboration.js';
+import { ResourceTaskHandoff } from './resource-task-handoff.js';
 import { TaskHandoff } from './task-handoff.js';
 import { ToolRulePanel } from './tool-rule-panel.js';
+import { RequestContext } from './request-context.js';
 import type { UserWorkspaceController } from './user-workspace.js';
+import { EditQuestionSettings } from './workspace-access.js';
 import { UserWorkingCopy } from './working-copy.js';
 import { EvidencePanel } from './workspace.js';
 type WorkspaceFilesContentProps = {
+  permission: UserWorkspaceController['permission'];
   project: UserWorkspaceController['project'];
   task: UserWorkspaceController['task'];
   root: UserWorkspaceController['root'];
@@ -27,30 +31,37 @@ export function WorkspaceFilesContent(props: WorkspaceFilesContentProps) {
   const { project } = props;
   return (
     <>
+      <RequestContext
+        key={props.task.view.task.id}
+        taskId={props.task.view.task.id}
+        revision={props.task.view.task.revision}
+      />
       {project && (
         <details className="panel-section" open>
-          <summary>项目来源</summary>
+          <summary>{t('项目来源')}</summary>
           <ul>
             {project.roots.map((source) => (
               <li key={source.id}>
                 <strong>
                   {source.label}
-                  {source.id === project.primaryRootId ? ' · 主要' : ''}
+                  {source.id === project.primaryRootId ? t(' · 主要') : ''}
                 </strong>
                 <small>{source.path}</small>
                 <span>
                   {props.task.projectGrant?.state === 'ACTIVE' &&
                   props.task.projectSnapshot?.id === source.snapshotId
-                    ? '本任务已获准读取此快照'
-                    : '仅项目引用 · 未提供给本任务'}
+                    ? t('本任务已获准读取此快照')
+                    : t('仅项目引用 · 未提供给本任务')}
                 </span>
               </li>
             ))}
           </ul>
         </details>
       )}
+      <EditQuestionSettings {...props} />
+      <UserWorkingCopy task={props.task} busy={props.busy} perform={props.perform} />
       <details className="panel-section" open>
-        <summary>目标与约束</summary>
+        <summary>{t('目标与约束')}</summary>
         <ChatContent text={props.root.goal} />
         {props.root.hardConstraints.length > 0 && (
           <ul>
@@ -60,49 +71,10 @@ export function WorkspaceFilesContent(props: WorkspaceFilesContentProps) {
           </ul>
         )}
       </details>
-      <details className="panel-section" open>
-        <summary>本轮指令来源</summary>
-        {props.manifest ? (
-          <>
-            <p>每轮从外部权威状态重建 · 模板 {props.manifest.templateVersion}</p>
-            <small>
-              输入 v{props.manifest.inputVersion} · 契约 v{props.manifest.contractVersion} · Turn{' '}
-              {props.manifest.turnId}
-            </small>
-            <code>{props.manifest.templateHash}</code>
-            <h3>根条目</h3>
-            <ul>
-              {props.manifest.rootSources.map((source) => (
-                <li key={source.kind + source.id}>
-                  {source.kind} · {source.id}
-                  <code>{source.textHash}</code>
-                </li>
-              ))}
-            </ul>
-            <h3>适用 AGENTS.md</h3>
-            {props.manifest.projectSources.length ? (
-              <ul>
-                {props.manifest.projectSources.map((source) => (
-                  <li key={source.source + source.path}>
-                    <strong>{source.path}</strong>
-                    <small>
-                      作用域 {source.scopeDirectory || '/'} · {source.source} · 授权 v
-                      {source.authorizationVersion}
-                    </small>
-                    <code>{source.contentHash}</code>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p>本轮未加载项目规则。</p>
-            )}
-          </>
-        ) : (
-          <p>尚未构建本轮指令包。</p>
-        )}
-      </details>
+      <InstructionSources manifest={props.manifest} />
       {props.approvals.view && (
         <ApprovalHistory
+          task={props.task}
           view={props.approvals.view}
           busy={(id) => props.isPending('approval-' + id)}
           onDecision={props.decideApproval}
@@ -115,12 +87,12 @@ export function WorkspaceFilesContent(props: WorkspaceFilesContentProps) {
       )}
       <ToolRulePanel key={props.task.view.task.id} taskId={props.task.view.task.id} />
       <UserProject task={props.task} busy={props.busy} perform={props.perform} />
-      <UserWorkingCopy task={props.task} busy={props.busy} perform={props.perform} />
       <UserKnowledge task={props.task} busy={props.busy} perform={props.perform} />
     </>
   );
 }
 type WorkspaceFilesActivityProps = {
+  permission: UserWorkspaceController['permission'];
   panel: UserWorkspaceController['panel'];
   project: UserWorkspaceController['project'];
   task: UserWorkspaceController['task'];
@@ -140,6 +112,7 @@ export function WorkspaceFilesActivity(props: WorkspaceFilesActivityProps) {
   );
 }
 type WorkspaceFilesPanelProps = {
+  permission: UserWorkspaceController['permission'];
   openedTabs: UserWorkspaceController['openedTabs'];
   panel: UserWorkspaceController['panel'];
   project: UserWorkspaceController['project'];
@@ -215,11 +188,11 @@ export function WorkspaceAgentsPanel(props: WorkspaceAgentsPanelProps) {
                 onClick={props.openCandidate}
                 disabled={props.isPending(`candidate-artifact:${candidate.artifactHash}`)}
               >
-                查看待审阅候选 ↗
+                {view.task.status === 'VERIFYING' ? t('查看待审阅候选 ↗') : t('查看当前答复 ↗')}
               </button>
             )}
             <p className="form-note">
-              模型完成、检查通过与人工接受分别记录。人工接受不替代独立正确性证明。
+              {t('普通答复直接交付。这里列出实际完成的检查，工作副本修改与工具授权单独处理。')}
             </p>
           </>
         </Activity>
@@ -238,8 +211,6 @@ type WorkspaceDetailsContentProps = {
   connections: UserWorkspaceController['connections'];
   handoffOpen: UserWorkspaceController['handoffOpen'];
   setHandoffOpen: UserWorkspaceController['setHandoffOpen'];
-  collaborationOpen: UserWorkspaceController['collaborationOpen'];
-  setCollaborationOpen: UserWorkspaceController['setCollaborationOpen'];
   openPanel: UserWorkspaceController['openPanel'];
 };
 export function WorkspaceDetailsContent(props: WorkspaceDetailsContentProps) {
@@ -247,32 +218,34 @@ export function WorkspaceDetailsContent(props: WorkspaceDetailsContentProps) {
   return (
     <>
       <details className="panel-section">
-        <summary>模型配置</summary>
+        <summary>{t('模型配置')}</summary>
         <dl className="compact-facts">
           <div>
-            <dt>{props.taskResources?.preferences.strategy === 'ULTRA' ? '指挥者' : '主执行'}</dt>
+            <dt>
+              {props.taskResources?.preferences.strategy === 'ULTRA' ? t('指挥者') : t('主执行')}
+            </dt>
             <dd>{props.root.modelBinding.model}</dd>
           </div>
           {!props.taskResources && (
             <div>
-              <dt>连接版本</dt>
+              <dt>{t('连接版本')}</dt>
               <dd>{props.root.modelBinding.connectionRevision}</dd>
             </div>
           )}
           {view.task.budgetUnit === 'modelCalls' && (
             <>
               <div>
-                <dt>调用上限</dt>
+                <dt>{t('调用上限')}</dt>
                 <dd>{budgetAmount(view, view.budget.limit)}</dd>
               </div>
               <div>
-                <dt>已用调用</dt>
+                <dt>{t('已用调用')}</dt>
                 <dd>{budgetAmount(view, view.budget.spent)}</dd>
               </div>
             </>
           )}
           <div>
-            <dt>输出上限</dt>
+            <dt>{t('输出上限')}</dt>
             <dd>{props.root.maxOutputTokens}</dd>
           </div>
         </dl>
@@ -286,7 +259,6 @@ export function WorkspaceDetailsContent(props: WorkspaceDetailsContentProps) {
             perform={props.perform}
             onArtifact={props.onArtifact}
           />
-          <ResourceReviewStatus task={props.task} onArtifact={props.onArtifact} />
         </>
       ) : (
         <>
@@ -298,15 +270,6 @@ export function WorkspaceDetailsContent(props: WorkspaceDetailsContentProps) {
             onArtifact={props.onArtifact}
             open={props.handoffOpen}
             onOpenChange={props.setHandoffOpen}
-          />
-          <TaskCollaboration
-            task={props.task}
-            connections={props.connections}
-            busy={props.busy}
-            perform={props.perform}
-            onArtifact={props.onArtifact}
-            open={props.collaborationOpen}
-            onOpenChange={props.setCollaborationOpen}
           />
         </>
       )}
@@ -328,8 +291,6 @@ type WorkspaceDetailsActivityProps = {
   connections: UserWorkspaceController['connections'];
   handoffOpen: UserWorkspaceController['handoffOpen'];
   setHandoffOpen: UserWorkspaceController['setHandoffOpen'];
-  collaborationOpen: UserWorkspaceController['collaborationOpen'];
-  setCollaborationOpen: UserWorkspaceController['setCollaborationOpen'];
   openPanel: UserWorkspaceController['openPanel'];
 };
 export function WorkspaceDetailsActivity(props: WorkspaceDetailsActivityProps) {
@@ -352,10 +313,112 @@ type WorkspaceDetailsPanelProps = {
   connections: UserWorkspaceController['connections'];
   handoffOpen: UserWorkspaceController['handoffOpen'];
   setHandoffOpen: UserWorkspaceController['setHandoffOpen'];
-  collaborationOpen: UserWorkspaceController['collaborationOpen'];
-  setCollaborationOpen: UserWorkspaceController['setCollaborationOpen'];
   openPanel: UserWorkspaceController['openPanel'];
 };
 export function WorkspaceDetailsPanel(props: WorkspaceDetailsPanelProps) {
   return <>{props.openedTabs.includes('models') && <WorkspaceDetailsActivity {...props} />}</>;
+}
+
+function InstructionSources(props: Pick<WorkspaceFilesContentProps, 'manifest'>) {
+  return (
+    <details className="panel-section">
+      <summary>{t('本轮指令来源')}</summary>
+      {props.manifest ? (
+        <>
+          <p>
+            {t('本轮使用的指令模板')} · {props.manifest.templateVersion}
+          </p>
+          <small>
+            {t('输入 v{input} · 契约 v{contract}', {
+              input: props.manifest.inputVersion,
+              contract: props.manifest.contractVersion,
+            })}{' '}
+            · Turn {props.manifest.turnId}
+          </small>
+          <code>{props.manifest.templateHash}</code>
+          {props.manifest.agentMd?.selector && (
+            <p>
+              {props.manifest.agentMd.selector.mode} · {props.manifest.agentMd.selector.role}
+              {props.manifest.agentMd.selector.signals?.map(
+                (signal) => ' · ' + t(AGENT_MD_SIGNALS[signal]),
+              )}
+            </p>
+          )}
+          {props.manifest.agentMd?.packetBytes !== undefined && (
+            <p>
+              {t('AgentMD 原件合计')}{' '}
+              {props.manifest.agentMd.sources
+                .reduce((n, source) => n + (source.bytes ?? 0), 0)
+                .toLocaleString()}{' '}
+              B · {t('本轮正文')}{' '}
+              {props.manifest.agentMd.loaded
+                .reduce((n, section) => n + section.endByte - section.startByte, 0)
+                .toLocaleString()}{' '}
+              B ·{' '}
+              {t('含目录与标识共 {bytes} B', {
+                bytes: props.manifest.agentMd.packetBytes.toLocaleString(),
+              })}
+            </p>
+          )}
+          {props.manifest.agentMd?.sources.map((source) => (
+            <div key={source.origin}>
+              <h3>
+                {source.origin === 'builtin' ? t('默认指令') : t('个人指令')} · {source.name}
+              </h3>
+              <small>{t('版本 {version}', { version: source.hash.slice(0, 12) })}</small>
+              <ul>
+                {props
+                  .manifest!.agentMd!.loaded.filter((s) => s.origin === source.origin)
+                  .map((s) => (
+                    <li key={s.id}>
+                      <strong>{s.title}</strong> <code>{s.id}</code>
+                      <small>
+                        {
+                          {
+                            always: t('每轮加载'),
+                            when: t('条件命中'),
+                            mention: t('显式调用'),
+                            heading: t('标题匹配'),
+                          }[s.reason]
+                        }{' '}
+                        · {s.endByte - s.startByte} B
+                        {s.nextOffsetBytes !== null ? t(' · 分页节选') : ''}
+                      </small>
+                    </li>
+                  ))}
+              </ul>
+            </div>
+          ))}
+          <h3>{t('根条目')}</h3>
+          <ul>
+            {props.manifest.rootSources.map((source) => (
+              <li key={source.kind + source.id}>
+                {source.kind} · {source.id}
+                <code>{source.textHash}</code>
+              </li>
+            ))}
+          </ul>
+          <h3>{t('适用 AGENTS.md')}</h3>
+          {props.manifest.projectSources.length ? (
+            <ul>
+              {props.manifest.projectSources.map((source) => (
+                <li key={source.source + source.path}>
+                  <strong>{source.path}</strong>
+                  <small>
+                    {t('作用域')} {source.scopeDirectory || '/'} · {source.source} · {t('授权')} v
+                    {source.authorizationVersion}
+                  </small>
+                  <code>{source.contentHash}</code>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>{t('本轮未加载项目规则。')}</p>
+          )}
+        </>
+      ) : (
+        <p>{t('尚未构建本轮指令包。')}</p>
+      )}
+    </details>
+  );
 }

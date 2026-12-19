@@ -4,6 +4,7 @@ import {
   ReadAssistantPreviewSchema,
 } from '../packages/contracts/src/assistant-preview.js';
 import type { UserTurnRecord } from '../packages/contracts/src/user-task.js';
+import { AnswerTextStream } from '../packages/contracts/src/answer-text-stream.js';
 import { AssistantPreview } from '../packages/control/src/assistant-preview.js';
 import {
   keyedTranscriptEntries,
@@ -106,6 +107,7 @@ describe('live assistant preview', () => {
     preview.observe({ type: 'text', delta: 'First part' }, 4);
     expect(preview.read({})).toEqual({
       operationId: 'current',
+      fromSequence: 0,
       nextSequence: 4,
       text: ' \nFirst part',
       reset: true,
@@ -129,24 +131,45 @@ describe('live assistant preview', () => {
     }
   });
 
-  it('withholds raw provider traffic and ambiguous structured continuations', () => {
+  it.each([
+    '\x60\x60\x60js\n',
+    '~~~',
+    '[1,2]',
+    '{x + y}',
+    '{"temperature":4}',
+    '{"kind":"tool","title":"示例"}',
+    '{"kind":"tool","version":1,"title":"示例"}',
+    '{"kind":"tool","version":1,"message":"普通字段","tool":"hammer"}',
+    '文字中的 {"kind":"candidate"}',
+    '两位助手分别判断后，建议',
+  ])('streams public Markdown and quoted text verbatim: %s', (text) => {
     const preview = new AssistantPreview('plain');
-    preview.observe({ type: 'native', provider: 'anthropic', raw: { thinking: 'private' } }, 2);
+    preview.observe({ type: 'native', provider: 'anthropic', raw: { thinking: 'private' } }, 1);
     expect(preview.read({})).toBeNull();
-    preview.observe({ type: 'text', delta: 'Visible lead-in. ' }, 3);
-    preview.observe({ type: 'text', delta: '{ "kind": "progress"' }, 5);
-    preview.observe({ type: 'text', delta: ', "message": "private envelope" }' }, 6);
-    expect(preview.read({})).toMatchObject({ text: 'Visible lead-in. ', truncated: true });
-
-    for (const first of [' {', '\n[', ' \x60', '~~~']) {
-      const structured = new AssistantPreview('structured');
-      structured.observe({ type: 'text', delta: first }, 2);
-      structured.observe({ type: 'text', delta: 'structured answer' }, 4);
-      expect(structured.read({})).toBeNull();
+    for (const [index, delta] of [...text].entries()) {
+      preview.observe({ type: 'text', delta }, index + 2);
+      expect(preview.read({})?.preparingTools).toBeUndefined();
     }
+    expect(preview.read({})?.text).toBe(text);
   });
 
-  it('clears a visible prefix as soon as a tool or unsuccessful terminal arrives', () => {
+  it.each([true, false])(
+    'streams only the top-level message for either field order (%s)',
+    (kindFirst) => {
+      const preview = new AssistantPreview('envelope');
+      const header = '{"frontier":{"message":"hidden","kind":"candidate"},';
+      const fields = kindFirst ? '"kind":"candidate","message":"' : '"message":"';
+      const tail = kindFirst ? '"}' : '","kind":"candidate"}';
+      let sequence = 1;
+      for (const delta of header + fields + '第\\u4e00行\\n\\"好\\"🙂')
+        preview.observe({ type: 'text', delta }, sequence++);
+      expect(preview.read({})?.text).toBe(kindFirst ? '第一行\n"好"🙂' : undefined);
+      for (const delta of tail) preview.observe({ type: 'text', delta }, sequence++);
+      expect(preview.read({})?.text).toBe('第一行\n"好"🙂');
+    },
+  );
+
+  it('keeps public commentary beside a pending tool and never projects its arguments as text', () => {
     const preview = new AssistantPreview('tool');
     preview.observe({ type: 'text', delta: 'Let me check.' }, 2);
     preview.observe(
@@ -161,16 +184,137 @@ describe('live assistant preview', () => {
       4,
     );
     preview.observe({ type: 'text', delta: 'Tool continuation' }, 6);
-    expect(preview.read({})).toBeNull();
+    expect(preview.read({})).toMatchObject({
+      text: 'Let me check.Tool continuation',
+      preparingTools: 1,
+    });
     expect(preview.read({ operationId: 'tool', afterSequence: 2 })).toMatchObject({
-      text: '',
-      reset: true,
+      text: 'Tool continuation',
+      reset: false,
+      preparingTools: 1,
     });
 
     const cancelled = new AssistantPreview('cancelled');
     cancelled.observe({ type: 'text', delta: 'Incomplete reply' }, 2);
     cancelled.observe({ type: 'finish', reason: 'cancelled', nativeReason: null, usage: null }, 4);
     expect(cancelled.read({})).toBeNull();
+  });
+
+  it('projects a split fenced legacy tool as preparation and preserves unrelated fenced examples', () => {
+    const body = JSON.stringify({
+      toolCall: { name: 'workspace.list', arguments: { cursor: 0, limit: 100 } },
+      version: 1,
+      kind: 'tool',
+      message: '检查目录',
+      frontier: { summary: '', nextSteps: [], unresolved: [] },
+    });
+    const preview = new AssistantPreview('list');
+    let sequence = 0;
+    const fence = '`'.repeat(3);
+    for (const c of fence + 'json\r\n' + body + '\r\n' + fence) {
+      preview.observe({ type: 'text', delta: c }, ++sequence);
+      expect(preview.read({})?.text ?? '').toBe('');
+    }
+    expect(preview.read({})).toMatchObject({ preparingTools: 1, text: '' });
+    const native = new AssistantPreview('literal', false, true);
+    native.observe({ type: 'text', delta: body }, 1);
+    expect(native.read({})).toBeNull();
+    native.observe({ type: 'finish', reason: 'complete', nativeReason: null, usage: null }, 2);
+    expect(native.read({})).toBeNull();
+    const quoted = new AssistantPreview('quoted', false, true);
+    const code = fence + 'json\n' + body + '\n' + fence;
+    quoted.observe({ type: 'text', delta: code }, 1);
+    quoted.observe({ type: 'finish', reason: 'complete', nativeReason: null, usage: null }, 2);
+    expect(quoted.read({})).toMatchObject({ text: code });
+    expect(quoted.read({})).not.toHaveProperty('preparingTools');
+    const ordinary = new AnswerTextStream();
+    const example = fence + 'json\n{"sample": true}\n' + fence;
+    expect([...example].map((c) => ordinary.push(c)).join('') + ordinary.finish()).toBe(example);
+  });
+
+  it.each(['complete', 'tool_calls'] as const)(
+    'never flashes a native tool payload in a %s stream even when the call event follows the text',
+    (reason) => {
+      const body = JSON.stringify({
+        version: 1,
+        kind: 'tool',
+        message: '检查目录',
+        tool: { name: 'workspace.list', arguments: { cursor: 0, limit: 100 } },
+        frontier: { summary: '', nextSteps: [], unresolved: [] },
+      });
+      const fence = '\x60'.repeat(3);
+      for (const text of [body, fence + 'json\n' + body + '\n' + fence]) {
+        const preview = new AssistantPreview('real-call', false, true);
+        let sequence = 0;
+        for (const delta of text) {
+          preview.observe({ type: 'text', delta }, ++sequence);
+          expect(preview.read({})).toBeNull();
+        }
+        preview.observe(
+          {
+            type: 'tool',
+            id: 'call',
+            name: 'workspace_list',
+            arguments: '{}',
+            complete: true,
+            native: {},
+          },
+          ++sequence,
+        );
+        preview.observe({ type: 'finish', reason, nativeReason: null, usage: null }, ++sequence);
+        expect(preview.read({})).toMatchObject({ preparingTools: 1, text: '' });
+      }
+    },
+  );
+
+  it('streams a quoted request as public JSON when the native function owns dispatch', () => {
+    const quoted = '{"kind":"request_reasoning","message":"示例"}';
+    const preview = new AssistantPreview('native-example', true);
+    for (const [i, c] of [...quoted].entries()) preview.observe({ type: 'text', delta: c }, i + 1);
+    expect(preview.read({})?.text).toBe(quoted);
+    const structured = new AnswerTextStream();
+    expect(structured.push(quoted) + structured.finish()).toBe('');
+  });
+
+  it('freezes visible text and clears preparation on failure, including a tool-only reset', () => {
+    const failure = {
+      type: 'error' as const,
+      error: { code: 'NETWORK' as const, message: 'lost', retryable: true, status: null },
+    };
+    const tool = {
+      type: 'tool' as const,
+      id: 'a',
+      name: 'workspace.read',
+      arguments: '{}',
+      complete: false,
+      native: {},
+    };
+    const preview = new AssistantPreview('live');
+    preview.observe({ type: 'text', delta: '已收到的文字' }, 1);
+    preview.observe(tool, 2);
+    preview.observe(failure, 3);
+    preview.observe({ ...tool, id: 'late' }, 4);
+    preview.observe({ type: 'text', delta: '迟到的文字' }, 5);
+    expect(preview.read({})).toMatchObject({ text: '已收到的文字', nextSequence: 3 });
+    expect(preview.read({})).not.toHaveProperty('preparingTools');
+    const toolOnly = new AssistantPreview('tool-only');
+    toolOnly.observe(tool, 1);
+    toolOnly.observe(failure, 2);
+    expect(toolOnly.read({ operationId: 'tool-only', afterSequence: 1 })).toMatchObject({
+      reset: true,
+      text: '',
+      nextSequence: 2,
+    });
+  });
+
+  it('preserves a large plain chunk after leading whitespace or a JSON opening brace', () => {
+    for (const [prefix, chunk] of [
+      ['  \n', 'x'.repeat(80_000)],
+      ['{', '"example":"' + 'x'.repeat(80_000) + '"}'],
+    ] as const) {
+      const answer = new AnswerTextStream();
+      expect(answer.push(prefix) + answer.push(chunk) + answer.finish()).toBe(prefix + chunk);
+    }
   });
 
   it('caps the preview in bytes without cutting a Unicode character', () => {
@@ -198,6 +342,7 @@ describe('live assistant preview', () => {
     const second = onTurn({ ...turn, operationId: 'second' })!;
     expect(readExecutionPreview(handle, oldCursor)).toEqual({
       operationId: 'first',
+      fromSequence: 0,
       nextSequence: 2,
       reset: true,
       text: '',

@@ -72,6 +72,24 @@ describe('explicit generation parameters travel through the native request', () 
     expect(body).not.toHaveProperty('temperature');
     expect(body).not.toHaveProperty('top_k');
   });
+  it('requests published summaries only for an opted-in Responses model', () => {
+    const enabled = config('openai', { requestReasoningSummary: true });
+    expect(buildRequest(enabled, request).reasoning).toEqual({ summary: 'auto' });
+    expect(
+      buildRequest(
+        config('openai', { requestReasoningSummary: true, reasoningEffort: 'high' }),
+        request,
+      ).reasoning,
+    ).toEqual({ summary: 'auto', effort: 'high' });
+    expect(
+      buildRequest({ ...enabled, backend: { kind: 'openai-chat' } }, request),
+    ).not.toHaveProperty('reasoning');
+    expect(
+      buildRequest(config('openai', { requestReasoningSummary: false }), request),
+    ).not.toHaveProperty('reasoning');
+    expect(buildRequest(config('openai'), request)).not.toHaveProperty('reasoning');
+    expect(() => config('anthropic', { requestReasoningSummary: true })).toThrow('Responses');
+  });
   it('refuses unsupported protocol settings instead of silently dropping them', () => {
     expect(() => config('openai', { topK: 20 })).toThrow('Top-K');
     expect(() => config('anthropic', { thinking: 'disabled', thinkingBudgetTokens: 2048 })).toThrow(

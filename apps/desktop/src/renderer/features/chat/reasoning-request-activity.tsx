@@ -1,8 +1,8 @@
+import { t } from '../../i18n.js';
 import type { UserTaskView } from '../../../../../../packages/contracts/src/user-task.js';
 import { Icon } from '../../icons.js';
 import { states } from '../../reasoning-labels.js';
 import { openTranscriptReasoning } from '../../reasoning-ui.js';
-import { PathLoader } from '../../design/path-loader.js';
 
 type Message = UserTaskView['messages'][number];
 
@@ -21,11 +21,11 @@ export function ReasoningRequestActivity({
   const admitted = activity?.admitted ? activity : undefined;
   const outcome = admitted
     ? admitted.state === 'FAILED' && admitted.bilateral && !admitted.hasReport
-      ? '已停止，未生成报告'
-      : states[admitted.state]
+      ? t('已停止，未生成报告')
+      : t(states[admitted.state])
     : activity?.admitted === false
-      ? '未受理'
-      : '尚无确认记录';
+      ? t('未受理')
+      : t('尚无确认记录');
   return (
     <div
       className={'reasoning-request-activity' + (highlighted ? ' search-message-target' : '')}
@@ -33,6 +33,7 @@ export function ReasoningRequestActivity({
       data-message-sequence={item.sequence}
       data-message-hash={item.artifactHash}
       data-reasoning-request={admitted?.workUnitId ?? ''}
+      data-reasoning-state={admitted?.state}
       tabIndex={-1}
     >
       <button
@@ -44,21 +45,13 @@ export function ReasoningRequestActivity({
             : openOriginal()
         }
       >
-        {admitted?.state === 'ACTIVE' ? (
-          <PathLoader compact shape="triangle" />
-        ) : (
-          <Icon name="reasoning" size={15} />
-        )}
-        <span>
-          {admitted ? (admitted.bilateral ? '双助手讨论' : '自动推理') : '推理请求'} · {outcome}
+        <Icon name="reasoning" size={17} running={admitted?.state === 'ACTIVE'} />
+        <span className="reasoning-request-label">
+          {admitted ? (admitted.bilateral ? t('双助手讨论') : t('自动推理')) : t('推理请求')} ·{' '}
+          {outcome}
         </span>
         <Icon name="chevron" size={12} />
       </button>
-      {admitted && (
-        <button type="button" className="reasoning-request-original" onClick={openOriginal}>
-          请求原文
-        </button>
-      )}
     </div>
   );
 }

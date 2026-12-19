@@ -9,6 +9,7 @@ const read = (relative: string): string => readFileSync(join(root, relative), 'u
 const PRELOAD = 'apps/desktop/src/preload/index.ts';
 const CONTROL = 'packages/control/src/index.ts';
 const BACKEND_TASKS = 'packages/control/src/backend-tasks.ts';
+const INTEGRATIONS = 'packages/control/src/integration-controller.ts';
 
 /** Methods that never cross the control pipe: windows, dialogs, settings, shell. */
 const NATIVE_ONLY = new Set([
@@ -37,11 +38,13 @@ const NATIVE_ONLY = new Set([
   'browserWorkspace',
   'browserPage',
   'terminalSession',
+  'documentWorkbench',
   'getWorkspaceDiagnostics',
 ]);
 
 /** Historic aliases where the controller key differs from the IPC method. */
 const CONTROL_ALIASES: Readonly<Record<string, string>> = Object.freeze({
+  prepareDroppedAttachments: 'prepareAttachments',
   exportTaskDiagnostics: 'taskDiagnostics',
   hostExecCancel: 'cancelHostExec',
   userSchedule: 'getUserSchedule',
@@ -105,9 +108,11 @@ function preloadMethods(): string[] {
 
 function controllerMethods(): Map<string, string | null> {
   const methods = new Map<string, string | null>();
-  for (const [file, factoryName] of [
-    [CONTROL, 'createDesktopController'],
-    [BACKEND_TASKS, 'backendTasks'],
+  for (const [file, factoryName, transportName] of [
+    [CONTROL, 'createDesktopController', 'transport'],
+    [CONTROL, 'userInboxApi', 'transport'],
+    [BACKEND_TASKS, 'backendTasks', 'transport'],
+    [INTEGRATIONS, 'integrationController', 'port'],
   ] as const) {
     const source = ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true);
     const factory = source.statements.find(
@@ -133,7 +138,7 @@ function controllerMethods(): Map<string, string | null> {
           if (
             ts.isCallExpression(node) &&
             ts.isPropertyAccessExpression(node.expression) &&
-            node.expression.expression.getText(source) === 'transport' &&
+            node.expression.expression.getText(source) === transportName &&
             node.expression.name.text === 'request'
           ) {
             const method = node.arguments[0];

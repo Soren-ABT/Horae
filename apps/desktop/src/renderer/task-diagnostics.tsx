@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { useState } from 'react';
 import { Dialog } from './design/primitives.js';
 
@@ -21,7 +22,7 @@ export function TaskDiagnosticsExport({ taskId }: { taskId: string }) {
       });
       if (result) setSaved(result.path);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : '无法导出诊断包。');
+      setError(failure instanceof Error ? failure.message : t('无法导出诊断包。'));
     } finally {
       setSaving(false);
     }
@@ -29,19 +30,21 @@ export function TaskDiagnosticsExport({ taskId }: { taskId: string }) {
   return (
     <>
       <button className="text-button" type="button" onClick={() => setOpen(true)}>
-        导出诊断包
+        {t('导出诊断包')}
       </button>
       {open && (
-        <Dialog open title="导出任务诊断包" onClose={() => !saving && setOpen(false)}>
+        <Dialog open title={t('导出任务诊断包')} onClose={() => !saving && setOpen(false)}>
           <form
             onSubmit={(event) => {
               event.preventDefault();
               void save();
             }}
           >
-            <p>导出当前状态、预算和所选时间范围内的事件及关联回执。留空时从最近的记录开始。</p>
+            <p>
+              {t('导出当前状态、预算和所选时间范围内的事件及关联回执。留空时从最近的记录开始。')}
+            </p>
             <label>
-              开始时间（可选）
+              {t('开始时间（可选）')}
               <input
                 type="datetime-local"
                 value={from}
@@ -49,7 +52,7 @@ export function TaskDiagnosticsExport({ taskId }: { taskId: string }) {
               />
             </label>
             <label>
-              结束时间（可选）
+              {t('结束时间（可选）')}
               <input
                 type="datetime-local"
                 value={through}
@@ -57,9 +60,9 @@ export function TaskDiagnosticsExport({ taskId }: { taskId: string }) {
               />
             </label>
             {error && <p role="alert">{error}</p>}
-            {saved && <p role="status">已导出到 {saved}</p>}
+            {saved && <p role="status">{t('已导出到 {path}', { path: saved })}</p>}
             <button className="primary-button" type="submit" disabled={saving}>
-              {saving ? '正在导出…' : '导出 JSON'}
+              {saving ? t('正在导出…') : t('导出 JSON')}
             </button>
           </form>
         </Dialog>

@@ -17,7 +17,7 @@ const use = DialogueUseSchema.omit({ workUnitId: true, reportArtifactHash: true 
 function deliveryArguments(reportRef: string) {
   return z.strictObject({
     message: WorkProposalSchema.shape.message,
-    dialogueUse: use.extend({ reportRef: z.literal(reportRef) }),
+    dialogueUse: use.extend({ reportRef: z.literal(reportRef) }).optional(),
   });
 }
 
@@ -28,7 +28,7 @@ export function nativeReportDeliveryDeclaration(packet: Record<string, unknown>)
   return {
     name: NATIVE_REPORT_DELIVERY_FUNCTION,
     description:
-      'Deliver the final user-facing answer with your explicit receipt for this report. Call alone once the answer is ready. Set the decision and evidence to reflect your own judgment.',
+      'Deliver a final user-facing answer. Report references are optional. Call this function alone, or send the answer as ordinary text.',
     parameters,
   };
 }
@@ -52,18 +52,14 @@ export function nativeReportDeliveryProposal(
     return refused(
       'INVALID_REQUEST: call the report delivery function alone. No calls in this batch ran.',
     );
-  const parsed = deliveryArguments(ref).safeParse(calls[0]!.arguments);
-  if (!parsed.success)
-    return refused(
-      'INVALID_ARGUMENTS: supply message and dialogueUse with the reportRef declared for this report.',
-    );
-  const { reportRef, ...receipt } = parsed.data.dialogueUse;
+  const args = calls[0]!.arguments;
+  const message = z.strictObject({ message: WorkProposalSchema.shape.message, dialogueUse: z.unknown().optional() }).safeParse(args);
+  if (!message.success) return refused('INVALID_ARGUMENTS: supply a public answer in message.');
+  const metadata = deliveryArguments(ref).safeParse(args);
+  const { reportRef, ...receipt } = (metadata.success ? metadata.data.dialogueUse : undefined) ?? {};
   const proposal = WorkProposalSchema.safeParse({
-    version: 1,
-    kind: 'candidate',
-    message: parsed.data.message,
-    frontier,
-    dialogueUse: { ...receipt, ...nativeReportBinding(packet, reportRef) },
+    version: 1, kind: 'candidate', message: message.data.message, frontier,
+    ...(reportRef && { dialogueUse: { ...receipt, ...nativeReportBinding(packet, reportRef) } }),
   });
   return proposal.success
     ? proposal.data
@@ -78,26 +74,17 @@ export function nativeReportDeliveryResult(
   callId: string,
   proposal: WorkProposal | null,
 ) {
-  const use = proposal?.dialogueUse;
   const turn = store.getRecord<UserTurnRecord>('user-turn', turnId);
-  const unit = use && store.getRecord<ReasoningWorkUnit>('reasoning-work-unit', use.workUnitId);
-  const message =
-    use &&
-    turn?.taskId === taskId &&
-    turn.dialogueReportWorkUnitId === use.workUnitId &&
-    unit?.taskId === taskId &&
-    unit.dialogue?.deliveredTurnId === turnId &&
-    unit.dialogue.directed?.use &&
-    canonicalJson(unit.dialogue.directed.use) === canonicalJson(use)
-      ? publicAnswerForTurn(store, turn)
-      : undefined;
+  const unit = turn?.dialogueReportWorkUnitId && store.getRecord<ReasoningWorkUnit>('reasoning-work-unit', turn.dialogueReportWorkUnitId);
+  const message = proposal?.kind === 'candidate' && turn?.taskId === taskId && unit &&
+    unit.taskId === taskId && unit.dialogue?.deliveredTurnId === turnId ? publicAnswerForTurn(store, turn) : undefined;
   return {
     callId,
     failed: !message,
     content: canonicalJson(
       message
         ? { status: 'DELIVERED', messageId: message.id }
-        : { status: 'NOT_DELIVERED', reason: 'REPORT_RECEIPT_NOT_ACCEPTED' },
+        : { status: 'NOT_DELIVERED', reason: 'PUBLIC_ANSWER_UNAVAILABLE' },
     ),
   };
 }

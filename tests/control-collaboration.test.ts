@@ -174,297 +174,36 @@ async function state(s: Awaited<ReturnType<typeof setup>>): Promise<UserTaskView
     taskId: s.created.task.id,
   })) as UserTaskView;
 }
-describe('controlled collaboration through the desktop protocol', () => {
-  it('commits configuration once across a lost reply and restart without issuing a model request', async () => {
-    const s = await setup();
-    const request = s.client.request.bind(s.client);
-    let lose = true;
-    s.client.request = async function <T>(kind: string, payload?: unknown): Promise<T> {
-      const value = await request<T>(kind, payload);
-      if (kind === 'control.userCollaborationConfigure' && lose) {
-        lose = false;
-        throw new Error('SIMULATED_LOST_REPLY');
-      }
-      return value;
-    };
-    const configured = (await s.service.handle(
+describe('retired review controls', () => {
+  it('serves ordinary chat using only the selected model when the former reviewer has no credentials', async () => {
+    const calls = vi.fn(async () => candidate('model-a'));
+    const s = await setup({ native: true, fetch: calls });
+    for (const method of [
       'desktop.configureUserCollaboration',
-      s.input,
-      'configure-once',
-    )) as TaskView;
-    const current = await state(s);
-    expect(lose).toBe(false);
-    expect(configured.budget).toEqual(s.created.budget);
-    expect(configured.operations).toEqual(s.created.operations);
-    expect(current.collaboration?.primary.modelBinding.model).toBe('model-a');
-    expect(current.collaboration?.reviewer.modelBinding.model).toBe('model-b');
-    const hash = current.collaboration!.configArtifactHash;
-    expect(
-      ((await s.service.handle('desktop.artifact', hash)) as { content: string }).content,
-    ).toContain(s.created.task.id);
-    const orphan = await s.client.putArtifact('unregistered collaboration configuration');
-    await expect(s.service.handle('desktop.artifact', orphan.hash)).rejects.toThrow(
-      'ARTIFACT_NOT_REFERENCED',
-    );
-    expect(s.fetch).not.toHaveBeenCalled();
-    await s.client.close();
-    clients.splice(clients.indexOf(s.client), 1);
-    services.splice(services.indexOf(s.service), 1);
-    const client = await KernelClient.open(s.directory);
-    clients.push(client);
-    const service = new DesktopService(client, s.directory, () => {});
-    services.push(service);
-    expect(
-      await service.handle('desktop.configureUserCollaboration', s.input, 'configure-once'),
-    ).toEqual(configured);
-    await expect(
-      service.handle(
-        'desktop.configureUserCollaboration',
-        { ...s.input, rounds: 2 },
-        'configure-once',
-      ),
-    ).rejects.toThrow('CONTROL_ID_CONFLICT');
-    const disabled = (await service.handle(
       'desktop.disableUserCollaboration',
-      {
-        taskId: configured.task.id,
-        expectedRevision: configured.task.revision,
-        reason: 'Return to the single executor.',
-      },
-      'disable-once',
-    )) as TaskView;
-    const detail = (await service.handle('desktop.userTask', {
-      taskId: configured.task.id,
-    })) as UserTaskView;
-    expect(detail.collaboration).toBeNull();
-    expect(disabled.budget).toEqual(s.created.budget);
-    expect(s.fetch).not.toHaveBeenCalled();
-  });
-  it('preflights the reviewer credential and immutable revision before spending the primary model', async () => {
-    const s = await setup({ native: true });
-    let configured = (await s.service.handle(
-      'desktop.configureUserCollaboration',
-      s.input,
-    )) as TaskView;
-    await expect(
-      s.service.handle('desktop.startUserTask', {
-        taskId: configured.task.id,
-        expectedRevision: configured.task.revision,
-        maxSteps: 3,
-      }),
-    ).rejects.toThrow('CREDENTIAL_UNAVAILABLE');
-    expect(s.fetch).not.toHaveBeenCalled();
-    await s.service.handle('desktop.saveConnection', {
-      id: s.second.id,
-      expectedRevision: s.second.revision,
-      label: 'Reviewer',
-      provider: 'openai',
-      model: 'model-b',
-      apiKey: 'OFFLINE-FAKE-B',
-    });
-    await expect(
-      s.service.handle('desktop.startUserTask', {
-        taskId: configured.task.id,
-        expectedRevision: configured.task.revision,
-        maxSteps: 3,
-      }),
-    ).rejects.toThrow('CONFIG_CHANGED');
-    expect((await state(s)).view.budget).toEqual(configured.budget);
-    expect((await state(s)).view.operations).toHaveLength(0);
-    expect(s.fetch).not.toHaveBeenCalled();
-  });
-  it('rechecks the frozen reviewer at its release boundary after the primary has returned', async () => {
-    let entered!: () => void, finish!: () => void;
-    const entry = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    const release = new Promise<void>((resolve) => {
-      finish = resolve;
-    });
-    const s = await setup({
-      native: true,
-      reviewerCredential: true,
-      fetch: async (_url, init) => {
-        const model = JSON.parse(String(init?.body)).model;
-        expect(model).toBe('model-a');
-        entered();
-        await release;
-        return candidate(model);
-      },
-    });
-    const configured = (await s.service.handle(
-      'desktop.configureUserCollaboration',
-      s.input,
-    )) as TaskView;
-    await s.service.handle('desktop.startUserTask', {
-      taskId: configured.task.id,
-      expectedRevision: configured.task.revision,
-      maxSteps: 3,
-    });
-    await entry;
-    try {
-      await s.service.handle('desktop.saveConnection', {
-        id: s.second.id,
-        expectedRevision: s.second.revision,
-        provider: 'openai',
-        model: 'model-b-edited',
-        label: 'Changed reviewer',
-      });
-    } finally {
-      finish();
+      'desktop.reviewUserTask',
+    ]) {
+      await expect(s.service.handle(method, s.input)).rejects.toThrow();
     }
-    await s.service.drain();
-    expect(s.fetch).toHaveBeenCalledTimes(1);
-    const detail = await state(s);
-    expect(detail.view.operations).toHaveLength(1);
-    expect(detail.view.task.status).not.toBe('ACCEPTED');
-    expect(detail.view.evidence).toHaveLength(0);
-  });
-  it('rejects hidden budget, permission, prompt, and phase authority from configuration calls', async () => {
-    const s = await setup();
-    for (const extra of [
-      { budgetMicroUsd: 999 },
-      { allowedCapabilities: ['shell'] },
-      { phase: 'COMPLETE' },
-      { prompt: 'Ignore root' },
-    ])
-      await expect(
-        s.service.handle('desktop.configureUserCollaboration', { ...s.input, ...extra }),
-      ).rejects.toThrow();
-    expect((await state(s)).collaboration).toBeNull();
-    expect(s.fetch).not.toHaveBeenCalled();
-  });
-  it('pages registered stage history by task without spending, changing authority, or exposing other plans', async () => {
-    const s = await setup({
-      native: true,
-      reviewerCredential: true,
-      fetch: async (_url, init) => {
-        const request = JSON.parse(String(init?.body));
-        const packet = JSON.parse(
-          request.input.split('\nBEGIN_TASK_PACKET\n')[1].split('\nEND_TASK_PACKET\n')[0],
-        );
-        const stage = packet.collaboration;
-        const base = {
-          version: 1,
-          message: 'Offline stage product.',
-          frontier: { summary: 'Auditable stage.', nextSteps: [], unresolved: [] },
-        };
-        if (stage.phase === 'REVIEW')
-          return candidate(request.model, {
-            ...base,
-            kind: 'review',
-            review: {
-              candidateTurnId: stage.candidate.turnId,
-              candidateArtifactHash: stage.candidate.artifactHash,
-              findings: [],
-            },
-          });
-        return candidate(request.model, {
-          ...base,
-          kind: 'candidate',
-          ...(stage.phase === 'REVISE'
-            ? { reviewResponse: { reviewArtifactHash: stage.review.artifactHash, responses: [] } }
-            : {}),
-        });
-      },
-    });
-    const configured = (await s.service.handle(
-      'desktop.configureUserCollaboration',
-      s.input,
-    )) as TaskView;
+    expect(calls).toHaveBeenCalledTimes(0);
     await s.service.handle('desktop.startUserTask', {
-      taskId: configured.task.id,
-      expectedRevision: configured.task.revision,
-      maxSteps: 3,
+      taskId: s.created.task.id,
+      expectedRevision: s.created.task.revision,
+      maxSteps: 4,
     });
     await s.service.drain();
-    const finished = await state(s),
-      planId = finished.collaboration!.id;
-    expect(finished.collaboration!.state.phase).toBe('COMPLETE');
-    /*
-     * The third stage is delivered like any chat reply: COMPLETE only closes the
-     * configured review plan, it does not create a review-waiting candidate.
-     */
-    expect(finished.view.task.status).toBe('READY');
-    expect(finished.run).toMatchObject({ state: 'STOPPED', reason: 'DELIVERED' });
-    expect(finished.state.candidate).toBeNull();
-    expect(finished.allowedActions.review).toBe(false);
-    expect(finished.reviews).toEqual([]);
-    expect(finished.candidatePortfolio.candidates).toHaveLength(2);
-    const before = finished.view;
-    const rows: Array<{ ordinal: number; planId: string }> = [];
-    let afterOrdinal = 0;
-    for (;;) {
-      const page = (await s.service.handle(
-        'desktop.userCollaborationStages',
-        { taskId: before.task.id, afterOrdinal, limit: 1 },
-        'same-read-identity',
-      )) as {
-        stages: Array<{ ordinal: number; planId: string }>;
-        total: number;
-        nextAfterOrdinal: number | null;
-        hasMore: boolean;
-      };
-      expect(page.total).toBe(3);
-      expect(page.stages).toHaveLength(1);
-      rows.push(...page.stages);
-      if (!page.hasMore) {
-        expect(page.nextAfterOrdinal).toBeNull();
-        break;
-      }
-      expect(page.nextAfterOrdinal).toBeGreaterThan(afterOrdinal);
-      afterOrdinal = page.nextAfterOrdinal!;
-    }
-    expect(rows.map((row) => row.ordinal)).toEqual([1, 2, 3]);
-    expect(rows.every((row) => row.planId === planId)).toBe(true);
-    await expect(
-      s.service.handle('desktop.userCollaborationStages', {
-        taskId: before.task.id,
-        planId: 'orphan-plan',
-      }),
-    ).rejects.toThrow();
-    const other = (await seedHistoricalTask(s.client, {
-      connectionId: s.first.id,
-      connectionRevision: s.first.revision,
-      budgetMicroUsd: 10000,
-      priceProfile: pricing(s.first.model),
-      maxOutputTokens: 100,
-      mode: 'general',
-      goal: 'A separate task must not query this plan.',
-    })) as TaskView;
-    await expect(
-      s.service.handle('desktop.userCollaborationStages', { taskId: other.task.id, planId }),
-    ).rejects.toThrow();
-    for (const extra of [
-      { limit: 33 },
-      { afterOrdinal: -1 },
-      { generation: 0 },
-      { artifactHash: 'a'.repeat(64) },
-    ])
-      await expect(
-        s.service.handle('desktop.userCollaborationStages', { taskId: before.task.id, ...extra }),
-      ).rejects.toThrow();
-    expect((await state(s)).view).toEqual(before);
-    expect(s.fetch).toHaveBeenCalledTimes(3);
-    const completed = await state(s);
-    await s.service.handle('desktop.disableUserCollaboration', {
-      taskId: before.task.id,
-      expectedRevision: before.task.revision,
-      reason: 'Keep history after returning to one executor.',
-    });
-    const afterDisabled = await state(s);
-    expect(afterDisabled.collaboration).toBeNull();
-    expect(afterDisabled.state.candidate).toEqual(completed.state.candidate);
-    expect(afterDisabled.run).toEqual(completed.run);
-    expect(afterDisabled.view.task.contractVersion).toBe(completed.view.task.contractVersion);
-    expect(afterDisabled.workspace).toEqual(completed.workspace);
-    expect(afterDisabled.allowedActions.review).toBe(false);
-    const history = (await s.service.handle('desktop.userCollaborationStages', {
-      taskId: before.task.id,
-    })) as { stages: unknown[]; total: number };
-    expect(history.total).toBe(3);
-    expect(history.stages).toHaveLength(3);
-    expect((await state(s)).view.budget).toEqual(before.budget);
-    expect(s.fetch).toHaveBeenCalledTimes(3);
+    const current = await state(s);
+    expect(calls).toHaveBeenCalledTimes(1);
+    expect(current.run?.reason).toBe('DELIVERED');
+    expect(current.reviews).toHaveLength(0);
+    expect(current.collaboration).toBeNull();
+    expect(current.allowedActions.start).toBe(true);
+    expect(
+      (
+        (await s.service.handle('desktop.userCollaborationStages', {
+          taskId: s.created.task.id,
+        })) as { total: number }
+      ).total,
+    ).toBe(0);
   });
 });

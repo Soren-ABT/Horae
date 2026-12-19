@@ -19,6 +19,9 @@ import {
   type UserMessageSearchSourceView,
 } from '../../contracts/src/message-search.js';
 import type { Store, ArtifactStore } from '../../storage/src/index.js';
+import { HistoricalToolOutcome } from './historical-tool-outcome.js';
+import { inspectTextToolEnvelope } from '../../contracts/src/text-tool-envelope.js';
+import type { UserMessageRecord } from '../../contracts/src/user-task.js';
 import { isInternalMessage } from './report-work-message.js';
 import type { UserTurnRecord } from '../../contracts/src/user-task.js';
 
@@ -252,7 +255,10 @@ export class UserMessageSearchAuthority {
       fail('MESSAGE_SEARCH_SOURCE_CHANGED', 'Frozen message sources changed; start a new scan');
     return { newer: current.maxSequence > session.catalog.maxSequence };
   }
-  private text(source: UserMessageSearchSource, goal: string): { text: string; size: number } {
+  private text(
+    source: UserMessageSearchSource,
+    goal: string,
+  ): { text: string; size: number; invalid?: boolean } {
     if (source.kind === 'ROOT_GOAL') {
       const size = Buffer.byteLength(goal, 'utf8');
       if (size > L.rootBytes || hash(goal) !== source.contentHash)
@@ -261,7 +267,18 @@ export class UserMessageSearchAuthority {
     }
     try {
       const data = this.artifacts.read(source.artifactHash, L.messageBytes);
-      return { text: new TextDecoder('utf-8', { fatal: true }).decode(data), size: data.length };
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(data);
+      const envelope = inspectTextToolEnvelope(text);
+      if (envelope) {
+        const row = this.store.getRecord<UserMessageRecord>('user-message', source.messageId);
+        const history = new HistoricalToolOutcome(this.store, this.artifacts, source.taskId);
+        if (
+          row?.taskId === source.taskId &&
+          history.message(row, { hash: source.artifactHash, envelope })
+        )
+          return { text: '', size: data.length, invalid: true };
+      }
+      return { text, size: data.length };
     } catch (error) {
       fail(
         'MESSAGE_SEARCH_SOURCE_UNREADABLE',
@@ -402,7 +419,7 @@ export class UserMessageSearchAuthority {
       if (readBudget + reservation > L.readBytesPerCall) break;
       const content = this.text(source.source, session.catalog.rootGoal);
       readBudget += reservation;
-      const match = matcher.exec(content.text);
+      const match = !content.invalid && matcher.exec(content.text);
       if (match) {
         const hit: UserMessageSearchHit = {
           source: source.source,
@@ -470,6 +487,8 @@ export class UserMessageSearchAuthority {
       );
     }
     const content = this.text(source, current.goal);
+    if (content.invalid)
+      fail('MESSAGE_SEARCH_SOURCE_CHANGED', 'The response was an unexecuted tool request.');
     const result: UserMessageSearchSourceView = {
       source,
       ...content,

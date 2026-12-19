@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync, unlinkSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -34,7 +34,7 @@ afterEach(() => {
     rmSync(env.directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
-function setup(budget = 100) {
+function setup(budget = 100, original = 'export const value = 1;\n', directProject = false) {
   const directory = mkdtempSync(join(tmpdir(), 'horae-approval-kernel-')),
     store = openStore(directory),
     artifacts = new ArtifactStore(directory),
@@ -61,7 +61,7 @@ function setup(budget = 100) {
     deleted: false,
   });
   const rate = { numerator: 0, denominator: 1 };
-  const file = artifacts.put('export const value = 1;\n'),
+  const file = artifacts.put(original),
     createdAt = new Date().toISOString(),
     manifest = artifacts.put(
       canonicalJson({
@@ -118,10 +118,17 @@ function setup(budget = 100) {
       provenance: { kind: 'user-configured', reference: 'Explicit offline test fixed fee' },
     },
   });
-  env.engine.userEnableWorkspace({
-    taskId: env.taskId,
-    expectedRevision: env.engine.view(env.taskId).task.revision,
-  });
+  if (directProject) {
+    const sourceRoot = join(directory, 'project');
+    mkdirSync(sourceRoot);
+    writeFileSync(join(sourceRoot, 'main.ts'), original);
+    store.putRecord('project-source', 'project', { sourceRoot });
+  } else {
+    env.engine.userEnableWorkspace({
+      taskId: env.taskId,
+      expectedRevision: env.engine.view(env.taskId).task.revision,
+    });
+  }
   /*
    * The approval path now only triggers for sandbox *exceptions*: under
    * `workspace-write` a root effect inside the working copy is simply allowed, so
@@ -319,7 +326,19 @@ function nextTool(env: Env): UserToolNextResult {
     ownerEpoch: current(env).view.task.ownerEpoch,
   });
 }
-function execute(env: Env, issued: UserToolNextResult) {
+function executionJobId(released: UserToolNextResult): string {
+  const { descriptor } = released;
+  if (
+    !released.released ||
+    !descriptor ||
+    !('executionJobId' in descriptor) ||
+    !descriptor.executionJobId
+  )
+    throw new Error('Expected a dispatched execution job');
+  expect(released.request?.executionJobId).toBe(descriptor.executionJobId);
+  return descriptor.executionJobId;
+}
+function execute(env: Env, issued: UserToolNextResult, forgedScan?: number) {
   const descriptor = issued.descriptor!,
     request = issued.request!;
   const result = executeWorkspaceTool(
@@ -327,7 +346,9 @@ function execute(env: Env, issued: UserToolNextResult) {
       request.revisionHash!,
       descriptor.call as Parameters<typeof executeWorkspaceTool>[2],
     ),
-    artifact = env.artifacts.put(canonicalJson(result));
+    artifact = env.artifacts.put(
+      canonicalJson(forgedScan === undefined ? result : { ...result, scannedBytes: forgedScan }),
+    );
   const receipt = env.artifacts.put(
     canonicalJson({
       version: 1,
@@ -350,10 +371,9 @@ function execute(env: Env, issued: UserToolNextResult) {
     receiptArtifactHash: receipt.hash,
   });
 }
-function pending(env: Env, maxSteps = 1) {
+function pending(env: Env, maxSteps = 1, proposal = tool(env)) {
   start(env, maxSteps);
-  const n = issue(env),
-    proposal = tool(env);
+  const n = issue(env);
   settle(env, n, proposal);
   const result = nextTool(env);
   expect(result.released).toBe(false);
@@ -375,6 +395,165 @@ function decide(
 }
 
 describe('real scoped approval boundaries on the source Engine', () => {
+  it('previews only the proposed files on the frozen baseline, without publishing any edit', () => {
+    const original = '\uFEFFexport const value = 1;\r\n';
+    const env = setup(100, original);
+    const proposal = tool(env);
+    if (proposal.kind !== 'tool' || proposal.tool?.name !== 'workspace.edit')
+      throw Error('expected edit');
+    const originalHash = createHash('sha256').update(original).digest('hex');
+    proposal.tool.arguments.edits = [
+      {
+        op: 'write',
+        path: 'main.ts',
+        expectedHash: originalHash,
+        content: 'export const value = 2;\n',
+      },
+      { op: 'create', path: 'new.ts', expectedHash: null, content: 'hello\n' },
+    ];
+    const head = current(env).workspace!.revisionHash;
+    const { request } = pending(env, 2, proposal);
+    const preview = (path: string, taskId = env.taskId) =>
+      env.engine.userApprovalEditPreview({ taskId, approvalId: request.id, path });
+    const styled = '\uFEFFexport const value = 2;\r\n';
+    const candidateHash = createHash('sha256').update(styled).digest('hex');
+    expect(preview('main.ts')).toEqual({ status: 'ready', before: original, after: styled });
+    expect(preview('new.ts')).toEqual({ status: 'ready', before: '', after: 'hello\n' });
+    expect(preview('unrequested.ts')).toEqual({ status: 'conflict' });
+    expect(preview('main.ts', randomUUID())).toEqual({ status: 'stale' });
+    expect(current(env).workspace!.revisionHash).toBe(head);
+    expect(() => env.artifacts.read(candidateHash)).toThrow();
+    decide(env, 'APPROVE');
+    expect(preview('main.ts')).toEqual({ status: 'stale' });
+    execute(env, nextTool(env));
+    expect(current(env).workspace!.revisionHash).not.toBe(head);
+    expect(env.artifacts.read(candidateHash).toString('utf8')).toBe(styled);
+  });
+
+  it.each(['APPROVE', 'DENY'] as const)('binds append to the previewed bytes on %s', (decision) => {
+    const original = '\uFEFFconst a = 1;\r\n';
+    const env = setup(100, original);
+    const head = current(env).workspace!.revisionHash;
+    const proposal = tool(env);
+    if (proposal.kind !== 'tool' || proposal.tool?.name !== 'workspace.edit')
+      throw Error('expected edit');
+    const path = 'main.ts';
+    const beforeHash = createHash('sha256').update(original).digest('hex');
+    const after = original + 'const b = 2;\r\n';
+    const afterHash = createHash('sha256').update(after).digest('hex');
+    proposal.tool.arguments.edits = [
+      { op: 'append', path, expectedHash: beforeHash, content: 'const b = 2;\n' },
+    ];
+    const { request } = pending(env, 2, proposal);
+    const preview = () =>
+      env.engine.userApprovalEditPreview({ taskId: env.taskId, approvalId: request.id, path });
+    expect(preview()).toEqual({ status: 'ready', before: original, after });
+    expect(current(env).workspace!.revisionHash).toBe(head);
+    expect(() => env.artifacts.read(afterHash)).toThrow();
+    decide(env, decision);
+    expect(preview()).toEqual({ status: 'stale' });
+    if (decision === 'DENY')
+      env.engine.userSetPermission({ taskId: env.taskId, expectedRevision: 1, mode: 'ask' });
+    const issued = nextTool(env);
+    expect(issued.released).toBe(decision === 'APPROVE');
+    if (decision === 'APPROVE') {
+      expect(issued.descriptor!.call).toEqual(proposal.tool);
+      const forged = structuredClone(issued);
+      const call = forged.descriptor!.call;
+      if (call.name !== 'workspace.edit') throw Error('expected edit');
+      call.arguments.edits = [
+        { op: 'write', path, expectedHash: beforeHash, content: 'const b = 2;\n' },
+      ];
+      expect(() => execute(env, forged)).toThrow(/Changed file does not match requested edit/);
+      expect(current(env).workspace!.revisionHash).toBe(head);
+      execute(env, issued);
+      expect(current(env).workspace!.revisionHash).not.toBe(head);
+      expect(env.artifacts.read(afterHash).toString('utf8')).toBe(after);
+    } else {
+      expect(issued.request?.reason).toBe('APPROVAL_DENIED');
+      expect(current(env).workspace!.revisionHash).toBe(head);
+      expect(() => env.artifacts.read(afterHash)).toThrow();
+    }
+    expect(env.artifacts.read(beforeHash).toString('utf8')).toBe(original);
+  });
+
+  it('includes explicit user feedback in the next model request after a denial', () => {
+    const env = setup();
+    const { request } = pending(env, 3);
+    const input = { taskId: env.taskId, approvalId: request.id, path: 'main.ts' };
+    expect(env.engine.userApprovalEditPreview(input)).toEqual({
+      status: 'ready',
+      before: 'export const value = 1;\n',
+      after: 'export const value = 2;\n',
+    });
+    const feedback = '请保留 value，在另一个文件中新增函数。';
+    env.engine.userApprovalDecide({
+      taskId: env.taskId,
+      approvalId: request.id,
+      expectedPolicyRevision: approvals(env).policy.revision,
+      decision: 'DENY',
+      reason: feedback,
+    });
+    const settled = nextTool(env);
+    expect(settled.released).toBe(false);
+    expect(
+      JSON.parse(env.artifacts.read(settled.request!.resultArtifactHash!).toString('utf8')).payload,
+    ).toMatchObject({ kind: 'error', code: 'APPROVAL_DENIED', userFeedback: feedback });
+    const issued = issue(env);
+    expect(JSON.stringify(issued.execution!.request)).toContain(feedback);
+    expect(env.engine.userApprovalEditPreview(input)).toEqual({ status: 'stale' });
+  });
+
+  it.each(['ready', 'limit'] as const)(
+    'bounds deletion previews and leaves their source intact (%s)',
+    (status) => {
+      const original = status === 'ready' ? 'remove this\n' : 'x'.repeat(262_145);
+      const env = setup(100, original);
+      const proposal = tool(env);
+      if (proposal.kind !== 'tool' || proposal.tool?.name !== 'workspace.edit')
+        throw Error('expected edit');
+      const originalHash = createHash('sha256').update(original).digest('hex');
+      proposal.tool.arguments.edits = [
+        { op: 'delete', path: 'main.ts', expectedHash: originalHash },
+      ];
+      const { request } = pending(env, 1, proposal);
+      const preview = env.engine.userApprovalEditPreview({
+        taskId: env.taskId,
+        approvalId: request.id,
+        path: 'main.ts',
+      });
+      expect(preview).toEqual(
+        status === 'ready' ? { status, before: original, after: '' } : { status },
+      );
+      expect(env.artifacts.read(originalHash).toString('utf8')).toBe(original);
+    },
+  );
+
+  it('does not invent a preview for an ambiguous replacement', () => {
+    const original = 'value = 1; value = 1;\n';
+    const env = setup(100, original);
+    const proposal = tool(env);
+    if (proposal.kind !== 'tool' || proposal.tool?.name !== 'workspace.edit')
+      throw Error('expected edit');
+    proposal.tool.arguments.edits = [
+      {
+        op: 'replace',
+        path: 'main.ts',
+        expectedHash: createHash('sha256').update(original).digest('hex'),
+        oldText: 'value = 1',
+        newText: 'value = 2',
+      },
+    ];
+    const { request } = pending(env, 1, proposal);
+    expect(
+      env.engine.userApprovalEditPreview({
+        taskId: env.taskId,
+        approvalId: request.id,
+        path: 'main.ts',
+      }),
+    ).toEqual({ status: 'conflict' });
+  });
+
   it('does not resume a later pending action by replaying an earlier denied decision in the same run', () => {
     const env = setup(),
       first = pending(env, 3);
@@ -441,8 +620,7 @@ describe('real scoped approval boundaries on the source Engine', () => {
       expect(nextTool(env).released).toBe(false);
       expect(env.store.listRecords('execution-job')).toHaveLength(0);
       decide(env, 'APPROVE');
-      const released = nextTool(env),
-        jobId = released.descriptor!.executionJobId!;
+      const jobId = executionJobId(nextTool(env));
       const claim = () =>
         env.engine.executionClaim({
           id: randomUUID(),
@@ -538,17 +716,6 @@ describe('real scoped approval boundaries on the source Engine', () => {
     expect(approved.request.status).toBe('APPROVED');
     expect(approved.resume!.runId).toBe(request.descriptor.runId);
     const released = nextTool(env);
-    process.stderr.write(
-      'DBG state=' +
-        String(released.request?.state) +
-        ' reason=' +
-        String(released.request?.reason) +
-        ' statuses=' +
-        JSON.stringify(approvals(env).requests.map((r) => r.status)) +
-        ' runreason=' +
-        String(current(env).run.reason) +
-        '\n',
-    );
     expect(released.released).toBe(true);
     execute(env, released);
     expect(current(env).workspace!.revisionHash).not.toBe(head);
@@ -689,6 +856,111 @@ describe('real scoped approval boundaries on the source Engine', () => {
   });
 });
 
+describe('a real project opened under read-only permissions', () => {
+  function submit(env: Env) {
+    const input = {
+      ...submission(env, 'ADVANCE', 'Please update main.ts.', { maxSteps: 2 }),
+      enableProjectEdits: true,
+    };
+    const result = env.engine.userSubmitMessage(input);
+    expect(result.receipt.status).toBe('APPLIED');
+    expect(env.engine.userSubmitMessage(input).receipt).toEqual(result.receipt);
+    return result.receipt.applied!.runId;
+  }
+  it.each(['APPROVE', 'DENY'] as const)(
+    'prepares the revision, waits for %s and resumes only the original run',
+    (decision) => {
+      const env = setup(100, undefined, true);
+      const file = join(env.directory, 'project', 'main.ts');
+      const original = readFileSync(file, 'utf8');
+      expect(current(env).workspace).toBeNull();
+      const runId = submit(env);
+      expect(current(env).workspace?.rootPath).toBe(dirname(file));
+      expect(env.engine.userPermissionGet({ taskId: env.taskId })).toMatchObject({
+        sandbox: 'read-only',
+        approval: 'ask',
+      });
+      settle(env, issue(env), tool(env));
+      expect(nextTool(env).released).toBe(false);
+      expect(current(env).run).toMatchObject({
+        id: runId,
+        state: 'PAUSED',
+        reason: 'WAITING_APPROVAL',
+      });
+      expect(approvals(env).pendingCount).toBe(1);
+      const request = approvals(env).requests[0]!;
+      expect(
+        env.engine.userApprovalEditPreview({
+          taskId: env.taskId,
+          approvalId: request.id,
+          path: 'main.ts',
+        }),
+      ).toEqual({
+        status: 'ready',
+        before: original,
+        after: 'export const value = 2;\n',
+      });
+      expect(readFileSync(file, 'utf8')).toBe(original);
+      expect(decide(env, decision).resume?.runId).toBe(runId);
+      expect(current(env).run).toMatchObject({ id: runId, state: 'ACTIVE', stepsAllocated: 1 });
+      const released = nextTool(env);
+      expect(released.request?.id).toBe(request.descriptor.actionId);
+      expect(released.released).toBe(decision === 'APPROVE');
+      if (released.released) execute(env, released);
+      else expect(released.request?.reason).toBe('APPROVAL_DENIED');
+      expect(decide(env, decision).resume).toBeNull();
+      expect(nextTool(env).released).toBe(false);
+      expect(readFileSync(file, 'utf8')).toBe(
+        decision === 'APPROVE' ? 'export const value = 2;\n' : original,
+      );
+      expect(current(env).workspace!.sequence).toBe(decision === 'APPROVE' ? 1 : 0);
+      expect(approvals(env).requests.map((r) => r.status)).toEqual([
+        decision === 'APPROVE' ? 'RELEASED' : 'DENIED',
+      ]);
+      const continued = issue(env);
+      expect(continued.turn?.runId).toBe(runId);
+      expect(continued.execution!.request.prompt).toContain(request.descriptor.actionId);
+      expect(current(env).run).toMatchObject({ maxSteps: 2, stepsAllocated: 2 });
+    },
+  );
+  it('does not prepare an edit on a read-only project that cannot ask', () => {
+    const env = setup(100, undefined, true);
+    env.engine.userSetPermission({
+      taskId: env.taskId,
+      expectedRevision: 1,
+      sandbox: 'read-only',
+      approval: 'never',
+    });
+    submit(env);
+    expect(current(env).workspace).toBeNull();
+    expect(current(env).view.task.allowedCapabilities).not.toContain('workspace.edit');
+    expect(approvals(env).pendingCount).toBe(0);
+  });
+  it('does not re-enable a revoked workspace on the next submission', () => {
+    const env = setup();
+    const task = current(env);
+    env.engine.userRevokeWorkspace({
+      taskId: env.taskId,
+      expectedRevision: task.view.task.revision,
+      expectedAuthorizationVersion: task.view.task.authorizationVersion,
+      workspaceId: task.workspace!.id,
+    });
+    submit(env);
+    expect(current(env).workspace?.state).toBe('REVOKED');
+    expect(current(env).view.task.allowedCapabilities).not.toContain('workspace.edit');
+  });
+  it('never bypasses an explicit denial when the sandbox widens before dispatch', () => {
+    const env = setup();
+    pending(env, 3);
+    decide(env, 'DENY');
+    env.engine.userSetPermission({ taskId: env.taskId, expectedRevision: 1, mode: 'ask' });
+    const result = nextTool(env);
+    expect(result.released).toBe(false);
+    expect(result.request?.reason).toBe('APPROVAL_DENIED');
+    expect(current(env).workspace!.sequence).toBe(0);
+  });
+});
+
 describe('a refusal is a tool result, not a stalled run', () => {
   /** The harness starts on `read-only · ask`, so a switch must send the real revision. */
   const permissionRevision = (env: Env) =>
@@ -712,7 +984,7 @@ describe('a refusal is a tool result, not a stalled run', () => {
     // request is created at all, which is the point of the change.
     expect(approvals(env).pendingCount).toBe(0);
     expect(approvals(env).requests).toEqual([]);
-    expect(result.released || result.request.state === 'SUCCEEDED').toBeTruthy();
+    expect(result.released || result.request?.state === 'SUCCEEDED').toBeTruthy();
     expect(current(env).view.task.stopReason).not.toBe('APPROVAL_REQUIRED');
   });
 
@@ -736,7 +1008,9 @@ describe('a refusal is a tool result, not a stalled run', () => {
     // It still stops when the step budget runs out - that limit is unrelated, and
     // asserting `null` here would have hidden a real regression.
     expect(current(env).view.task.stopReason).not.toBe('APPROVAL_REQUIRED');
-    expect(current(env).run.reason).not.toBe('APPROVAL_REQUIRED');
+    const run = current(env).run;
+    if (!run) throw new Error('Expected the original run after a refused edit');
+    expect(run.reason).not.toBe('APPROVAL_REQUIRED');
   });
 });
 
@@ -773,6 +1047,58 @@ describe('a malformed envelope degrades instead of blocking', () => {
 });
 
 describe('an unanswered question expires instead of hanging', () => {
+  it.each(['list', 'preview', 'late approval'] as const)(
+    'settles a timeout discovered by %s without releasing stale work',
+    (trigger) => {
+      const env = setup(),
+        { request } = pending(env, 2);
+      env.store.putRecord('approval-request', request.id, {
+        ...request,
+        createdAt: new Date(Date.now() - APPROVAL_WAIT_TIMEOUT_MS - 1000).toISOString(),
+      });
+      if (trigger === 'late approval') {
+        const result = env.engine.userApprovalDecide({
+          taskId: env.taskId,
+          approvalId: request.id,
+          expectedPolicyRevision: request.policyRevision,
+          decision: 'APPROVE',
+        });
+        expect(result.request).toMatchObject({
+          status: 'DENIED',
+          reason: 'APPROVAL_TIMEOUT',
+          decision: null,
+        });
+        expect(result.resume?.runId).toBe(request.descriptor.runId);
+      } else {
+        if (trigger === 'preview')
+          expect(
+            env.engine.userApprovalEditPreview({
+              taskId: env.taskId,
+              approvalId: request.id,
+              path: 'main.ts',
+            }),
+          ).toEqual({ status: 'stale' });
+        const first = env.engine.userApprovalList({
+          taskId: env.taskId,
+          afterSequence: request.sequence,
+        });
+        expect(first.requests).toHaveLength(0);
+        expect(first.wakeExpiredRunId).toBe(request.descriptor.runId);
+      }
+      expect(approvals(env).wakeExpiredRunId).toBeUndefined();
+      expect(current(env).run).toMatchObject({ id: request.descriptor.runId, state: 'ACTIVE' });
+      const settled = nextTool(env);
+      expect(settled.released).toBe(false);
+      expect(settled.request).toMatchObject({ state: 'FAILED', reason: 'APPROVAL_TIMEOUT' });
+      expect(issue(env).execution!.request.prompt).toContain('APPROVAL_TIMEOUT');
+      expect(current(env).workspace!.sequence).toBe(0);
+      expect(approvals(env).requests[0]).toMatchObject({
+        status: 'DENIED',
+        decision: null,
+        reason: 'APPROVAL_TIMEOUT',
+      });
+    },
+  );
   it('settles a pending approval as denied once the wait budget is spent', () => {
     const env = setup(),
       { request } = pending(env);
@@ -840,8 +1166,7 @@ it('routes program requests through the actor object ledger, with replay, versio
   settle(e, n, body);
   nextTool(e);
   decide(e, 'APPROVE');
-  const released = nextTool(e),
-    jobId = released.descriptor!.executionJobId!;
+  const jobId = executionJobId(nextTool(e));
   const job = e.store.getRecord<ExecutionJob>('execution-job', jobId)!;
   // External start state is seeded here; the real duplex Docker path is checked by the acceptance script.
   e.store.putRecord('execution-job', jobId, { ...job, startReleased: true, state: 'RUNNING' });
@@ -899,3 +1224,137 @@ it('routes program requests through the actor object ledger, with replay, versio
     }),
   ).toMatchObject({ reason: 'BROKER_ADMISSION_CLOSED' });
 });
+
+it('settles append prefix credit on disk only after a verified receipt and charges mixed writes in full', () => {
+  type Budget = import('../packages/kernel/src/workspace-write-budget.js').WriteBudget;
+  type Edit = import('../packages/contracts/src/workspace.js').WorkspaceEdit;
+  const original = '// 初始\r\n';
+  const env = setup(1000, original, true);
+  const file = (path: string) => readFileSync(join(env.directory, 'project', path), 'utf8');
+  const hash = (text: string) => createHash('sha256').update(text).digest('hex');
+  const ledger = () => env.store.getRecord<Budget>('workspace-write-budget', env.taskId)!;
+  env.engine.userSetPermission({
+    taskId: env.taskId,
+    expectedRevision: 1,
+    sandbox: 'workspace-write',
+    approval: 'never',
+    confirmed: false,
+  });
+  const submitted = env.engine.userSubmitMessage({
+    ...submission(env, 'ADVANCE', 'Create a note and append updates to main.ts.', { maxSteps: 4 }),
+    enableProjectEdits: true,
+  });
+  expect(submitted.receipt.status).toBe('APPLIED');
+
+  function dispatch(edits: Edit[]) {
+    const proposal = tool(env);
+    if (proposal.kind !== 'tool' || proposal.tool?.name !== 'workspace.edit')
+      throw Error('expected edit');
+    proposal.tool.arguments.edits = edits;
+    settle(env, issue(env), proposal);
+    const released = nextTool(env);
+    expect(released.released).toBe(true);
+    expect(ledger().writtenBytesReserved).toBe(1024 * 1024);
+    return released;
+  }
+
+  const note = 'first\n';
+  const created = dispatch([{ op: 'create', path: 'note.txt', expectedHash: null, content: note }]);
+  execute(env, created);
+  expect(file('note.txt')).toBe(note);
+  const path = 'main.ts';
+  const appended = dispatch([
+    { op: 'append', path, expectedHash: hash(original), content: '// α\n' },
+  ]);
+  expect(file(path)).toBe(original);
+  expect(ledger().writtenBytesUsed).toBe(Buffer.byteLength(note));
+  expect(ledger().reusedPrefixBytes ?? 0).toBe(0);
+  execute(env, appended);
+  const first = original + '// α\r\n';
+  expect(file(path)).toBe(first);
+  const used = Buffer.byteLength(note + first);
+  expect(ledger()).toEqual({
+    writtenBytesUsed: used,
+    writtenBytesReserved: 0,
+    reusedPrefixBytes: Buffer.byteLength(original),
+  });
+
+  const finalNote = 'finished\n';
+  const mixed = dispatch([
+    { op: 'append', path, expectedHash: hash(first), content: '// ω\n' },
+    { op: 'write', path: 'note.txt', expectedHash: hash(note), content: finalNote },
+  ]);
+  expect(ledger().reusedPrefixBytes).toBe(Buffer.byteLength(original));
+  execute(env, mixed);
+  const last = first + '// ω\r\n';
+  expect(file(path)).toBe(last);
+  expect(file('note.txt')).toBe(finalNote);
+  expect(ledger()).toEqual({
+    writtenBytesUsed: used + Buffer.byteLength(last + finalNote),
+    writtenBytesReserved: 0,
+    reusedPrefixBytes: Buffer.byteLength(original),
+  });
+});
+
+it.each(['APPROVE', 'DENY'] as const)(
+  'binds all patch hunks to one on-disk approval on %s',
+  (decision) => {
+    const original = '\uFEFF// 标题\r\nconst first = 1;\r\nconst second = 2;\r\n';
+    const after = '\uFEFF// 标题\r\nconst first = 2;\r\nconst second = 1;\r\n';
+    const env = setup(1000, original, true);
+    const path = 'main.ts';
+    const disk = () => readFileSync(join(env.directory, 'project', path), 'utf8');
+    const submitted = env.engine.userSubmitMessage({
+      ...submission(env, 'ADVANCE', 'Swap the two values in main.ts.', { maxSteps: 2 }),
+      enableProjectEdits: true,
+    });
+    expect(submitted.receipt.status).toBe('APPLIED');
+    const head = current(env).workspace!.revisionHash;
+    const proposal = tool(env);
+    if (proposal.kind !== 'tool' || proposal.tool?.name !== 'workspace.edit')
+      throw Error('expected edit');
+    proposal.tool.arguments.edits = [
+      {
+        op: 'patch',
+        path,
+        expectedHash: createHash('sha256').update(original).digest('hex'),
+        hunks: [
+          { oldText: '1;\n', newText: '2;\n' },
+          { oldText: '2;\n', newText: '1;\n' },
+        ],
+      },
+    ];
+    settle(env, issue(env), proposal);
+    expect(nextTool(env).released).toBe(false);
+    const request = approvals(env).requests[0]!;
+    expect(
+      env.engine.userApprovalEditPreview({ taskId: env.taskId, approvalId: request.id, path }),
+    ).toEqual({
+      status: 'ready',
+      before: original,
+      after,
+    });
+    expect(disk()).toBe(original);
+    decide(env, decision);
+    const released = nextTool(env);
+    expect(released.released).toBe(decision === 'APPROVE');
+    if (decision === 'DENY') {
+      expect(current(env).workspace!.revisionHash).toBe(head);
+      expect(disk()).toBe(original);
+      return;
+    }
+    const forged = structuredClone(released);
+    const call = forged.descriptor!.call;
+    if (call.name !== 'workspace.edit' || call.arguments.edits[0]?.op !== 'patch')
+      throw Error('expected patch');
+    call.arguments.edits[0].hunks.pop();
+    expect(() => execute(env, forged)).toThrow(/Changed file does not match requested edit/);
+    expect(() => execute(env, released, 0)).toThrow(/Scanned bytes differ from the original files/);
+    expect(current(env).workspace!.revisionHash).toBe(head);
+    expect(disk()).toBe(original);
+    execute(env, released);
+    expect(current(env).workspace!.revisionHash).not.toBe(head);
+    expect(disk()).toBe(after);
+    expect(current(env).workspace!.writtenBytesUsed).toBe(Buffer.byteLength(after));
+  },
+);

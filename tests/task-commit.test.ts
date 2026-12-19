@@ -25,7 +25,6 @@ describe('synchronous task commit boundary', () => {
       'cluster',
       'reasoning',
       'cancelledInbox',
-      'collaboration',
       'runtime',
       'evaluation',
     ];
@@ -41,7 +40,7 @@ describe('synchronous task commit boundary', () => {
       task.status = 'CANCELLED';
       commitTask(store, ports, task, 'UserWorkspaceRevoked', { fixture: true });
     });
-    expect(seen).toEqual(names.map((name, index) => [name, index < 7 ? revision : revision + 1]));
+    expect(seen).toEqual(names.map((name, index) => [name, index < 6 ? revision : revision + 1]));
     expect(store.events(taskId).at(-1)!.payload).toMatchObject({
       revision: revision + 1,
       detail: { fixture: true },

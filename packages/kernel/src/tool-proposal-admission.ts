@@ -1,6 +1,12 @@
 import { createHash } from 'node:crypto';
+import { rootRequestId } from './native-call-plan.js';
 import { logicalNativeToolName } from './tool-registry.js';
-import { advertisedNativeControls, isNativeControlName } from './native-tool-proposal.js';
+import {
+  advertisedNativeControls,
+  isNativeControlName,
+  permitsIssuedEdit,
+  outsideIssuedTargets,
+} from './native-tool-proposal.js';
 import { evaluateToolRules, type ToolRuleRecords } from './tool-rule-state.js';
 import { allowedWebSearch } from './web-search-state.js';
 import { currentMcpBinding, hasModelMcpTool } from './mcp-task-grants.js';
@@ -28,6 +34,11 @@ const EXTERNAL_SOURCES: Readonly<Record<string, string>> = {
   'browser.control': 'browser',
   'net.search': 'web-search',
 };
+function refusalReason(veto: boolean, outsideTargets: boolean) {
+  if (veto) return 'TOOL_RULE_VETO';
+  if (outsideTargets) return 'FILE_OUTSIDE_REQUESTED_TARGETS';
+  return 'TOOL_POLICY_DENIED';
+}
 interface ProposalRecords extends ToolRuleRecords, Pick<Store, 'appendEvent'> {
   putRecord(kind: 'user-tool-request', id: string, value: UserToolRequest): void;
 }
@@ -60,9 +71,7 @@ export class ToolProposalAdmission {
     facts: ToolProposalFacts,
   ): void {
     if (facts.nativeCompletionHash && turn.capabilityManifestHash) {
-      const capability = ToolCapabilityManifestSchema.parse(
-        JSON.parse(this.artifacts.read(turn.capabilityManifestHash).toString('utf8')),
-      );
+      const capability = this.issuedManifest(turn.capabilityManifestHash);
       const completion = JSON.parse(
         this.artifacts.read(facts.nativeCompletionHash).toString('utf8'),
       ) as { calls?: Array<{ name?: unknown }> };
@@ -95,8 +104,22 @@ export class ToolProposalAdmission {
   ): boolean {
     if (parsed?.kind !== 'tool') return false;
     let rejected = false;
-    for (const [batchIndex, toolCall] of [parsed.tool!, ...(parsed.toolBatch ?? [])].entries()) {
-      const allowed = this.queue(task, turn, operationId, parsed, facts, batchIndex, toolCall);
+    const calls = [parsed.tool!, ...(parsed.toolBatch ?? [])];
+    const outOfScope =
+      calls.some((c) => c.name === 'workspace.edit') &&
+      outsideIssuedTargets(calls, this.host.modelExecution(task.id, operationId)?.request?.prompt);
+    for (const [batchIndex, toolCall] of calls.entries()) {
+      const allowed = this.queue(
+        task,
+        turn,
+        operationId,
+        parsed,
+        facts,
+        batchIndex,
+        toolCall,
+        false,
+        outOfScope && toolCall.name === 'workspace.edit',
+      );
       rejected ||= !allowed;
     }
     return rejected;
@@ -127,6 +150,7 @@ export class ToolProposalAdmission {
     batchIndex: number,
     toolCall: NonNullable<WorkProposal['tool']>,
     dialogueSearch = false,
+    outsideTargets = false,
   ): boolean {
     const taskId = task.id;
     const grant = this.host.projectGrant(taskId);
@@ -144,10 +168,9 @@ export class ToolProposalAdmission {
     const researchBinding = isResearch ? this.host.researchBinding(task.id) : undefined;
     const revision =
       isWorkspace && workspace ? this.host.workspaceRevision(workspace.revisionHash) : null;
+    const execution = this.host.modelExecution(taskId, operationId);
     const capability = turn.capabilityManifestHash
-      ? ToolCapabilityManifestSchema.parse(
-          JSON.parse(this.artifacts.read(turn.capabilityManifestHash).toString('utf8')),
-        )
+      ? this.issuedManifest(turn.capabilityManifestHash)
       : null;
     const knowledgeBinding =
       isKnowledge && capability
@@ -162,15 +185,13 @@ export class ToolProposalAdmission {
     const mcpBinding = isMcp
       ? this.mcpBinding(taskId, toolCall.arguments.serverId, toolCall.arguments.tool, capability)
       : null;
-    const id =
-      'tool-' +
-      createHash('sha256')
-        .update(operationId + ':' + batchIndex)
-        .digest('hex');
+    const id = rootRequestId(operationId, batchIndex);
     const evaluated = evaluateToolRules(this.records, task, id, toolCall, 'PROPOSAL');
     const { view: rules, outcome: hook } = evaluated;
     const allowed =
       hook.decision !== 'VETO' &&
+      !outsideTargets &&
+      permitsIssuedEdit(toolCall, execution?.request?.prompt) &&
       !(this.host.ultra(taskId) && ['workspace.edit', 'workspace.run'].includes(toolCall.name)) &&
       capability?.authorizationVersion === task.authorizationVersion &&
       (!capability.ruleFingerprint || capability.ruleFingerprint === rules.fingerprint) &&
@@ -206,7 +227,7 @@ export class ToolProposalAdmission {
                       capability.snapshotId === grant.snapshotId &&
                       capability.manifestHash === grant.manifestHash);
     const request: UserToolRequest = {
-      ...this.attribution(taskId, operationId),
+      ...this.attribution(execution),
       id,
       batchIndex,
       ...(rules.layers.some((layer) => layer.revision > 0)
@@ -255,7 +276,7 @@ export class ToolProposalAdmission {
       call: toolCall,
       argsHash: createHash('sha256').update(canonicalJson(toolCall)).digest('hex'),
       state: allowed ? 'QUEUED' : 'FAILED',
-      reason: allowed ? null : hook.decision === 'VETO' ? 'TOOL_RULE_VETO' : 'TOOL_POLICY_DENIED',
+      reason: allowed ? null : refusalReason(hook.decision === 'VETO', outsideTargets),
       attemptId: null,
       attempt: 0,
       resultBytesReserved: 0,
@@ -269,8 +290,13 @@ export class ToolProposalAdmission {
     return allowed;
   }
 
-  private attribution(taskId: string, operationId: string) {
-    const execution = this.host.modelExecution(taskId, operationId);
+  private issuedManifest(hash: string) {
+    return ToolCapabilityManifestSchema.parse(
+      JSON.parse(this.artifacts.read(hash).toString('utf8')),
+    );
+  }
+
+  private attribution(execution: ModelExecutionRecord | null) {
     return {
       ...(execution?.originRuntime ? { originRuntime: execution.originRuntime } : {}),
       ...(execution?.consumer ? { consumer: execution.consumer } : {}),

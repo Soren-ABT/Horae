@@ -13,7 +13,10 @@ import { WorkPlanAuthority } from '../packages/kernel/src/work-plan.js';
 import { BASELINE_POLICY } from '../packages/contracts/src/runtime-learning.js';
 import { branchFixture, proposal } from './helpers/backend-branches.js';
 
-const fixtures: ReturnType<typeof branchFixture>[] = [];
+import { openLegacyReview } from './fixtures/legacy-review-history.js';
+import type { CollaborationStage } from '../packages/contracts/src/collaboration.js';
+
+const fixtures: Array<{ close(): void }> = [];
 afterEach(() => fixtures.splice(0).forEach((fixture) => fixture.close()));
 function deliveredUltra(withDependency = false) {
   const f = branchFixture(2000);
@@ -251,47 +254,32 @@ describe('execution-domain complete artifact retention graph', () => {
     });
   });
   it('retains the real paired solve-review-revise history and its frozen configuration', () => {
-    const f = branchFixture(2000);
+    const f = openLegacyReview('paired');
     fixtures.push(f);
-    const root = f.current().root;
-    f.engine.userCollaborationConfigure({
-      taskId: f.taskId,
-      expectedRevision: f.current().view.task.revision,
-      reviewer: {
-        connectionId: root.modelBinding.connectionId,
-        connectionRevision: root.modelBinding.connectionRevision,
-        priceProfile: root.priceProfile,
-        maxOutputTokens: root.maxOutputTokens,
-      },
-      rounds: 1,
-      reason: 'Retention paired fixture',
-    });
-    f.start();
-    const first = f.issue(),
-      candidate = proposal();
-    const candidateHash = f.artifacts.put(canonicalJson(candidate)).hash;
-    f.settle(first, candidate);
-    const second = f.issue(),
-      review = {
-        ...proposal('review'),
-        review: {
-          candidateTurnId: first.turn!.id,
-          candidateArtifactHash: candidateHash,
-          findings: [],
-        },
-      };
-    const reviewHash = f.artifacts.put(canonicalJson(review)).hash;
-    f.settle(second, review);
-    f.settle(f.issue(), {
-      ...proposal(),
-      reviewResponse: { reviewArtifactHash: reviewHash, responses: [] },
-    });
+    const stages = f.store
+      .listRecords<CollaborationStage>('user-collaboration-stage')
+      .sort(
+        (a, b) =>
+          ['SOLVE', 'REVIEW', 'REVISE'].indexOf(a.phase) -
+          ['SOLVE', 'REVIEW', 'REVISE'].indexOf(b.phase),
+      );
+    const configHash = f.store.getRecord<{ configArtifactHash: string }>(
+      'user-collaboration',
+      stages[0]!.planId,
+    )!.configArtifactHash;
+    const originals = stages.map((stage) =>
+      JSON.parse(f.artifacts.read(stage.artifactHash).toString('utf8')),
+    );
+    expect(stages.map((stage) => stage.phase)).toEqual(['SOLVE', 'REVIEW', 'REVISE']);
+    expect(originals[1].review.candidateArtifactHash).toBe(stages[0]!.artifactHash);
+    expect(originals[2].reviewResponse.reviewArtifactHash).toBe(stages[1]!.artifactHash);
     const report = planArtifactRetention(f.store, f.artifacts);
-    expect(f.current().run?.reason).toBe('DELIVERED');
-    expect(f.store.listRecords('user-collaboration-stage')).toHaveLength(3);
     expect(report.status, JSON.stringify(report.blockers, null, 2)).toBe('READY');
     expect(report.retained.map((entry) => entry.hash)).toEqual(
-      expect.arrayContaining([candidateHash, reviewHash]),
+      expect.arrayContaining([
+        configHash,
+        ...stages.flatMap((stage) => [stage.artifactHash, stage.stageArtifactHash]),
+      ]),
     );
   });
   it('retains a real scheduled task dispatch and successful chat delivery ledger', () => {

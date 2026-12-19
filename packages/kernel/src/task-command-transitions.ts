@@ -32,7 +32,7 @@ export class TaskCommandTransitions {
     )
       this.host.fail(
         'USER_TASK_AUTHORITY_REQUIRED',
-        'User tasks require dedicated input and human-review commands',
+        'User tasks require the dedicated conversation commands',
       );
     switch (command.type) {
       case 'task.revise':

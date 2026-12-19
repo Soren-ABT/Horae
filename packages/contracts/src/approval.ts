@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { IdentifierSchema, RevisionSchema } from './index.js';
 import { WorkspaceToolCallSchema } from './workspace.js';
+import { ProjectPathSchema } from './project.js';
 import { WorkspaceRunToolSchema } from './user-execution.js';
 import { ObjectToolCallSchema } from './objects.js';
 import { BrowserToolCallSchema } from './browser.js';
@@ -98,6 +99,22 @@ export const ApprovalRequestSchema = z.strictObject({
   releasedAt: z.string().nullable(),
 });
 export type ApprovalRequest = z.infer<typeof ApprovalRequestSchema>;
+export function userDenialFeedback(request: ApprovalRequest | null): string | undefined {
+  const decision = request?.decision;
+  return request?.status === 'DENIED' &&
+    decision?.source === 'desktop-user' &&
+    decision.decision === 'DENY' &&
+    decision.reason
+    ? decision.reason
+    : undefined;
+}
+export const GetApprovalEditPreviewInputSchema = z.strictObject({
+  taskId: IdentifierSchema,
+  approvalId: IdentifierSchema,
+  path: ProjectPathSchema,
+});
+export type ApprovalEditPreview =
+  { status: 'ready'; before: string; after: string } | { status: 'stale' | 'conflict' | 'limit' };
 export const GetUserApprovalsInputSchema = z.strictObject({
   taskId: IdentifierSchema,
   afterSequence: Count.default(0),

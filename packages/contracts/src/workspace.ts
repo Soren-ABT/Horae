@@ -11,6 +11,7 @@ import {
 export const WORKSPACE_POLICY_VERSION = 'workspace-v1' as const;
 export const WORKSPACE_LIMITS = Object.freeze({
   edits: 16,
+  hunks: 16,
   revisionPaths: PROJECT_LIMITS.files * 2,
   callBytes: 65536,
   writtenBytes: 1024 * 1024,
@@ -78,6 +79,9 @@ export const WorkspaceRevisionSchema = z
       context.addIssue({ code: 'custom', message: 'Changes must be sorted and unique' });
   });
 export type WorkspaceRevision = z.infer<typeof WorkspaceRevisionSchema>;
+export function workspaceWriteScope(revision: Pick<WorkspaceRevision, 'sourceRoot'>) {
+  return revision.sourceRoot ? ('PROJECT_DIRECTORY' as const) : ('WORKING_COPY' as const);
+}
 export const WorkspaceEditSchema = z.discriminatedUnion('op', [
   z.strictObject({
     op: z.literal('create'),
@@ -99,6 +103,26 @@ export const WorkspaceEditSchema = z.discriminatedUnion('op', [
     newText: Content,
   }),
   z.strictObject({ op: z.literal('delete'), path: ProjectPathSchema, expectedHash: Hash }),
+  z.strictObject({
+    op: z.literal('append'),
+    path: ProjectPathSchema,
+    expectedHash: Hash,
+    content: Content.min(1).describe(
+      'Text to add at EOF of an existing file. Include any needed line breaks explicitly.',
+    ),
+  }),
+  z.strictObject({
+    op: z.literal('patch'),
+    path: ProjectPathSchema,
+    expectedHash: Hash,
+    hunks: z
+      .array(z.strictObject({ oldText: Content.min(1), newText: Content }))
+      .min(1)
+      .max(WORKSPACE_LIMITS.hunks)
+      .describe(
+        'Use one patch per file. Each oldText must uniquely match the same original file. Hunks cannot overlap. All changes are applied together.',
+      ),
+  }),
 ]);
 export type WorkspaceEdit = z.infer<typeof WorkspaceEditSchema>;
 const [List, Read, Search] = ProjectToolCallSchema.options;
@@ -116,7 +140,7 @@ export const WorkspaceToolCallSchema = z.discriminatedUnion('name', [
         .max(WORKSPACE_LIMITS.edits)
         .refine(
           (edits) => new Set(edits.map((edit) => edit.path.toLowerCase())).size === edits.length,
-          'One edit per path per batch',
+          'Use one edit per path per batch. Combine changes to the same file in one patch with non-overlapping hunks.',
         ),
     }),
   }),

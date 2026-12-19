@@ -12,15 +12,7 @@ export function reasoningExecutionFromPreset(
     priceProfile: value.priceProfile,
     maxOutputTokens: value.maxOutputTokens,
   });
-  if (preset.collaboration.kind === 'SINGLE')
+  if (preset.collaboration.kind === 'SINGLE' || preset.collaboration.kind === 'PAIRED')
     return { kind: 'SINGLE', model: slot(preset.primary) };
-  if (preset.collaboration.kind !== 'PAIRED' || preset.collaboration.rounds > 4) return null;
-  return {
-    kind: 'SEQUENTIAL_REVIEW',
-    solver: slot(preset.primary),
-    critic: slot(preset.collaboration.reviewer),
-    synthesis: { reuse: 'SOLVER' },
-    rounds: preset.collaboration.rounds,
-    note: `推理配置：${preset.name} · v${preset.revision}`,
-  };
+  return null;
 }

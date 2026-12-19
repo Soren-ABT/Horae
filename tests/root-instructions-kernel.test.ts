@@ -69,7 +69,7 @@ function price(model: string, fixedRequestMicroUsd: number) {
     },
   };
 }
-async function setup(budget = 1000, workspace = false, rounds = 1) {
+async function setup(budget = 1000, workspace = false) {
   const directory = mkdtempSync(join(tmpdir(), 'horae-root-instructions-kernel-'));
   directories.push(directory);
   const client = await KernelClient.open(directory);
@@ -165,18 +165,6 @@ async function setup(budget = 1000, workspace = false, rounds = 1) {
       taskId,
       expectedRevision: view.task.revision,
     });
-  view = await mutate(client, 'CollaborationConfigure', {
-    taskId,
-    expectedRevision: view.task.revision,
-    reviewer: {
-      connectionId: 'reviewer',
-      connectionRevision: 1,
-      maxOutputTokens: 1000,
-      priceProfile: price('review-model', 20),
-    },
-    rounds,
-    reason: 'Explicitly authorized sequential review, without automatic acceptance.',
-  });
   return { client, directory, taskId, view, file };
 }
 type Env = Awaited<ReturnType<typeof setup>>;
@@ -384,7 +372,6 @@ async function disable(env: Env) {
 describe('scoped project instructions before a real workspace edit', () => {
   it('withholds the first child edit, injects complete scoped guidance, then executes only a newly proposed edit', async () => {
     const env = await setup(1000, true);
-    await disable(env);
     await start(env, 5);
     let issued = await next(env),
       current = await get(env);

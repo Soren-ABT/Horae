@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { useState } from 'react';
 import type { Mode, StoredEvent } from '../shared/types.js';
 import { modes, displayDate } from './presentation.js';
@@ -21,8 +22,8 @@ export function NewTask({
         <span className="home-mark" aria-hidden="true">
           H<span>·</span>
         </span>
-        <p>为需要时间的工作，留一个位置。</p>
-        <h1>今天，想推进什么？</h1>
+        <p>{t('为需要时间的工作，留一个位置。')}</p>
+        <h1>{t('今天，想推进什么？')}</h1>
       </div>
       <form
         className="goal-form"
@@ -33,7 +34,7 @@ export function NewTask({
         }}
       >
         <fieldset className="mode-grid">
-          <legend className="sr-only">工作模式</legend>
+          <legend className="sr-only">{t('工作模式')}</legend>
           {modes.map((item) => (
             <label key={item.id} className={'mode-option' + (mode === item.id ? ' selected' : '')}>
               <input
@@ -52,7 +53,7 @@ export function NewTask({
         </fieldset>
         <div className="goal-composer">
           <label htmlFor="task-title" className="sr-only">
-            任务名称
+            {t('任务名称')}
           </label>
           <textarea
             id="task-title"
@@ -64,17 +65,17 @@ export function NewTask({
                 event.currentTarget.form?.requestSubmit();
             }}
             maxLength={512}
-            placeholder="给这项工作起个名字…"
+            placeholder={t('给这项工作起个名字…')}
             aria-describedby="preview-note"
           />
           <div className="composer-bottom">
             <span className="composer-context">
-              {currentMode.symbol} <span>{currentMode.short}模式</span>
+              {currentMode.symbol} <span>{t('{mode}模式', { mode: currentMode.short })}</span>
             </span>
             <label className="compact-budget">
-              额度{' '}
+              {t('额度')}{' '}
               <input
-                aria-label="执行额度"
+                aria-label={t('执行额度')}
                 type="number"
                 min={1}
                 max={1000000}
@@ -89,7 +90,7 @@ export function NewTask({
               type="submit"
               disabled={!!busy || !Number.isInteger(budget) || budget < 1}
             >
-              {busy === 'create' ? '正在建立…' : '建立任务'}
+              {busy === 'create' ? t('正在建立…') : t('建立任务')}
               <span aria-hidden="true">↑</span>
             </button>
           </div>
@@ -99,21 +100,23 @@ export function NewTask({
           <kbd>Ctrl ↵</kbd>
         </div>
         <div id="preview-note" className="preview-explanation">
-          <span>固定验证预览</span>
+          <span>{t('固定验证预览')}</span>
           <p>
-            当前运行四领域验证样例。名称仅用于标记，不会发送给模型；自由指令与真实代码执行尚未开放。
+            {t(
+              '当前运行四领域验证样例。名称仅用于标记，不会发送给模型；自由指令与真实代码执行尚未开放。',
+            )}
           </p>
         </div>
       </form>
       <button className="model-entry" onClick={onModelTask}>
-        <span>模型验证任务</span>
-        <small>使用已连接模型完成有限推理证明</small>
+        <span>{t('模型验证任务')}</span>
+        <small>{t('使用已连接模型完成有限推理证明')}</small>
         <span aria-hidden="true">↗</span>
       </button>
       <div className="home-principles">
-        <span>进度持久保存</span>
-        <span>结果独立验收</span>
-        <span>随时回来继续</span>
+        <span>{t('进度持久保存')}</span>
+        <span>{t('结果独立验收')}</span>
+        <span>{t('随时回来继续')}</span>
       </div>
     </div>
   );
@@ -128,7 +131,7 @@ export function EventLog({ events }: { events: StoredEvent[] }) {
             <div>
               <strong>{event.type}</strong>
               <details>
-                <summary>查看事件数据</summary>
+                <summary>{t('查看事件数据')}</summary>
                 <pre>{JSON.stringify(event.payload, null, 2)}</pre>
               </details>
             </div>
@@ -136,7 +139,7 @@ export function EventLog({ events }: { events: StoredEvent[] }) {
           </div>
         ))
       ) : (
-        <div className="inline-empty">正在读取持久事件…</div>
+        <div className="inline-empty">{t('正在读取持久事件…')}</div>
       )}
     </div>
   );

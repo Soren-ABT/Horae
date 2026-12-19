@@ -13,7 +13,7 @@ import {
 } from '../packages/kernel/src/native-report-delivery.js';
 import { openStore } from '../packages/storage/src/index.js';
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -262,7 +262,7 @@ function providerResponse(
   provider: LocalProvider,
   model: string,
   value: unknown,
-  toolUse?: { id: string; name: string },
+  toolUse?: { id: string; name: string; truncatedInput?: string },
 ) {
   if (provider === 'openai') return response(value, model);
   const text = JSON.stringify(value);
@@ -292,20 +292,27 @@ function providerResponse(
             type: 'content_block_start',
             index: 0,
             content_block: toolUse
-              ? { type: 'tool_use', ...toolUse, input: {} }
+              ? { type: 'tool_use', id: toolUse.id, name: toolUse.name, input: {} }
               : { type: 'text', text: '' },
           },
           {
             type: 'content_block_delta',
             index: 0,
             delta: toolUse
-              ? { type: 'input_json_delta', partial_json: text }
+              ? { type: 'input_json_delta', partial_json: toolUse.truncatedInput ?? text }
               : { type: 'text_delta', text },
           },
           { type: 'content_block_stop', index: 0 },
           {
             type: 'message_delta',
-            delta: { stop_reason: toolUse ? 'tool_use' : 'end_turn' },
+            delta: {
+              stop_reason:
+                toolUse?.truncatedInput !== undefined
+                  ? 'max_tokens'
+                  : toolUse
+                    ? 'tool_use'
+                    : 'end_turn',
+            },
             usage: { output_tokens: 2 },
           },
           { type: 'message_stop' },
@@ -369,7 +376,7 @@ async function pipelineInput(
 }
 
 describe('local multi-model reasoning across real SDK adapters', () => {
-  it('delivers only the native answer whose explicit short receipt binds the sealed report', async () => {
+  it('delivers native prose after a discussion on the first call without requiring a receipt', async () => {
     const plain = '未经回执确认的第一份正文。';
     const final = '按双方已核查的假设给出结论。';
     const reports: ReplayHandoff[] = [];
@@ -418,30 +425,20 @@ describe('local multi-model reasoning across real SDK adapters', () => {
       execution: { kind: 'BILATERAL_DIALOGUE', maxDiscussionRounds: 1 },
     });
     await s.service.drain();
-    expect(reports).toHaveLength(2);
-    expect(references[0]).toBe(references[1]);
+    expect(reports).toHaveLength(1);
+    expect(references).toHaveLength(1);
     const local = await get(s);
-    const { dialogue, workUnitId } = local.unit;
     const state = await s.state();
+    const attempts = state.turns.filter(
+      (turn) => turn.dialogueReportWorkUnitId === local.unit.workUnitId,
+    );
+    expect(attempts).toHaveLength(1);
     expect(state.run?.reason).toBe('DELIVERED');
-    const attempts = state.turns.filter((turn) => turn.dialogueReportWorkUnitId === workUnitId);
-    expect(attempts).toHaveLength(2);
-    expect(attempts[0]).toMatchObject({
-      id: dialogue!.directed!.receiptRetryTurnId,
-      status: 'SETTLED',
-      responseArtifactHash: createHash('sha256').update(plain).digest('hex'),
-    });
-    expect(attempts[1]!.id).toBe(dialogue!.deliveredTurnId);
+    expect(local.unit.dialogue!.deliveredTurnId).toBe(attempts[0]!.id);
+    expect(local.unit.dialogue!.directed!.use).toBeUndefined();
     const replies = state.messages.filter((m) => m.role === 'assistant');
-    expect(replies.map((m) => m.excerpt)).toEqual([final]);
-    expect(replies[0]!.turnId).toBe(dialogue!.deliveredTurnId);
-    expect(dialogue!.directed!.use).toEqual(replayUse(reports[1]!));
-    expect(dialogue!.directed!.use).toMatchObject({
-      workUnitId,
-      reportArtifactHash: dialogue!.reportArtifactHash,
-    });
+    expect(replies.map((m) => m.excerpt)).toEqual([plain]);
     expect(local.deliveredAnswer).toMatchObject({
-      taskId: s.created.task.id,
       messageId: replies[0]!.id,
       artifactHash: replies[0]!.artifactHash,
     });
@@ -829,249 +826,34 @@ describe('local multi-model reasoning across real SDK adapters', () => {
     expect((await s.state()).run).toBeNull();
   });
 
-  it('runs two bounded rounds through three providers while preserving the original root candidate', async () => {
-    const received: string[] = [];
-    const s = await setup({
-      fetch: async (url, init) => {
-        const provider = String(url).includes('anthropic')
-          ? 'anthropic'
-          : String(url).includes('googleapis')
-            ? 'google'
-            : 'openai';
-        const body = JSON.parse(String(init?.body)) as { model?: string };
-        if (body.model === 'offline-reasoner')
-          return response(
-            proposal('candidate', 'Original root answer awaiting independent review.'),
-          );
-        const current = await get(s),
-          execution = current.unit.executionState!;
-        received.push(`${provider}:${execution.phase}:${execution.round}`);
-        if (provider === 'openai')
-          return providerResponse(
-            provider,
-            'local-solver',
-            proposal('candidate', 'Initial conditional derivation.', { reasoningReport: report }),
-          );
-        if (provider === 'anthropic')
-          return providerResponse(
-            provider,
-            'local-critic',
-            proposal('review', 'Check the stated boundary.', {
-              review: {
-                candidateTurnId: execution.actorCandidateRef!.turnId,
-                candidateArtifactHash: execution.actorCandidateRef!.artifactHash,
-                findings: [
-                  {
-                    id: 'scope-' + execution.round,
-                    kind: 'QUESTION',
-                    message: 'State the scope of assumption A explicitly.',
-                  },
-                ],
-              },
-            }),
-          );
-        return providerResponse(
-          provider,
-          'local-synthesis',
-          proposal('candidate', 'Preserve the bound only under assumption A.', {
-            reasoningReport: report,
-            reviewResponse: {
-              reviewArtifactHash: execution.critiqueRef!.artifactHash,
-              responses: [
-                {
-                  id: 'scope-' + execution.round,
-                  disposition: 'RETAIN',
-                  reason:
-                    'The original answer already declares assumption A; retain that condition without claiming proof.',
-                },
-              ],
-            },
-          }),
-        );
-      },
-    });
-    await startRoot(s, 1);
-    await s.service.drain();
-    const original = await s.state();
-    const input = await pipelineInput(s, { rounds: 2 });
-    expect(DesktopCallSchema.safeParse({ method: 'startUserReasoning', args: input }).success).toBe(
-      true,
-    );
-    await s.service.handle('desktop.startUserReasoning', input);
-    await s.service.drain();
-    let local = await get(s);
-    expect(received).toEqual([
-      'openai:SOLVE:1',
-      'anthropic:CRITIQUE:1',
-      'google:SYNTHESIZE:1',
-      'anthropic:CRITIQUE:2',
-      'google:SYNTHESIZE:2',
-    ]);
-    expect(local.unit).toMatchObject({
-      state: 'WAITING',
-      waitReason: 'CHECK',
-      callsAllocated: 5,
-      checks: [],
-      executionState: { phase: 'COMPLETE', round: 2 },
-    });
-    expect(local.stages).toHaveLength(5);
-    expect(local.usage).toMatchObject({ spent: 110, reserved: 0, unknown: 0 });
-    const after = await s.state();
-    expect(after.root).toEqual(original.root);
-    expect(after.state.candidate).toEqual(original.state.candidate);
-    expect(after.state.frontier).toEqual(original.state.frontier);
-    expect(after.view.task.contractVersion).toBe(original.view.task.contractVersion);
-    expect(after.view.budget.spent).toBe(120);
-    expect(s.fetch).toHaveBeenCalledTimes(6);
-    expect(await s.client.list()).toHaveLength(1);
-    await s.service.handle('desktop.startUserReasoning', input);
-    await s.service.drain();
-    expect(s.fetch).toHaveBeenCalledTimes(6);
-    local = (await s.service.handle('desktop.checkUserReasoning', {
-      taskId: s.created.task.id,
-      workUnitId: local.unit.workUnitId,
-      expectedRevision: local.unit.revision,
-      expectedEpoch: local.unit.epoch,
-      candidateTurnId: local.unit.candidate!.turnId,
-      candidateArtifactHash: local.unit.candidate!.artifactHash,
-      status: 'PASS',
-      reason:
-        'Human review of this offline protocol fixture only; not a mathematical proof backend.',
-    })) as UserReasoningView;
-    local = (await s.service.handle('desktop.handoffUserReasoning', {
-      taskId: s.created.task.id,
-      workUnitId: local.unit.workUnitId,
-      expectedRevision: local.unit.revision,
-      expectedEpoch: local.unit.epoch,
-      consumerTaskId: s.created.task.id,
-      reason: 'Return the explicitly scoped result to the original task.',
-    })) as UserReasoningView;
-    await s.service.handle('desktop.adoptUserReasoning', {
-      taskId: s.created.task.id,
-      handoffId: local.handoffs[0]!.id,
-      expectedRevision: (await s.state()).view.task.revision,
-      decision: 'INCLUDE',
-      reason: 'Include only the checked conditional result.',
-    });
-    await s.service.drain();
-    expect((await s.state()).view.task.status).not.toBe('ACCEPTED');
-    expect(s.fetch).toHaveBeenCalledTimes(6);
-  });
-
-  it('preflights every selected recipient before the first solver call', async () => {
-    const s = await setup();
-    const input = await pipelineInput(s, { missingCriticCredential: true });
-    await expect(s.service.handle('desktop.startUserReasoning', input)).rejects.toThrow(
-      'REASONING_START_REJECTED:CREDENTIAL_UNAVAILABLE',
-    );
-    expect(s.fetch).not.toHaveBeenCalled();
-    expect((await s.state()).run).toBeNull();
-    const units = (await s.service.handle('desktop.listUserReasoning', {
-      taskId: s.created.task.id,
-    })) as UserReasoningList;
-    expect(units.total).toBe(0);
-  });
-
-  it('rejects a changed critic connection before allocating a work unit or run', async () => {
-    const s = await setup();
-    const input = await pipelineInput(s);
-    await s.service.handle('desktop.saveConnection', {
-      id: 'local-critic',
-      label: 'Changed offline critic',
-      expectedRevision: 1,
-      provider: 'anthropic',
-      model: 'local-critic-new',
-      apiKey: 'OFFLINE-FAKE-NEW',
-    });
-    await expect(s.service.handle('desktop.startUserReasoning', input)).rejects.toThrow(
-      'REASONING_START_REJECTED:CONFIG_CHANGED',
-    );
-    expect(s.fetch).not.toHaveBeenCalled();
-    expect((await s.state()).run).toBeNull();
-  });
-
-  it('does not fall back to the solver when the frozen critic connection changes after solving', async () => {
-    const providers: string[] = [];
-    const s = await setup({
-      fetch: async (url) => {
-        providers.push(String(url).includes('anthropic') ? 'anthropic' : 'openai');
-        await s.service.handle('desktop.saveConnection', {
-          id: 'local-critic',
-          label: 'Edited recipient',
-          expectedRevision: 1,
-          provider: 'anthropic',
-          model: 'changed-mid-unit',
-          apiKey: 'OFFLINE-FAKE-EDITED',
-        });
-        return providerResponse(
-          'openai',
-          'local-solver',
-          proposal('candidate', 'A conditional derivation before recipient change.', {
-            reasoningReport: report,
-          }),
-        );
-      },
-    });
-    await s.service.handle('desktop.startUserReasoning', await pipelineInput(s));
-    await s.service.drain();
-    expect(providers).toEqual(['openai']);
-    const local = await get(s);
-    expect(local.unit.executionPlan!.critic.modelBinding.model).toBe('local-critic');
-    expect(local.unit.executionState!.phase).toBe('CRITIQUE');
-    expect(local.unit.checks).toEqual([]);
-    expect(local.unit.state).not.toBe('RETURNED');
-    expect((await s.state()).view.task.status).not.toBe('ACCEPTED');
-    expect(local.usage.spent).toBe(10);
-  });
-
-  it('cancels the in-flight critic by local identity and retains its unknown cost', async () => {
-    let entered!: () => void,
-      aborted = false;
-    const dispatched = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    const s = await setup({
-      fetch: async (url, init) => {
-        if (!String(url).includes('anthropic'))
+  it.each([false, true])(
+    'uses the saved solver once even when the legacy critic credential is missing (%s)',
+    async (missingCriticCredential) => {
+      const models: string[] = [];
+      const s = await setup({
+        fetch: async (_url, init) => {
+          const { model } = JSON.parse(String(init?.body));
+          models.push(model);
           return providerResponse(
             'openai',
-            'local-solver',
-            proposal('candidate', 'Solver candidate ready for critique.', {
-              reasoningReport: report,
-            }),
+            model,
+            proposal('candidate', 'Initial conditional derivation.', { reasoningReport: report }),
           );
-        entered();
-        await new Promise<void>((resolve) => {
-          const cancel = () => {
-            aborted = true;
-            resolve();
-          };
-          if (init?.signal?.aborted) cancel();
-          else init?.signal?.addEventListener('abort', cancel, { once: true });
-        });
-        throw new DOMException('Cancelled local critic', 'AbortError');
-      },
-    });
-    await s.service.handle('desktop.startUserReasoning', await pipelineInput(s));
-    await dispatched;
-    let local = await get(s);
-    expect(local.unit.executionState!.phase).toBe('CRITIQUE');
-    await s.service.handle('desktop.controlUserReasoning', {
-      taskId: s.created.task.id,
-      workUnitId: local.unit.workUnitId,
-      expectedRevision: local.unit.revision,
-      expectedEpoch: local.unit.epoch,
-      action: 'CANCEL',
-    });
-    await s.service.drain();
-    local = await get(s);
-    expect(aborted).toBe(true);
-    expect(local.unit.state).toBe('CANCELLED');
-    expect(local.unit.checks).toEqual([]);
-    expect(local.usage).toMatchObject({ spent: 10, reserved: 0, unknown: 20 });
-    expect(s.fetch).toHaveBeenCalledTimes(2);
-    expect((await s.state()).view.task.status).not.toBe('CANCELLED');
-  });
+        },
+      });
+      const input = await pipelineInput(s, { rounds: 2, missingCriticCredential });
+      await s.service.handle('desktop.startUserReasoning', input);
+      await s.service.drain();
+      const local = await get(s);
+      expect(models).toEqual(['local-solver']);
+      expect(local.unit).toMatchObject({ state: 'RETURNED', waitReason: null, callsAllocated: 1 });
+      expect(local.unit.executionPlan).toBeUndefined();
+      expect(local.usage).toMatchObject({ spent: 10, unknown: 0, reserved: 0 });
+      await s.service.handle('desktop.startUserReasoning', input);
+      await s.service.drain();
+      expect(models).toHaveLength(1);
+    },
+  );
 });
 async function startInput(
   s: Awaited<ReturnType<typeof setup>>,
@@ -1163,6 +945,106 @@ interface AnthropicDialogueBody {
       | { type: string; id?: string; tool_use_id?: string; content?: string; is_error?: boolean }[];
   }[];
 }
+it('regenerates a truncated Anthropic workspace edit and pairs only the successful write', async () => {
+  const rootPath = mkdtempSync(join(tmpdir(), 'horae-reasoning-control-project-'));
+  directories.push(rootPath);
+  writeFileSync(join(rootPath, 'original.tex'), 'Original content');
+  const target = join(rootPath, 'draft.tex');
+  const content = 'A complete new document.\n';
+  const rounds: AnthropicDialogueBody[] = [];
+  const fileSeen: boolean[] = [];
+  const s = await setup({
+    nativeRoot: true,
+    rootProvider: 'anthropic',
+    mode: 'general',
+    goal: 'Create a separate draft.tex file and preserve original.tex.',
+    fetch: async (_url, init) => {
+      const body: AnthropicDialogueBody = JSON.parse(String(init?.body));
+      rounds.push(body);
+      fileSeen.push(existsSync(target));
+      if (rounds.length === 1)
+        return providerResponse('anthropic', body.model, null, {
+          id: 'discarded-partial-write',
+          name: 'workspace_edit',
+          truncatedInput: '{"edits":[{"op":"create","path":"draft.tex","content":"HALF_WRITE',
+        });
+      if (rounds.length === 2) {
+        const wire = body.messages.at(-1)!.content;
+        if (typeof wire !== 'string') throw new Error('Missing current workspace packet');
+        const packet = JSON.parse(wire);
+        return providerResponse(
+          'anthropic',
+          body.model,
+          {
+            expectedRevisionHash: packet.workspaceAccess.revisionHash,
+            edits: [{ op: 'create', path: 'draft.tex', expectedHash: null, content }],
+          },
+          { id: 'complete-write', name: 'workspace_edit' },
+        );
+      }
+      return providerResponse('anthropic', body.model, proposal('candidate', 'Created draft.tex.'));
+    },
+  });
+  const taskId = s.created.task.id;
+  const snapshot = (await s.service.handle('desktop.importProjectSnapshot', { rootPath })) as {
+    id: string;
+  };
+  await s.service.handle('desktop.bindUserProject', {
+    taskId,
+    snapshotId: snapshot.id,
+    expectedRevision: (await s.state()).view.task.revision,
+  });
+  await s.service.handle('desktop.enableUserWorkspace', {
+    taskId,
+    expectedRevision: (await s.state()).view.task.revision,
+  });
+  const initial = (await s.state()).workspace!;
+  await startRoot(s);
+  await s.service.drain();
+  const state = await s.state();
+  expect(rounds, JSON.stringify(state.run)).toHaveLength(3);
+  expect(rounds[0]!.tools?.map((t) => t.name)).toContain('workspace_edit');
+  expect(rounds[0]!.system).not.toContain('WRITE_RECOVERY');
+  expect(rounds[1]!.system).toContain('WRITE_RECOVERY');
+  expect(rounds[2]!.system).not.toContain('WRITE_RECOVERY');
+  expect(JSON.stringify([rounds, state.messages])).not.toMatch(
+    /HALF_WRITE|discarded-partial-write/,
+  );
+  expect(fileSeen).toEqual([false, false, true]);
+  expect(readFileSync(target, 'utf8')).toBe(content);
+  expect(readFileSync(join(rootPath, 'original.tex'), 'utf8')).toBe('Original content');
+  expect(state.workspace!.sequence).toBe(initial.sequence + 1);
+  expect(state.run?.reason).toBe('DELIVERED');
+  expect(state.view.budget).toMatchObject({ spent: 30, reserved: 0, unknown: 0 });
+  expect(state.toolRequests).toMatchObject([
+    { state: 'SUCCEEDED', call: { name: 'workspace.edit' } },
+  ]);
+  const paired = rounds[2]!.messages.flatMap((m) =>
+    typeof m.content === 'string' ? [] : m.content,
+  );
+  expect(paired.filter((m) => m.type === 'tool_use').map((m) => m.id)).toEqual(['complete-write']);
+  const results = paired.filter((m) => m.type === 'tool_result');
+  expect(results).toMatchObject([{ tool_use_id: 'complete-write', is_error: false }]);
+  expect(JSON.parse(results[0]!.content!).payload).toMatchObject({
+    nextRevisionHash: state.workspace!.revisionHash,
+    changes: [{ path: 'draft.tex', afterHash: createHash('sha256').update(content).digest('hex') }],
+  });
+  await s.client.close();
+  const store = openStore(s.directory);
+  try {
+    const failed = store.getRecord('model-result', state.turns[0]!.operationId);
+    expect(failed).toMatchObject({
+      terminal: true,
+      reason: 'truncated',
+      nativeWriteTruncated: true,
+    });
+    expect(failed).not.toHaveProperty('nativeCompletionHash');
+    expect(failed).not.toHaveProperty('candidateArtifactHash');
+  } finally {
+    store.close();
+  }
+});
+
 async function enableNativeDialogue(s: Awaited<ReturnType<typeof setup>>, maxDiscussionRounds = 1) {
   return s.service.handle('desktop.configureUserReasoningPolicy', {
     taskId: s.created.task.id,
@@ -1181,7 +1063,9 @@ describe('native AUTO dialogue function through the real actor and offline SDK',
       const seats: string[] = [];
       const seatTools: string[] = [];
       const reports: ReplayHandoff[] = [];
-      const qualified = '只有两个时段确实分开，才能并行安排。';
+      const answer =
+        completion === 'LIMITED' ? '双方已确认这个排程。' : '只有两个时段确实分开，才能并行安排。';
+      const callId = 'report-answer';
       const s = await setup({
         nativeRoot: true,
         rootProvider: 'anthropic',
@@ -1217,17 +1101,21 @@ describe('native AUTO dialogue function through the real actor and offline SDK',
           if (!handoff) throw new Error('The parent was not given the sealed report');
           reports.push(handoff);
           const { workUnitId: _unit, reportArtifactHash: _hash, ...use } = replayUse(handoff);
-          const overclaimed = completion === 'LIMITED' && reports.length === 1;
           const reportRef = body.system.match(/^HORAE_REPORT_RECEIPT_V1 (R-[0-9a-f]{12})$/m)![1];
           return providerResponse(
             'anthropic',
             body.model,
             {
-              message: overclaimed ? '双方已确认这个排程。' : qualified,
-              dialogueUse: { ...use, reportRef, decision: overclaimed ? 'USED' : use.decision },
+              message: answer,
+              // Deliberately overstate use of a limited report to exercise the optional attribution.
+              dialogueUse: {
+                ...use,
+                reportRef,
+                decision: completion === 'LIMITED' ? 'USED' : use.decision,
+              },
             },
             {
-              id: overclaimed ? 'overclaimed' : 'report-answer',
+              id: callId,
               name: NATIVE_REPORT_DELIVERY_FUNCTION,
             },
           );
@@ -1263,7 +1151,8 @@ describe('native AUTO dialogue function through the real actor and offline SDK',
       const issued = state.turns.find((turn) => history[0]!.sourceTurnIds.includes(turn.id));
       expect(history[0]!.sourceArtifactHashes).toContain(issued!.responseArtifactHash);
       expect(unit.dialogue?.deliveredTurnId).toBe(state.messages.at(-1)?.turnId);
-      expect(roots).toHaveLength(completion === 'LIMITED' ? 3 : 2);
+      expect(roots).toHaveLength(2);
+      expect(reports).toHaveLength(1);
       expect(reports[0]?.report.completion).toBe(completion);
       expect(roots[0]?.tools?.map((entry) => entry.name)).not.toContain(
         NATIVE_REPORT_DELIVERY_FUNCTION,
@@ -1274,24 +1163,14 @@ describe('native AUTO dialogue function through the real actor and offline SDK',
           nativeToolWireName('agent.delegate'),
         ]),
       );
-      expect(state.messages.at(-1)?.excerpt).toBe(qualified);
-      if (completion === 'LIMITED') {
-        expect(unit.dialogue?.directed?.use?.decision).toBe('QUALIFIED');
-        expect(state.messages.map((message) => message.excerpt)).not.toContain(
-          '双方已确认这个排程。',
-        );
-        const previous = roots[2]!.messages.flatMap((message) =>
-          typeof message.content === 'string' ? [] : message.content,
-        );
-        expect(previous).toContainEqual(
-          expect.objectContaining({
-            type: 'tool_result',
-            tool_use_id: 'overclaimed',
-            is_error: true,
-            content: expect.stringContaining('NOT_DELIVERED'),
-          }),
-        );
-      }
+      expect(state.messages.at(-1)).toMatchObject({
+        role: 'assistant',
+        kind: 'answer',
+        excerpt: answer,
+      });
+      const expectedUse = replayUse(reports[0]!);
+      if (completion === 'LIMITED') expect(unit.dialogue?.directed?.use).toBeUndefined();
+      else expect(unit.dialogue?.directed?.use).toMatchObject(expectedUse);
       const items = roots[1]!.messages.flatMap((message) =>
         typeof message.content === 'string' ? [] : message.content,
       );
@@ -1327,18 +1206,18 @@ describe('native AUTO dialogue function through the real actor and offline SDK',
         const original = read(result.nativeCompletionHash);
         expect(original.calls).toMatchObject([
           {
-            id: 'report-answer',
+            id: callId,
             name: NATIVE_REPORT_DELIVERY_FUNCTION,
             arguments: {
-              message: qualified,
-              dialogueUse: { decision: unit.dialogue!.directed!.use!.decision },
+              message: answer,
+              dialogueUse: { decision: completion === 'LIMITED' ? 'USED' : expectedUse.decision },
             },
           },
         ]);
         const normalized = read(result.candidateArtifactHash);
         expect(normalized).toMatchObject({
           kind: 'candidate',
-          message: qualified,
+          message: answer,
           dialogueUse: { reportArtifactHash: reports[0]!.reportArtifactHash },
         });
         expect(read(unit.dialogue!.reportArtifactHash!)).toMatchObject({ completion });
@@ -1350,11 +1229,11 @@ describe('native AUTO dialogue function through the real actor and offline SDK',
           store,
           s.created.task.id,
           unit.dialogue!.deliveredTurnId!,
-          'report-answer',
+          callId,
           normalized,
         );
         expect(delivery).toEqual({
-          callId: 'report-answer',
+          callId,
           failed: false,
           content: expect.any(String),
         });
@@ -1417,22 +1296,9 @@ describe('native AUTO dialogue function through the real actor and offline SDK',
       const originalHash = createHash('sha256').update(original).digest('hex');
       expect(readFileSync(join(s.directory, 'artifacts', originalHash), 'utf8')).toBe(original);
       expect(state.run?.reason).toBe('DELIVERED');
-      expect(state.view.budget).toMatchObject({
-        spent: asDocument ? 10 : 20,
-        reserved: 0,
-        unknown: 0,
-      });
-      if (asDocument) {
-        expect(replies).toMatchObject([{ kind: 'answer', artifactHash: originalHash }]);
-        expect(s.fetch).toHaveBeenCalledTimes(1);
-      } else {
-        expect(s.fetch).toHaveBeenCalledTimes(2);
-        expect(replies.map((message) => message.artifactHash)).not.toContain(originalHash);
-        expect(replies.map((message) => message.excerpt).join('\n')).not.toMatch(
-          /premiseVersion|request_reasoning/,
-        );
-        expect(replies.map((message) => message.excerpt).join('\n')).not.toContain(premise);
-      }
+      expect(state.view.budget).toMatchObject({ spent: 10, reserved: 0, unknown: 0 });
+      expect(replies).toMatchObject([{ kind: 'answer', artifactHash: originalHash }]);
+      expect(s.fetch).toHaveBeenCalledTimes(1);
     },
   );
 
@@ -1566,16 +1432,8 @@ describe('bounded AUTO through the real actor and offline SDK', () => {
       const artifactHash = createHash('sha256').update(original).digest('hex');
       expect(turn.responseArtifactHash).toBe(artifactHash);
       const replies = state.messages.filter((m) => m.role === 'assistant');
-      if (binding === 'bound') {
-        expect(state.run).toMatchObject({
-          state: 'PAUSED',
-          reason: 'REASONING_DIALOGUE_REQUEST_IN_TEXT',
-        });
-        expect(replies).toHaveLength(0);
-      } else {
-        expect(state.run?.reason).toBe('DELIVERED');
-        expect(replies).toMatchObject([{ kind: 'answer', artifactHash }]);
-      }
+      expect(state.run?.reason).toBe('DELIVERED');
+      expect(replies).toMatchObject([{ kind: 'answer', artifactHash }]);
     },
   );
 
@@ -1914,8 +1772,8 @@ describe('reasoning subprocess across the real control actor and offline SDK', (
     await s.service.handle('desktop.startUserReasoning', input);
     await s.service.drain();
     let reasoning = await get(s);
-    expect(reasoning.unit.state).toBe('WAITING');
-    expect(reasoning.unit.waitReason).toBe('CHECK');
+    expect(reasoning.unit.state).toBe('RETURNED');
+    expect(reasoning.unit.waitReason).toBeNull();
     expect(reasoning.stages).toHaveLength(2);
     expect(reasoning.unit.checks).toEqual([]);
     expect(reasoning.unit.candidate).not.toBeNull();
@@ -1928,17 +1786,8 @@ describe('reasoning subprocess across the real control actor and offline SDK', (
     expect(after.view.budget.reserved).toBe(0);
     expect(s.fetch).toHaveBeenCalledTimes(3);
     expect(await s.client.list()).toHaveLength(1);
-    reasoning = (await s.service.handle('desktop.checkUserReasoning', {
-      taskId: s.created.task.id,
-      workUnitId: input.workUnitId,
-      expectedRevision: reasoning.unit.revision,
-      expectedEpoch: reasoning.unit.epoch,
-      candidateTurnId: reasoning.unit.candidate!.turnId,
-      candidateArtifactHash: reasoning.unit.candidate!.artifactHash,
-      status: 'PASS',
-      reason: 'A human reviewed the conditional claim; this is not automated proof.',
-    })) as UserReasoningView;
-    expect(reasoning.unit.checks[0]?.assurance).toBe('human-judgment-not-automated-proof');
+    expect(reasoning.unit.checks).toEqual([]);
+    await expect(s.service.handle('desktop.checkUserReasoning', {})).rejects.toThrow();
     expect(reasoning.run?.state).toBe('STOPPED');
     reasoning = (await s.service.handle('desktop.handoffUserReasoning', {
       taskId: s.created.task.id,
@@ -2160,20 +2009,10 @@ describe('reasoning subprocess across the real control actor and offline SDK', (
     }
     await s.service.drain();
     let unit = await get(s);
-    expect(unit.unit.waitReason).toBe('CHECK');
+    expect(unit.unit.state).toBe('RETURNED');
     expect(unit.run?.id).toBe(source.run?.id);
     expect(s.fetch).toHaveBeenCalledTimes(2);
     expect((await s.state()).state.candidate).toBeNull();
-    unit = (await s.service.handle('desktop.checkUserReasoning', {
-      taskId: s.created.task.id,
-      workUnitId: unit.unit.workUnitId,
-      expectedRevision: unit.unit.revision,
-      expectedEpoch: unit.unit.epoch,
-      candidateTurnId: unit.unit.candidate!.turnId,
-      candidateArtifactHash: unit.unit.candidate!.artifactHash,
-      status: 'PASS',
-      reason: 'The user checked the stated conditional scope.',
-    })) as UserReasoningView;
     await s.service.drain();
     expect(s.fetch).toHaveBeenCalledTimes(2);
     unit = (await s.service.handle('desktop.handoffUserReasoning', {
@@ -2208,98 +2047,90 @@ describe('reasoning subprocess across the real control actor and offline SDK', (
 describe('unsupported participation in an ordinary native answer', () => {
   it('delivers the blue-card answer through the manually opened report function', async () => {
     const question = '上次更正后，账面还差多少张？请让两位助手独立核对，再用一句话告诉我结果。';
-    const answer = '青色卡账面还差 12 张。', seats: string[] = [];
+    const answer = '青色卡账面还差 12 张。',
+      seats: string[] = [];
     const s = await setup({
-      mode: 'general', nativeRoot: true, goal: '计划 60 张青色卡，更正后实领 48 张。' + question,
+      mode: 'general',
+      nativeRoot: true,
+      goal: '计划 60 张青色卡，更正后实领 48 张。' + question,
       fetch: async (_url, init) => {
         const body = JSON.parse(String(init?.body));
         const text: string = body.input.at(-1).content;
-        const packet = JSON.parse(text.startsWith('{') ? text : text.slice(text.lastIndexOf('\n\n') + 2));
+        const packet = JSON.parse(
+          text.startsWith('{') ? text : text.slice(text.lastIndexOf('\n\n') + 2),
+        );
         if (packet.userMessage) return response(replayRouting('DIAGNOSE'));
         if (packet.seat) {
           seats.push(packet.seat);
-          return response(replaySpeech(packet,'60 减 48 等于 12。'));
+          return response(replaySpeech(packet, '60 减 48 等于 12。'));
         }
-        const handoff=packet.dialogueReports[0];
-        expect(body.tools.map((t:{name:string})=>t.name)).toContain(NATIVE_REPORT_DELIVERY_FUNCTION);
-        expect(body.tools.map((t:{name:string})=>t.name)).not.toContain(dialogueFunction);
-        const {workUnitId:_work,reportArtifactHash:_hash,...use}=replayUse(handoff);
-        const reportRef=body.instructions.match(/^HORAE_REPORT_RECEIPT_V1 (R-[0-9a-f]{12})$/m)[1];
-        return response('',body.model,[functionItem('manual-blue-card',NATIVE_REPORT_DELIVERY_FUNCTION,
-          {message:answer,dialogueUse:{...use,reportRef}})]);
+        const handoff = packet.dialogueReports[0];
+        expect(body.tools.map((t: { name: string }) => t.name)).toContain(
+          NATIVE_REPORT_DELIVERY_FUNCTION,
+        );
+        expect(body.tools.map((t: { name: string }) => t.name)).not.toContain(dialogueFunction);
+        const { workUnitId: _work, reportArtifactHash: _hash, ...use } = replayUse(handoff);
+        const reportRef = body.instructions.match(/^HORAE_REPORT_RECEIPT_V1 (R-[0-9a-f]{12})$/m)[1];
+        return response('', body.model, [
+          functionItem('manual-blue-card', NATIVE_REPORT_DELIVERY_FUNCTION, {
+            message: answer,
+            dialogueUse: { ...use, reportRef },
+          }),
+        ]);
       },
     });
-    await s.service.handle('desktop.startUserReasoning',{
-      ...(await startInput(s)),question,maxCalls:9,runPolicy:{maxSteps:14},
-      execution:{kind:'BILATERAL_DIALOGUE',maxDiscussionRounds:1},
+    await s.service.handle('desktop.startUserReasoning', {
+      ...(await startInput(s)),
+      question,
+      maxCalls: 9,
+      runPolicy: { maxSteps: 14 },
+      execution: { kind: 'BILATERAL_DIALOGUE', maxDiscussionRounds: 1 },
     });
     await s.service.drain();
-    const unit=await get(s), state=await s.state();
-    expect(seats).toEqual(['A','B','A','B']);
+    const unit = await get(s),
+      state = await s.state();
+    expect(seats).toEqual(['A', 'B', 'A', 'B']);
     expect((await triggers(s)).total).toBe(0);
     expect(unit.deliveredAnswer?.messageId).toBe(state.messages.at(-1)?.id);
     expect(unit.unit.dialogue?.deliveredTurnId).toBe(state.messages.at(-1)?.turnId);
-    expect(state.messages.filter(m=>m.role==='assistant')).toMatchObject([{excerpt:answer}]);
+    expect(state.messages.filter((m) => m.role === 'assistant')).toMatchObject([
+      { excerpt: answer },
+    ]);
     expect(state.run?.reason).toBe('DELIVERED');
   });
-  it.each([false, true])(
-    'gives one correction and settles the retry (repeat %s)',
-    async (repeat) => {
-      const requests: string[] = [];
-      const honest = '我按计划和实领数核对，账面还差 12 张。';
-      const claimed = '经两位助手独立核对，结果一致，均确认还差 12 张。';
+  it.each([
+    '我按计划和实领数核对，账面还差 12 张。',
+    '经两位助手独立核对，结果一致，均确认还差 12 张。',
+  ])(
+    'streams and saves the exact ordinary answer without a correction request: %s',
+    async (text) => {
       const s = await setup({
         nativeRoot: true,
         mode: 'general',
-        goal: '上次更正后，账面还差多少张？请让两位助手独立核对，再用一句话告诉我结果。',
-        fetch: async (_url, init) => {
-          const body = JSON.parse(String(init?.body));
-          requests.push(body.instructions);
-          return response(requests.length === 1 || repeat ? claimed : honest);
-        },
+        goal: '核对后给我一句话。',
+        fetch: async () => response(text),
       });
       await enableNativeDialogue(s);
       const preview = vi.spyOn(AssistantPreview.prototype, 'observe');
       try {
         await startRoot(s, 12);
         await s.service.drain();
-        expect(preview.mock.calls.some(([event]) => event.type === 'finish')).toBe(true);
-        const streamed = preview.mock.calls
-          .flatMap(([event]) => (event.type === 'text' ? [event.delta] : []))
-          .join('');
-        expect(streamed).toBe(repeat ? '' : honest);
+        expect(
+          preview.mock.calls
+            .flatMap(([event]) => (event.type === 'text' ? [event.delta] : []))
+            .join(''),
+        ).toBe(text);
       } finally {
         preview.mockRestore();
       }
-      const state = await s.state(),
-        answers = state.messages.filter((m) => m.role === 'assistant');
-      expect(requests).toHaveLength(2);
-      expect(requests[0]).toContain('本会话尚无已受理的双席讨论');
-      expect(requests[1]).toContain('上次答复声称两位助手已参与');
+      const state = await s.state();
+      expect(s.fetch).toHaveBeenCalledTimes(1);
       expect((await triggers(s)).total).toBe(0);
-      expect(
-        (
-          (await s.service.handle('desktop.listUserReasoning', {
-            taskId: s.created.task.id,
-          })) as UserReasoningList
-        ).total,
-      ).toBe(0);
-      expect(state.view.budget).toMatchObject({ spent: 20, reserved: 0, unknown: 0 });
-      const originalHash = createHash('sha256').update(claimed).digest('hex');
-      expect(readFileSync(join(s.directory, 'artifacts', originalHash), 'utf8')).toBe(claimed);
-      expect(answers.map((m) => m.artifactHash)).not.toContain(originalHash);
-      if (repeat) {
-        expect(state.run).toMatchObject({
-          state: 'PAUSED',
-          reason: 'REASONING_PARTICIPATION_UNCONFIRMED',
-        });
-        expect(answers).toHaveLength(0);
-      } else {
-        expect(state.run?.reason).toBe('DELIVERED');
-        expect(answers).toMatchObject([
-          { kind: 'answer', excerpt: honest, directDialogueReply: true },
-        ]);
-      }
+      expect(state.run?.reason).toBe('DELIVERED');
+      expect(state.messages.filter((m) => m.role === 'assistant')).toMatchObject([
+        { kind: 'answer', excerpt: text },
+      ]);
+      expect(state.view.budget).toMatchObject({ spent: 10, unknown: 0, reserved: 0 });
     },
   );
 });

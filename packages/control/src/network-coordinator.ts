@@ -21,8 +21,10 @@ import { ArtifactStore } from '../../storage/src/index.js';
 import type { WebSearchExecutionPort } from '../../kernel/src/web-search-runner.js';
 import { CredentialVault } from './vault.js';
 import { WebSearchSettingsService } from './web-search-settings.js';
+import { searchExaWeb } from './exa-web-search.js';
 import { McpManagement } from './mcp-management.js';
 import { McpAppHost } from './mcp-app-host.js';
+import { PaperService } from './paper-service.js';
 import { runLifecycleHooks } from './extension-lifecycle.js';
 import { ExtensionToolHost } from './extension-tool-host.js';
 import type { LifecycleEvent } from '../../contracts/src/lifecycle-hooks.js';
@@ -59,9 +61,14 @@ export class NetworkCoordinator {
       'desktop.closeMcpApp',
       'desktop.manageExtensions',
       'desktop.manageSkills',
+      'desktop.agentMd',
+      'desktop.globalMemory',
       'desktop.stageVideo',
       'desktop.stageVideoPart',
       'desktop.changeMcpGrant',
+      'desktop.savePaper',
+      'desktop.checkPaper',
+      'desktop.attachPaperPdf',
     ].includes(method);
   }
 
@@ -71,6 +78,7 @@ export class NetworkCoordinator {
   readonly webSearchSettings: WebSearchSettingsService;
   readonly webSearch: WebSearchExecutionPort;
   readonly mcp: McpManagement;
+  readonly papers: PaperService;
   readonly mcpApps: McpAppHost;
   readonly videos = new VideoUploads();
   get toolPorts() {
@@ -99,10 +107,12 @@ export class NetworkCoordinator {
   ) {
     this.artifacts = new ArtifactStore(dataDir);
     this.webSearchSettings = new WebSearchSettingsService(ports, vault);
-    this.mcp = new McpManagement(ports, vault, new ExtensionToolHost(ports, this.artifacts));
+    this.papers = new PaperService(ports, dataDir, this.artifacts, dependencies);
+    this.mcp = new McpManagement(ports, vault, new ExtensionToolHost(ports, this.artifacts), this.papers);
     this.mcpApps = new McpAppHost(ports, this.mcp, this.artifacts);
     this.webSearch = {
       credential: (reference) => vault.get(reference),
+      searchExa: (input, signal) => searchExaWeb(input, signal, dependencies.webSearchFetch),
       ...(dependencies.webSearchFetch ? { fetch: dependencies.webSearchFetch } : {}),
     };
     this.fetcher = new NetworkFetcher({
@@ -240,6 +250,7 @@ export class NetworkCoordinator {
   stopAdmitting(): void {
     this.stopping = true;
     this.mcp.stopAdmitting();
+    this.papers.stop();
     this.mcpApps.stopAdmitting();
     this.videos.clear();
     for (const job of this.jobs.values()) job.controller.abort();
@@ -247,6 +258,7 @@ export class NetworkCoordinator {
   async drain(): Promise<void> {
     await this.mcpApps.drain();
     await this.mcp.drain();
+    await this.papers.drain();
     while (this.jobs.size) await Promise.allSettled([...this.jobs.values()].map((job) => job.work));
     if (this.stopping) this.artifacts.close();
   }

@@ -292,6 +292,12 @@ test('locks plugin releases and grants reviewed skills explicitly in a live sess
         SkillReply,
         { catalog: unknown }
       >;
+    const builtinNames = (await catalog()).catalog
+      .filter((card) => card.owner === 'BUILTIN')
+      .map((card) => card.name)
+      .sort();
+    expect(builtinNames).toContain('research-evidence-check');
+    expect(builtinNames).toContain('software-fault-verification');
     const activate = async () => {
       const { catalog: cards, activation } = await catalog();
       return api.manageSkills({
@@ -340,7 +346,9 @@ test('locks plugin releases and grants reviewed skills explicitly in a live sess
     expect(
       await api.manageExtensions({ action: 'disable', pluginId, projectId, expectedRevision: 3 }),
     ).toMatchObject({ enabled: false });
-    expect((await catalog()).catalog).toEqual([]);
+    const afterDisabling = (await catalog()).catalog;
+    expect(afterDisabling.filter((card) => card.owner !== 'BUILTIN')).toEqual([]);
+    expect(afterDisabling.map((card) => card.name).sort()).toEqual(builtinNames);
     const propose = async (text: string, expectedBaseHash: string | null) =>
       api.manageSkills({
         action: 'propose',
@@ -3217,7 +3225,9 @@ test('calls a managed stdio MCP tool under a revision-bound session grant', asyn
   };
   try {
     const api = main.client;
-    expect(await api.mcpServers()).toEqual([]);
+    expect((await api.mcpServers()).map(server=>[server.config.id,server.status]).sort()).toEqual([
+      ['arxiv','READY'], ['github','AUTH_REQUIRED'], ['openalex','AUTH_REQUIRED'],
+    ]);
     const saved = await api.saveMcpServer({ expectedRevision: null, config });
     expect(saved).toMatchObject({ revision: 1, status: 'UNVERIFIED', catalog: null });
     expect(saved).not.toHaveProperty('credentialRef');

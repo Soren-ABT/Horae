@@ -9,6 +9,7 @@ import {
   type ToolCard,
 } from '../apps/desktop/src/renderer/features/chat/tool-card.js';
 import { TOOL_LABELS } from '../apps/desktop/src/renderer/features/chat/activity-format.js';
+import { locale, setInterfaceLanguage } from '../apps/desktop/src/renderer/i18n.js';
 
 /**
  * The proposal card and the executed row are two views of one call.
@@ -60,6 +61,17 @@ describe('the shared projection', () => {
 });
 
 describe('projectToolCard', () => {
+  it('shows the requested wait target in the chat instead of an opaque tab ID', () => {
+    const argumentsValue = {
+      command: 'wait',
+      tabId: 'tab-123',
+      condition: { kind: 'element', role: 'button', name: '保存', state: 'enabled' },
+    };
+    expect(projectToolCard({ name: 'browser.control', arguments: argumentsValue })?.target).toBe(
+      '保存',
+    );
+  });
+
   it('summarises an edit batch from its own operations, not from its outcome', () => {
     const card = projectToolCard({
       name: 'workspace.edit',
@@ -76,6 +88,27 @@ describe('projectToolCard', () => {
     expect(card?.target).toBe('new.txt, demo.txt');
     expect(fact(card, '文件')).toBe('new.txt、demo.txt');
     expect(fact(card, '操作')).toBe('新增 1 · 替换 1');
+  });
+
+  it('labels an append as a write and keeps the chunk out of the card', () => {
+    const call = {
+      name: 'workspace.edit',
+      arguments: {
+        expectedRevisionHash: HASH,
+        edits: [{ op: 'append', path: 'draft.tex', expectedHash: HASH, content: 'private chunk' }],
+      },
+    };
+    const card = projectToolCard(call);
+    expect(card).toMatchObject({ kind: 'file-edit', risk: 'WRITE', target: 'draft.tex' });
+    expect(fact(card, '操作')).toBe('追加 1');
+    expect(JSON.stringify(card)).not.toContain('private chunk');
+    const original = locale();
+    try {
+      setInterfaceLanguage('en-US');
+      expect(fact(projectToolCard(call), 'Actions')).toBe('Append 1');
+    } finally {
+      setInterfaceLanguage(original);
+    }
   });
 
   it('lists at most three paths but still says how many there are', () => {

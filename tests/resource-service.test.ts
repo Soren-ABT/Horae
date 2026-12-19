@@ -129,6 +129,39 @@ it('runs API/model/pool/probe/rotation through the actor and formal SDK without 
       }),
     ).rejects.toThrow('API_IDENTITY_CHANGE');
     expect(calls).toHaveLength(2);
+    const legacyApi = {
+      id: 'legacy-openai',
+      label: 'Existing OpenAI-compatible connection',
+      provider: 'openai',
+      endpoint: 'https://compat.example/v1',
+    };
+    await call('saveApiConnection', { ...legacyApi, apiKey: 'existing-compat-key' });
+    const imported = (await call('importModelEntries', {
+      apiConnectionId: legacyApi.id,
+      expectedApiRevision: 1,
+      models: ['my-model'],
+    })) as ModelResourceCatalog;
+    const saved = imported.models.find((entry) => entry.apiConnectionId === legacyApi.id)!;
+    for (const [index, protocol] of ['chat-completions', 'responses'].entries()) {
+      const updated = (await call('saveApiConnection', {
+        ...legacyApi,
+        expectedRevision: index + 1,
+        openaiProtocol: protocol,
+      })) as ModelResourceCatalog;
+      const connection = updated.connections.find((entry) => entry.id === legacyApi.id)!;
+      expect(connection).toMatchObject({ hasCredential: true, credentialGeneration: 1 });
+      expect(connection.backend?.kind).toBe(index === 0 ? 'openai-chat' : undefined);
+      expect(updated.models.find((entry) => entry.id === saved.id)).toEqual(saved);
+      expect(readdirSync(join(dir, '.credentials'))).toHaveLength(2);
+    }
+    await expect(
+      call('saveApiConnection', {
+        ...legacyApi,
+        expectedRevision: 3,
+        endpoint: 'https://different.example/v1',
+        openaiProtocol: 'chat-completions',
+      }),
+    ).rejects.toThrow('API_IDENTITY_CHANGE');
   } finally {
     await service.drain();
     await client.close();

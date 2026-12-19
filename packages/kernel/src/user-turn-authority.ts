@@ -18,8 +18,6 @@ import {
 } from '../../contracts/src/user-task.js';
 import type {
   CollaborationSlot,
-  CollaborationPlan,
-  CollaborationTurn,
 } from '../../contracts/src/collaboration.js';
 import type { KnowledgeBinding } from '../../contracts/src/knowledge.js';
 import { estimateImageTokens } from '../../providers/src/input-meter.js';
@@ -31,6 +29,8 @@ import type { ReasoningAuthority } from './reasoning-state.js';
 import type { ContextManagementAuthority } from './context-management.js';
 import type { NativeSessionAuthority } from './native-session.js';
 import type { UserContextPackage } from './user-context.js';
+import { rootContextBudget } from './context-user-window.js';
+import { mayCarryGlobalMemory } from './global-memory-release.js';
 import { RootTurnContexts, type RootTurnContextData } from './root-turn-context.js';
 import type { PreparedTurnModel } from './scoped-reasoning-turns.js';
 interface UserTurnRecords {
@@ -83,8 +83,6 @@ export interface UserTurnHost {
     | 'independentWork'
   >;
   collaborationSlot(task: Task): CollaborationSlot;
-  collaboration(taskId: string): CollaborationPlan | null;
-  collaborationMarker(task: Task): CollaborationTurn | undefined;
   collaborationBudget(task: Task): number;
   manageContext: ContextManagementAuthority['prepare'];
   knowledgeBindings(taskId: string): KnowledgeBinding[];
@@ -106,6 +104,25 @@ function evidenceFingerprint({ toolResults, workspace, knowledgeGrant }: RootTur
 }
 function fail(code: string, message: string): never {
   throw new HoraeError(code, message);
+}
+
+export function consumeRootRecall(state: UserTaskState) {
+  if (
+    !state.recallMessageIds.length &&
+    !state.recallSources &&
+    !state.recallStages &&
+    !state.recallToolRequestIds &&
+    !state.recallKnowledge &&
+    !state.history
+  )
+    return false;
+  state.recallMessageIds = [];
+  delete state.recallSources;
+  delete state.recallStages;
+  delete state.recallToolRequestIds;
+  delete state.recallKnowledge;
+  delete state.history;
+  return true;
 }
 /** Root turn admission, managed-context yield and identity-preserving synchronous publication. */
 export class UserTurnAuthority {
@@ -275,15 +292,13 @@ export class UserTurnAuthority {
       return stop('TASK_LIMIT');
     const slot = reasoning
         ? this.host.reasonings().slot(reasoning)
-        : this.host.collaborationSlot(task),
-      collaboration = this.host.collaboration(task.id),
-      marker = reasoning ? undefined : this.host.collaborationMarker(task);
+        : this.host.collaborationSlot(task);
     if (
       !reasoning &&
       this.host.view(task.id).budget.available < this.host.collaborationBudget(task)
     )
       return stop(
-        collaboration ? 'COLLABORATION_BUDGET_PROTECTED' : 'BUDGET_EXHAUSTED',
+        'BUDGET_EXHAUSTED',
         'BUDGET_EXHAUSTED',
       );
     const ordinal = state.nextTurnOrdinal,
@@ -297,19 +312,18 @@ export class UserTurnAuthority {
       reasoning,
       ...(ongoing ? { ongoing } : {}),
       autoResponse,
-      marker,
       ordinal,
       turnId,
       turnKey,
     });
     let context: UserContextPackage;
     try {
-      context = this.contexts.compile(data);
+      context = this.contexts.compile(data, rootContextBudget(slot), slot.maxOutputTokens);
     } catch (error) {
       if (error instanceof HoraeError) return stop(error.code);
       throw error;
     }
-    if (!reasoning && !autoResponse && marker?.phase !== 'REVIEW') {
+    if (!reasoning && !autoResponse) {
       const managed = this.host.manageContext(
         task,
         { taskId: task.id, runId: run.id, scopeId: null, scopeEpoch: task.ownerEpoch },
@@ -337,7 +351,6 @@ export class UserTurnAuthority {
       run,
       reasoning,
       autoResponse,
-      marker,
       ordinal,
       turnId,
       turnKey,
@@ -349,8 +362,12 @@ export class UserTurnAuthority {
     const firstInputTurn =
       !reasoning &&
       !autoResponse &&
-      marker?.phase !== 'REVIEW' &&
-      !this.host.turns(task.id).some((turn) => turn.inputVersion === task.inputVersion);
+      !this.host.turns(task.id).some(
+        (turn) =>
+          turn.inputVersion === task.inputVersion &&
+          !(turn.status === 'SUPERSEDED' &&
+            this.host.operation(task.id, turn.operationId).status === 'CANCELLED'),
+      );
     const video = firstInputTurn ? this.contexts.video(task, data.root) : undefined;
     const annotation =
       firstInputTurn && !video ? this.contexts.annotation(task, slot.modelBinding) : null;
@@ -371,7 +388,7 @@ export class UserTurnAuthority {
       priceProfile: slot.priceProfile,
       consumerKey: reasoning
         ? this.host.reasonings().marker(reasoning).workUnitId
-        : (marker?.phase ?? 'root'),
+        : 'root',
     });
     const request = this.artifacts.put(
       canonicalJson({
@@ -401,7 +418,6 @@ export class UserTurnAuthority {
         : {}),
       ...(reasoning ? { reasoning: this.host.reasonings().marker(reasoning) } : {}),
       ...(data.ongoing ? { duringDialogue: data.ongoing.workUnitId } : {}),
-      ...(marker ? { collaboration: marker } : {}),
       id: turnId,
       taskId: task.id,
       runId: run.id,
@@ -448,14 +464,9 @@ export class UserTurnAuthority {
     }
     run.stepsAllocated++;
     state.nextTurnOrdinal++;
-    if (!reasoning) {
-      state.recallMessageIds = [];
-      delete state.recallSources;
-      delete state.recallStages;
-      delete state.recallToolRequestIds;
-      delete state.recallKnowledge;
-      delete state.history;
-    }
+    // A preference change may still invalidate this prepared request. Retain
+    // pending source reads for its replacement until the release transaction.
+    if (!reasoning && !mayCarryGlobalMemory(context.prompt)) consumeRootRecall(state);
     this.records.putRecord('user-run', run.id, run);
     this.records.putRecord('user-state', task.id, state);
     for (const result of toolResults.filter((item) => item.required)) {

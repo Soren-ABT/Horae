@@ -3,11 +3,15 @@ import {
   canonicalJson,
   HoraeError,
   type Operation,
+  type Task,
   type ModelExecutionRecord,
 } from '../../contracts/src/index.js';
+import type { UserRunRecord, UserTaskState } from '../../contracts/src/user-task.js';
 import type { ApiConnectionRecord, CredentialLease } from '../../contracts/src/model-resources.js';
 import type { Store } from '../../storage/src/index.js';
 import type { ModelResourceAuthority } from './model-resources.js';
+import { assertRuntimeAdmission } from './runtime-switch.js';
+import { subagentCurrent } from './subagent-scope.js';
 import { estimateModelInput } from '../../providers/src/input-meter.js';
 interface ReleaseRecord {
   operationId: string;
@@ -16,6 +20,7 @@ interface ReleaseRecord {
   apiConnectionId: string;
   credentialGeneration: number;
   releasedAt: number;
+  retriedAt?: number;
   reservedTokens: number;
   identityHash?: string;
   external?: boolean;
@@ -26,19 +31,26 @@ export function accountCapacity(
   store: Store,
   api: ApiConnectionRecord,
   reservedTokens = 0,
+  retryOperationId?: string,
 ): 'MODEL_ACCOUNT_BUSY' | 'MODEL_ACCOUNT_REQUEST_TOO_LARGE' | null {
   const now = Date.now(),
     releases = store
       .listRecords<ReleaseRecord>('resource-release')
       .filter((r) => r.groupId === api.quotaGroupId);
-  const active = releases.filter((r) =>
-    r.external
-      ? !r.settled
-      : ['DISPATCHED', 'UNKNOWN'].includes(
-          store.getRecord<Operation>('operation', r.operationId)?.status ?? 'UNKNOWN',
-        ),
-  );
-  const recent = releases.filter((r) => r.releasedAt > now - 60000),
+  const active = releases.filter((release) => {
+    if (release.operationId === retryOperationId) return false;
+    if (release.external) return !release.settled;
+    const op = store.getRecord<Operation>('operation', release.operationId);
+    if (!op || op.status === 'DISPATCHED') return true;
+    return (
+      op.status === 'UNKNOWN' &&
+      !store.getRecord<{ requestRejected?: true }>('model-result', release.operationId)
+        ?.requestRejected
+    );
+  });
+  const recent = releases.flatMap((r) =>
+      [r.releasedAt, r.retriedAt].filter((time) => time && time > now - 60000).map(() => r),
+    ),
     cooldown =
       store.getRecord<{ until: number }>('resource-cooldown', api.quotaGroupId)?.until ?? 0;
   if (api.quota.tokensPerMinute && reservedTokens > api.quota.tokensPerMinute)
@@ -127,6 +139,75 @@ export class ResourceQuotaAuthority {
   cooldown(operationId: string) {
     const r = this.store.getRecord<ReleaseRecord>('resource-release', operationId);
     if (r) this.store.putRecord('resource-cooldown', r.groupId, { until: Date.now() + 30000 });
+  }
+  /** The first HTTP exchange was explicitly refused. Revalidate the existing
+   * reservation after the wait and charge the new physical request to RPM/TPM.
+   * Never issue a second logical release or rebind an in-flight credential. */
+  retry(
+    input: { operationId: string; requestArtifactHash: string; revision: number },
+    epoch: number,
+  ) {
+    const { operationId, requestArtifactHash, revision } = input;
+    const op = this.store.getRecord<Operation>('operation', operationId);
+    const model = this.store.getRecord<ModelExecutionRecord>('model-execution', operationId);
+    if (
+      !op ||
+      op.status !== 'DISPATCHED' ||
+      !model ||
+      model.taskId !== op.taskId ||
+      model.requestArtifactHash !== requestArtifactHash
+    )
+      return false;
+    const task = this.store.getRecord<Task>('task', op.taskId);
+    if (
+      !task ||
+      task.revision !== revision ||
+      task.status !== 'RUNNING' ||
+      task.budgetUnit !== 'modelCalls' ||
+      task.budgetLimit - task.spent < op.reserve ||
+      task.inputVersion !== op.inputVersion ||
+      task.contractVersion !== op.contractVersion ||
+      task.authorizationVersion !== op.authorizationVersion ||
+      task.ownerEpoch !== op.ownerEpoch
+    )
+      return false;
+    if (!subagentCurrent(this.store, task.id)) return false;
+    assertRuntimeAdmission(this.store, task.id);
+    const state = this.store.getRecord<UserTaskState>('user-state', op.taskId);
+    if (state) {
+      const run = state.runId && this.store.getRecord<UserRunRecord>('user-run', state.runId);
+      if (
+        !run ||
+        run.taskId !== task.id ||
+        run.state !== 'ACTIVE' ||
+        run.runtimeOwnerEpoch !== epoch ||
+        run.inputVersion !== task.inputVersion ||
+        run.contractVersion !== task.contractVersion ||
+        (run.scheduledDeadline && Date.parse(run.scheduledDeadline.at) <= Date.now())
+      )
+        return false;
+    }
+    const old = this.store.getRecord<ReleaseRecord>('resource-release', operationId);
+    const lease = this.resources.credential(model.config.id, model.config.revision);
+    if (!lease && !old) {
+      const current = this.resources.connection(model.config.id);
+      return !!current && !current.deleted && current.revision === model.config.revision;
+    }
+    if (
+      !lease ||
+      !old ||
+      old.external ||
+      old.taskId !== task.id ||
+      old.retriedAt !== undefined ||
+      lease.apiConnectionId !== old.apiConnectionId ||
+      lease.credentialGeneration !== old.credentialGeneration ||
+      lease.quotaGroupId !== old.groupId
+    )
+      return false;
+    const api = this.resources.api(lease.apiConnectionId);
+    if (!api || accountCapacity(this.store, api, old.reservedTokens, operationId)) return false;
+    this.store.putRecord('resource-release', operationId, { ...old, retriedAt: Date.now() });
+    return true;
   }
   settleExternal(operationId: string, rateLimited: boolean) {
     const r = this.store.getRecord<ReleaseRecord>('resource-release', operationId);

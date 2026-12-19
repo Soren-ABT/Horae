@@ -13,7 +13,9 @@ import {
   DialogueReportContextFieldsSchema,
 } from '../../contracts/src/reasoning-dialogue.js';
 import { ProjectInstructionSchema } from '../../contracts/src/instructions.js';
+import { AgentMdSurfaceSchema } from '../../contracts/src/agent-md.js';
 import { StageHistoryEntrySchema, StageRecallPageSchema } from './stage-recall.js';
+import { ReasoningHistoryWindowSchema } from './reasoning-history-window.js';
 import { CollaborationTurnSchema } from '../../contracts/src/collaboration.js';
 import { z } from 'zod';
 import { GoalContextSchema } from '../../contracts/src/session-goal.js';
@@ -115,6 +117,7 @@ const LocalReasoningStageRecallPageSchema = z.strictObject({
 });
 
 const ReasoningContextSchema = z.strictObject({
+  singlePass: z.literal(true).optional(),
   consumer: ReasoningConsumerSchema.optional(),
   taskId: IdentifierSchema,
   workUnitId: IdentifierSchema,
@@ -122,6 +125,7 @@ const ReasoningContextSchema = z.strictObject({
   origin: z.enum(['MANUAL', 'AUTO']).default('MANUAL'),
   execution: ReasoningExecutionContextSchema.optional(),
   localStageHistory: z.array(LocalReasoningStageHistorySchema).max(32).optional(),
+  localHistoryWindow: ReasoningHistoryWindowSchema.optional(),
   localStageRecallPages: z.array(LocalReasoningStageRecallPageSchema).max(4).optional(),
   sourceRunId: IdentifierSchema,
   question: z.string().min(1).max(8192),
@@ -173,6 +177,7 @@ const ReasoningContextSchema = z.strictObject({
 });
 
 const ReasoningHandoffContextSchema = z.strictObject({
+  singlePassQuestion: z.string().min(1).max(8192).optional(),
   handoffId: IdentifierSchema,
   workUnitId: IdentifierSchema,
   reportArtifactHash: digest,
@@ -212,7 +217,20 @@ export type UserReasoningHandoffContext = z.infer<typeof ReasoningHandoffContext
 
 export type UserReasoningAutoAdvisoryContext = z.infer<typeof ReasoningAutoAdvisoryContextSchema>;
 
+import { GlobalMemoryPacketSchema } from '../../contracts/src/global-memory.js';
+import { FileCheckpointSchema } from './file-checkpoint.js';
 export const SourceSchema = z.strictObject({
+  adaptiveHistory: z.enum(['native', 'text']).optional(),
+  checkDelivery: z.literal(true).optional(),
+  deliveryProgress: FileCheckpointSchema.optional(),
+  toolRecovery: z.enum(['write', 'protocol', 'answer', 'empty']).optional(),
+  deliveryGuide: z
+    .strictObject({
+      outputTokens: z.number().int().positive(),
+      smallerEdits: z.number().int().min(0).max(3),
+    })
+    .optional(),
+  personalMemory: GlobalMemoryPacketSchema.optional(),
   sessionGoal: GoalContextSchema.optional(),
   taskPlan: TaskPlanContextSchema.optional(),
   toolSurface: ToolSurfaceSchema.optional(),
@@ -235,6 +253,9 @@ export const SourceSchema = z.strictObject({
       authorizationVersion: RevisionSchema,
       serverIds: z.array(IdentifierSchema),
       allowedTools: z.array(z.enum(['mcp.catalog', 'mcp.call'])).max(2),
+      paperTools: z
+        .strictObject({ arxiv: z.array(z.string()).max(64), openalex: z.array(z.string()).max(64) })
+        .optional(),
     })
     .optional(),
   delegation: z.strictObject({ authorizationVersion: RevisionSchema }).optional(),
@@ -282,6 +303,7 @@ export const SourceSchema = z.strictObject({
     .optional(),
   reasoningAutoAdvisory: ReasoningAutoAdvisoryContextSchema.optional(),
   projectInstructions: z.array(ProjectInstructionSchema).max(64).optional(),
+  agentMd: AgentMdSurfaceSchema.optional(),
   skillCatalog: ProjectSkillCatalogSchema.optional(),
   skills: SkillSurfaceSchema.optional(),
   collaboration: CollaborationTurnSchema.extend({
@@ -380,6 +402,7 @@ export const SourceSchema = z.strictObject({
       manifestHash: digest,
       baseSnapshotId: IdentifierSchema,
       baseManifestHash: digest,
+      writeScope: z.enum(['PROJECT_DIRECTORY', 'WORKING_COPY']).optional(),
       authorizationVersion: RevisionSchema,
       state: z.enum(['ACTIVE', 'REVOKED']),
       sequence: z.number().int().min(0).max(1000),

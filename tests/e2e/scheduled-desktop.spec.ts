@@ -33,6 +33,7 @@ import type {
 } from '../../packages/contracts/src/scheduled-task.js';
 import type { NavigationProject } from '../../packages/contracts/src/navigation.js';
 import type { UserTaskView } from '../../packages/contracts/src/user-task.js';
+import { nativeToolWireName } from '../../packages/providers/src/native-conversation.js';
 
 const require = createRequire(import.meta.url);
 const historicalTitle = '历史时钟夹具：错过三次与资源拒绝';
@@ -150,17 +151,61 @@ test('native scheduled controls show missed runs accurately and preserve manual 
   let editRevision: string | null = null;
   const approvalTitle = '定时复用审批验收';
   const responseText = '离线定时交付已完成；未运行工具，未取得人工验收。';
+  const searchTitle = '定时搜索验收';
+  const firstText = '先显示收到的内容。';
+  const rest = '后续内容已到齐。';
+  let finishStream!: () => void;
+  const streaming = new Promise<void>((resolve) => {
+    finishStream = resolve;
+  });
+  let offeredTools: string[] = [];
   try {
     kernel = await KernelClient.open(dataDir);
     service = new DesktopService(kernel, dataDir, () => {}, undefined, true, {
-      modelFetch: async () => {
+      modelFetch: async (_url, init) => {
         calls++;
+        const raw = String(init?.body);
+        const searchTurn = raw.includes(searchTitle);
+        if (searchTurn && raw.includes('https://example.org/updates')) {
+          const request = JSON.parse(raw);
+          offeredTools = (request.tools ?? []).map((tool: { name: string }) => tool.name);
+          const encode = (frame: object) =>
+            new TextEncoder().encode('data: ' + JSON.stringify(frame) + '\n\n');
+          return new Response(
+            new ReadableStream({
+              async start(controller) {
+                controller.enqueue(
+                  encode({ type: 'response.output_text.delta', delta: firstText }),
+                );
+                await streaming;
+                controller.enqueue(encode({ type: 'response.output_text.delta', delta: rest }));
+                controller.enqueue(
+                  encode({
+                    type: 'response.completed',
+                    response: {
+                      status: 'completed',
+                      model: 'offline-scheduled',
+                      output: [],
+                      usage: { input_tokens: 4, output_tokens: 2, total_tokens: 6 },
+                    },
+                  }),
+                );
+                controller.close();
+              },
+            }),
+            { headers: { 'content-type': 'text/event-stream' } },
+          );
+        }
         const revision = editRevision;
         editRevision = null;
         const value = {
           version: 1,
-          kind: revision ? 'tool' : 'candidate',
-          message: revision ? '为定时审批验收新增一个文件。' : responseText,
+          kind: revision ? 'tool' : searchTurn ? 'needs_input' : 'candidate',
+          message: revision
+            ? '为定时审批验收新增一个文件。'
+            : searchTurn
+              ? '请补充来源网址。'
+              : responseText,
           frontier: { summary: 'Delivered offline fixture.', nextSteps: [], unresolved: [] },
           ...(revision
             ? {
@@ -406,7 +451,7 @@ test('native scheduled controls show missed runs accurately and preserve manual 
     expect((await readRuns(history.expiredId)).items).toMatchObject([
       { status: 'MISSED', errorCode: 'MISSED_WINDOW', taskId: null },
     ]);
-    await expect(historyRow).toContainText('运行失败：LOCKED_MODEL_UNAVAILABLE');
+    await expect(historyRow).toContainText('任务模型不可用');
     expect((await readSchedule(history.scheduleId)).state).toBe('PAUSED');
     expect((await readRuns(history.scheduleId)).items).toHaveLength(1);
     expect(calls).toBe(0);
@@ -442,7 +487,7 @@ test('native scheduled controls show missed runs accurately and preserve manual 
       '09:00',
     );
     await historicEditor
-      .getByPlaceholder('说明…', { exact: true })
+      .getByRole('textbox', { name: '任务说明', exact: true })
       .fill('更新说明，保留跨夏令时的九点规则');
     await historicEditor.getByRole('button', { name: '保存', exact: true }).click();
     await expect(historicEditor).toHaveCount(0);
@@ -455,7 +500,7 @@ test('native scheduled controls show missed runs accurately and preserve manual 
     await sidebar.getByRole('button', { name: '新建任务', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: '设置定时任务', exact: true });
     const title = '本机离线定时验收';
-    await dialog.getByPlaceholder('说明…', { exact: true }).fill(title);
+    await dialog.getByRole('textbox', { name: '任务说明', exact: true }).fill(title);
     await dialog.getByRole('button', { name: /^高级/ }).click();
     await dialog.getByRole('combobox', { name: /^通知/ }).selectOption('FAILED_ONLY');
     await dialog.getByRole('combobox', { name: /^强度/ }).selectOption('LOW');
@@ -482,7 +527,9 @@ test('native scheduled controls show missed runs accurately and preserve manual 
     };
     await menu('编辑');
     const edit = page.getByRole('dialog', { name: '编辑定时任务', exact: true });
-    await edit.getByPlaceholder('说明…', { exact: true }).fill(title + '：保存修订后的说明。');
+    await edit
+      .getByRole('textbox', { name: '任务说明', exact: true })
+      .fill(title + '：保存修订后的说明。');
     await edit.getByRole('combobox', { name: /^重复/ }).selectOption('weekdays');
     await edit.getByRole('button', { name: '保存', exact: true }).click();
     await expect(edit).toHaveCount(0);
@@ -533,7 +580,7 @@ test('native scheduled controls show missed runs accurately and preserve manual 
     await expiredRow.getByRole('menuitem', { name: '运行历史', exact: true }).click();
     const runHistory = page.getByRole('dialog', { name: '定时运行历史', exact: true });
     const missed = runHistory.getByRole('listitem').filter({ hasText: '错过未运行' });
-    await expect(missed).toContainText('MISSED_WINDOW');
+    await expect(missed).toBeVisible();
     await missed.getByRole('button', { name: '补跑该次预约', exact: true }).click();
     await expect(page.getByRole('region', { name: '应用内通知' })).toContainText('定时任务已完成', {
       timeout: 20_000,
@@ -682,6 +729,76 @@ test('native scheduled controls show missed runs accurately and preserve manual 
     await expandPaused();
     await openApprovalMenu('恢复');
     await expect.poll(async () => (await readSchedule(approvalSchedule.id)).state).toBe('ACTIVE');
+    await seedResourcePool(service, {
+      id: 'scheduled-search-offline',
+      model: 'offline-scheduled',
+      nativeTools: true,
+      maxSteps: 4,
+    });
+    const searchSchedule = (await service.handle('desktop.scheduledTaskCreate', {
+      requestId: randomUUID(),
+      title: searchTitle,
+      instruction: searchTitle,
+      recurrence: { kind: 'daily', time: '09:00' },
+      timeZone: 'UTC',
+      template: {
+        mode: 'general',
+        permissionProfile: 'RESTRICTED',
+        maxStepsPerRun: 4,
+        timeoutMs: 900_000,
+      },
+    })) as ScheduledTaskView;
+    await service.handle('desktop.scheduledTaskRun', {
+      id: searchSchedule.id,
+      requestId: randomUUID(),
+    });
+    await expect
+      .poll(async () => (await readRuns(searchSchedule.id)).items[0])
+      .toMatchObject({ status: 'BLOCKED', errorCode: 'NEEDS_INPUT' });
+    expect(calls).toBe(6);
+    const searchRow = sidebar.locator('.scheduled-task').filter({ hasText: searchTitle });
+    await expect(searchRow).toContainText('需要补充信息');
+    await searchRow.getByRole('button', { name: '补充说明', exact: true }).click();
+    const searchEditor = page.getByRole('dialog', { name: '编辑定时任务', exact: true });
+    await searchEditor
+      .getByLabel('任务说明')
+      .fill(searchTitle + '，来源 https://example.org/updates');
+    await searchEditor.getByRole('button', { name: '高级', exact: true }).click();
+    await expect(searchEditor.getByRole('combobox', { name: '网页搜索', exact: true })).toHaveValue(
+      'public',
+    );
+    await expect(searchEditor.getByLabel('自有 Brave Search 密钥')).toHaveCount(0);
+    await searchEditor.getByRole('button', { name: '保存并恢复', exact: true }).click();
+    await expect(searchEditor).toHaveCount(0);
+    expect(await readSchedule(searchSchedule.id)).toMatchObject({
+      state: 'ACTIVE',
+      instruction: searchTitle + '，来源 https://example.org/updates',
+    });
+    await service.handle('desktop.scheduledTaskRun', {
+      id: searchSchedule.id,
+      requestId: randomUUID(),
+    });
+    await expect
+      .poll(async () => (await readRuns(searchSchedule.id)).items[0], { timeout: 12000 })
+      .toMatchObject({ status: 'RUNNING', taskId: expect.any(String) });
+    const activeSearch = (await readRuns(searchSchedule.id)).items[0]!;
+    expect((await readTask(activeSearch.taskId!)).view.task.allowedCapabilities).toContain(
+      'net.search',
+    );
+    await expect
+      .poll(() => offeredTools, { timeout: 12000 })
+      .toContain(nativeToolWireName('net.search'));
+    expect(offeredTools).not.toContain(nativeToolWireName('net.fetch'));
+    await searchRow.getByRole('button', { name: searchTitle + ' 菜单', exact: true }).click();
+    await searchRow.getByRole('menuitem', { name: '运行历史', exact: true }).click();
+    await runHistory.getByRole('button', { name: '打开会话', exact: true }).click();
+    await expect(page.getByText(firstText, { exact: true })).toBeVisible();
+    await expect(page.getByText(rest, { exact: true })).toHaveCount(0);
+    finishStream();
+    await expect(page.getByText(firstText + rest, { exact: true })).toHaveCount(1);
+    await expect
+      .poll(async () => (await readSchedule(searchSchedule.id)).lastStatus)
+      .toBe('SUCCEEDED');
     const osNotifications = await notifications();
     writeFileSync(
       join(evidence, 'native-scheduled-summary.json'),
@@ -741,6 +858,7 @@ test('native scheduled controls show missed runs accurately and preserve manual 
     }
     throw error;
   } finally {
+    finishStream();
     if (application) {
       const closed = application.waitForEvent('close');
       await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close());

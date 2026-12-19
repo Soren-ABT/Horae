@@ -120,8 +120,6 @@ const defaultAlive = (pid: number): boolean => {
   }
 };
 
-const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-
 export interface StartBackgroundJob {
   taskId: string;
   ownerEpoch: number;
@@ -140,7 +138,10 @@ export interface StartBackgroundJob {
  * reverse order would let a process run with no record at all.
  */
 export class BackgroundJobRunner {
-  private readonly live = new Map<string, JobProcessHandle>();
+  private readonly live = new Map<
+    string,
+    { handle: JobProcessHandle; done: Promise<BackgroundJobRecord> }
+  >();
   private readonly adoptedWatch = new Map<string, NodeJS.Timeout>();
 
   constructor(
@@ -174,20 +175,26 @@ export class BackgroundJobRunner {
     done: Promise<BackgroundJobRecord>;
   } {
     const plan = planHostExec(input.call, input.plan);
-    const { record: admitted, created } = this.authority.registerOnce({
-      taskId: input.taskId,
-      ownerEpoch: input.ownerEpoch,
-      operationId: input.operationId,
-      argv: plan.argv,
-      cwd: plan.cwd,
-      timeoutMs: plan.timeoutMs,
-      maxOutputBytes: plan.maxOutputBytes,
-      at: this.clock(),
-    });
+    const { record: admitted, created } = this.authority.registerOnce(
+      {
+        taskId: input.taskId,
+        ownerEpoch: input.ownerEpoch,
+        operationId: input.operationId,
+        argv: plan.argv,
+        cwd: plan.cwd,
+        timeoutMs: plan.timeoutMs,
+        maxOutputBytes: plan.maxOutputBytes,
+        at: this.clock(),
+      },
+      this.alive,
+    );
     // At-most-once: an existing record may already own an unrecorded process, so
     // only the call that created the record may start one.
     if (!created || admitted.status !== 'RUNNING' || admitted.pid !== null)
-      return { record: admitted, done: Promise.resolve(admitted) };
+      return {
+        record: admitted,
+        done: this.live.get(admitted.id)?.done ?? Promise.resolve(admitted),
+      };
     let logPath: string;
     try {
       logPath = this.authority.prepareLog(admitted.id);
@@ -221,20 +228,32 @@ export class BackgroundJobRunner {
         done: Promise.resolve(this.authority.get(admitted.id)),
       };
     }
-    this.live.set(admitted.id, handle);
     const record =
       handle.pid > 0 ? this.authority.launch(admitted.id, handle.pid, this.clock()) : admitted;
+    const done = this.observe(record, handle);
+    this.live.set(record.id, { handle, done });
+    return { record, done };
+  }
+
+  private observe(
+    admitted: BackgroundJobRecord,
+    handle: JobProcessHandle,
+  ): Promise<BackgroundJobRecord> {
     let truncated = false;
     const timer = setTimeout(() => {
       // The bound is a request to stop, not a settlement: only the close event
       // proves the process ended, so a hung child never becomes COMPLETED here.
-      this.authority.stop(admitted.id, 'JOB_TIMEOUT', this.clock());
-      handle.kill();
-    }, plan.timeoutMs);
+      try {
+        this.authority.stop(admitted.id, 'JOB_TIMEOUT', this.clock());
+        handle.kill();
+      } catch {
+        // A closed owner cannot prove an exit or settle a job.
+      }
+    }, admitted.timeoutMs);
     timer.unref?.();
     const monitor = setInterval(() => {
       try {
-        if (this.authority.logSize(admitted.id) > plan.maxOutputBytes) {
+        if (this.authority.logSize(admitted.id) > admitted.maxOutputBytes) {
           truncated = true;
           clearInterval(monitor);
           this.authority.stop(admitted.id, 'OUTPUT_LIMIT', this.clock());
@@ -245,49 +264,49 @@ export class BackgroundJobRunner {
       }
     }, 250);
     monitor.unref?.();
-    const done = handle.done
-      .then((outcome) => {
+    return handle.done
+      .then(
+        (outcome) => {
+          const current = this.authority.get(admitted.id);
+          // A fast process can exceed the output ceiling and finish between polls.
+          truncated ||= this.authority.logSize(admitted.id) > admitted.maxOutputBytes;
+          const stopRequested = current.status === 'STOPPING';
+          const status = truncated
+            ? 'FAILED'
+            : outcome.error
+              ? 'FAILED'
+              : stopRequested
+                ? 'KILLED'
+                : outcome.exitCode === 0
+                  ? 'COMPLETED'
+                  : 'FAILED';
+          return this.settleQuietly(admitted.id, {
+            status,
+            exitCode: outcome.exitCode,
+            signal: outcome.signal,
+            reason: truncated
+              ? 'OUTPUT_LIMIT'
+              : (outcome.error ?? (stopRequested ? current.stopCause : null)),
+            truncated,
+            durationMs: outcome.durationMs,
+          });
+        },
+        (error: unknown) =>
+          this.authority.orphan(admitted.id, 'RUNNER_FAILED: ' + messageOf(error), this.clock()),
+      )
+      .finally(() => {
         clearInterval(monitor);
         clearTimeout(timer);
         this.live.delete(admitted.id);
-        const current = this.authority.get(admitted.id);
-        const stopRequested = current.status === 'STOPPING';
-        const status = truncated
-          ? 'FAILED'
-          : outcome.error
-            ? 'FAILED'
-            : stopRequested
-              ? 'KILLED'
-              : outcome.exitCode === 0
-                ? 'COMPLETED'
-                : 'FAILED';
-        return this.settleQuietly(admitted.id, {
-          status,
-          exitCode: outcome.exitCode,
-          signal: outcome.signal,
-          reason: truncated
-            ? 'OUTPUT_LIMIT'
-            : (outcome.error ?? (stopRequested ? current.stopCause : null)),
-          truncated,
-          durationMs: outcome.durationMs,
-        });
-      })
-      .catch((error: unknown) =>
-        this.settleQuietly(admitted.id, {
-          status: 'FAILED',
-          reason: 'RUNNER_FAILED: ' + messageOf(error),
-          durationMs: null,
-        }),
-      );
-    return { record, done };
+      });
   }
 
   /**
    * Stop one job.
    *
    * The record moves to STOPPING first; a live child then reports its own exit
-   * and settles exactly once. An adopted job has no child handle, so death is
-   * proved by liveness polling instead of being assumed.
+   * and settles exactly once. A recovered numeric pid alone cannot identify
+   * the same process after restart, so never signal it or assert that it died.
    */
   async stop(
     taskId: string,
@@ -299,23 +318,29 @@ export class BackgroundJobRunner {
       throw new HoraeError('BACKGROUND_JOB_NOT_FOUND', 'Background job belongs to another task');
     if (['COMPLETED', 'FAILED', 'KILLED', 'UNKNOWN'].includes(record.status)) return record;
     const stopping = this.authority.stop(jobId, cause, this.clock());
-    const handle = this.live.get(jobId);
-    if (handle) {
-      handle.kill();
-      await Promise.race([handle.done, delay(KILL_GRACE_MS)]);
+    const live = this.live.get(jobId);
+    if (live) {
+      live.handle.kill();
+      let timer: NodeJS.Timeout | undefined;
+      try {
+        await Promise.race([
+          live.done,
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, KILL_GRACE_MS);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
       return this.authority.get(jobId);
     }
-    if (stopping.pid !== null) {
-      killJobTree(stopping.pid);
-      const dead = await this.waitForDeath(stopping.pid, KILL_GRACE_MS);
-      if (dead)
-        return this.settleQuietly(jobId, {
-          status: 'KILLED',
-          reason: cause,
-          durationMs: null,
-        });
-    }
-    return this.authority.get(jobId);
+    clearInterval(this.adoptedWatch.get(jobId));
+    this.adoptedWatch.delete(jobId);
+    return this.authority.orphan(
+      jobId,
+      stopping.pid === null ? 'NO_PROCESS_IDENTITY' : 'PROCESS_IDENTITY_UNVERIFIED',
+      this.clock(),
+    );
   }
 
   /**
@@ -326,18 +351,29 @@ export class BackgroundJobRunner {
    * (no settlement) rather than a fabricated success.
    */
   reconcile(): { adopted: BackgroundJobRecord[]; orphaned: BackgroundJobRecord[] } {
-    const result = this.authority.reconcile({ alive: this.alive });
+    const result = this.authority.reconcile({
+      alive: this.alive,
+      owned: (id) => this.live.has(id),
+    });
     for (const record of result.adopted) {
       if (record.pid === null || this.adoptedWatch.has(record.id)) continue;
       const timer = setInterval(() => {
-        if (this.alive(record.pid!)) return;
+        try {
+          if (this.alive(record.pid!)) {
+            const expired =
+              Date.parse(this.clock()) - Date.parse(record.startedAt) >= record.timeoutMs;
+            const exceeded = this.authority.logSize(record.id) > record.maxOutputBytes;
+            if (!expired && !exceeded) return;
+            this.authority.stop(record.id, exceeded ? 'OUTPUT_LIMIT' : 'JOB_TIMEOUT', this.clock());
+            this.authority.orphan(record.id, 'PROCESS_IDENTITY_UNVERIFIED', this.clock());
+          } else {
+            this.authority.orphan(record.id, 'ADOPTED_EXIT_UNOBSERVED', this.clock());
+          }
+        } catch {
+          /* an unavailable owner cannot verify the process */
+        }
         clearInterval(timer);
         this.adoptedWatch.delete(record.id);
-        try {
-          this.authority.orphan(record.id, 'ADOPTED_EXIT_UNOBSERVED', this.clock());
-        } catch {
-          /* another path already settled or orphaned it */
-        }
       }, this.pollMs);
       timer.unref?.();
       this.adoptedWatch.set(record.id, timer);
@@ -360,15 +396,6 @@ export class BackgroundJobRunner {
       // another observer may already have settled it. Both are final facts.
       return this.authority.get(id);
     }
-  }
-
-  private async waitForDeath(pid: number, timeoutMs: number): Promise<boolean> {
-    const started = Date.now();
-    while (Date.now() - started < timeoutMs) {
-      if (!this.alive(pid)) return true;
-      await delay(50);
-    }
-    return !this.alive(pid);
   }
 }
 

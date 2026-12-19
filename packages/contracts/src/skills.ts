@@ -8,7 +8,7 @@ export const SkillCardSchema = z.strictObject({
   name: SkillNameSchema,
   description: z.string().min(1).max(256),
   version: z.string().min(1).max(48),
-  owner: z.enum(['USER', 'PROJECT', 'PLUGIN']),
+  owner: z.enum(['USER', 'PROJECT', 'PLUGIN', 'BUILTIN']),
   locator: z.string().min(1).max(1024),
   sourceHash: Hash,
   contentHash: Hash,
@@ -58,6 +58,7 @@ export type SkillSurface = z.infer<typeof SkillSurfaceSchema>;
 
 const scope = { taskId: Id, path: ProjectPathSchema.nullable().default(null) };
 export const SkillCommandSchema = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('resources'), ...scope, name: SkillNameSchema, paths: z.array(z.string().min(1).max(256)).min(1).max(12) }),
   z.strictObject({ action: z.literal('catalog'), ...scope }),
   z.strictObject({ action: z.literal('profile') }),
   z.strictObject({
@@ -92,6 +93,7 @@ export interface SkillCandidateDetail {
   source: { hash: string; content: string };
 }
 export type SkillReply =
+  | { files: {path:string;content:string}[] }
   | SkillCard[]
   | SkillCandidate[]
   | SkillCandidate

@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import type { Dispatch, SetStateAction } from 'react';
 import type { UserResearchSourcesPage } from '../../../../packages/contracts/src/research-source-query.js';
 import { PanelReadOwner } from './panel-read-owner.js';
@@ -69,7 +70,7 @@ export function createResearchSourceReader(ports: Ports) {
             ...(cursor ? { cursor } : {}),
           });
           if (cursor && page.catalogHash !== previous?.catalogHash)
-            throw new Error('读取来源列表已变化，请重新载入。');
+            throw new Error(t('读取来源列表已变化，请重新载入。'));
           return { key, version, cursor, ok: true as const, page };
         } catch (error) {
           return { key, version, cursor, ok: false as const, error };

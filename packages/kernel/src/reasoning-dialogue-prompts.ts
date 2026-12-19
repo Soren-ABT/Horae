@@ -77,14 +77,7 @@ export const REPORT_OUTPUT_RETRY_GUIDANCE =
 export const DIALOGUE_USE_INSTRUCTIONS =
   '最终 candidate 同时填 dialogueUse:{workUnitId,reportArtifactHash,decision:"USED"|"QUALIFIED"|"SET_ASIDE",refs:[],reason:"采用、限定或搁置的依据"}。';
 export const DIALOGUE_PARENT_INSTRUCTIONS =
-  '报告为 LIMITED 且没有 stage 或 page.stageIndex 时，采用其中的发现必须填 QUALIFIED，在用户可见的答复中分清已核对与仍未核对的部分；完全搁置时填 SET_ASIDE。\n' +
-  '报告出现 unreviewedInputs 时按 supplementIndex 找到用户补充原话；长文按 page.supplementIndex 的 start 偏移回读。双方未能复核新前提。请直接回应用户的补充并说明核查界限，dialogueUse 填 QUALIFIED 或 SET_ASIDE、refs:[] 和列齐原件 id 的 unreviewedInputIds。\n' +
-  '逐项保留 DEFERRED 的缺项和影响。接回 ACTION 时在 stageUse.deferredRequirements 中列齐带 reason 的暂缓项编号，如 ["q2"]。仅说明未决项可用 UNRESOLVED 引用其编号，即使该项没有观点 ref。\n' +
-  '已复算或对照原文的交付项如果带 resultRef，按对应 finding.result 的数值和单位写入正式答复，并在 stageUse.valueMentions 列 {requirement:"q1",excerpt:"正式答复中含该数值和单位的原句或表格片段"}。\n' +
-  '报告有 stage 时，请按原授权接回阶段成果：准确给出 proposal.nextStep 和 use，保留双方影响行动或限制结论的理由，包括 pendingReservations。用户仅要求评价时交付评价；请用户运行的实验由用户运行。采纳时 dialogueUse 还须填 stageUse:{offerTurnId,scope:"ACTION"|"CONCLUSION"|"UNRESOLVED",reservationRefs:[]}，引用同一提案及上述限制的完整 ref。ACTION 表示使用经核查的下一步或评价，refs 列齐 proposal.items 的全部 ref。READY 时才可接回完整交付；长报告有 page.stageIndex 时，按其原件偏移回读所需段落。仅 DECISION 的 APPLY 可填 CONCLUSION，并引用覆盖全部必答项的 accepted，有 LIMITS_CONCLUSION 时填 QUALIFIED；评价、路线比较和实验设计都用 ACTION。CONDITIONAL 仅限 QUALIFIED 的有条件行动或未决说明。UNCONFIRMED 仅可 QUALIFIED 引用确切未决项并保留该项的所有关键限制；完全搁置用 SET_ASIDE，省略 stageUse。' +
-  '请按报告中的原题、用户最新更正和授权，直接给出用户要的答复。保留可行路线、条件和关键分歧。新版报告的 accepted 是可交付的观点 ref。v3 的 replies.checks 记录了对方核查用的具体情形、观察和适用范围。回答时保留这些条件，LIMITED 须说明缺项。若 limitReason 为 ROUND_LIMIT，明确指出轮数用尽时仍待回应的分歧和核查。' +
-  DIALOGUE_USE_INSTRUCTIONS +
-  '使用报告时 refs 须覆盖各必答项及保留的不同路线。若附有 page，当前报告为节选。需要精确条件或其他路线时，用 progress 的 readDialogueReport:{workUnitId,reportArtifactHash,offset} 读取原件，offset 从 page.nextOffset 继续。旧报告依据末轮 agreedRefs 与 decisions。需要查证可先推进，在形成最终答复时交代采用情况。仅执行已授权动作。';
+  'dialogueReports 提供本轮讨论的结果与未决问题。结合用户最近的补充，直接用用户要求的格式回答。若某项结论只在特定假设下成立，说明这些假设。需要更多原文时可用 readDialogueReport 按页读取。报告引用可选。';
 
 export function discussionInstructions(exchange: boolean) {
   return exchange

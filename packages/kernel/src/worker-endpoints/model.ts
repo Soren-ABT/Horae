@@ -1,13 +1,31 @@
-import { completedNativeItems } from '../../../providers/src/native-conversation.js';
+import {
+  completedNativeItems,
+  NativeCompletionError,
+  type NativeCompletion,
+} from '../../../providers/src/native-conversation.js';
 import { advertisedToolsInPrompt, nativeToolProposal } from '../native-session.js';
-import { advertisedNativeControls } from '../native-tool-proposal.js';
+import { recordNativeCalls } from '../native-call-plan.js';
+import {
+  advertisedNativeControls,
+  bindNativeCallGrants,
+  missingNativeCall,
+} from '../native-tool-proposal.js';
+import { hasNativeDialogueFunction } from '../native-dialogue-control.js';
 import { nativeTextCandidate } from '../native-text-candidate.js';
+import {
+  absentChatCall,
+  containsCallOrRefusal,
+  interruptedNativeWrite,
+} from '../native-write-interruption.js';
+import { closedTextEdit } from '../tool-recovery.js';
+import { settledReasoningSummaryDetails } from '../../../providers/src/public-reasoning-summary.js';
 import { randomUUID } from 'node:crypto';
 import { ArtifactStore, StreamSpool } from '../../../storage/src/index.js';
 import { Engine } from '../engine.js';
 import { MODEL_REASONING_CRITERION, reasoningCertificatePrompt } from '../model-contract.js';
 import { ConnectionRecordSchema } from '../../../contracts/src/connections.js';
 import {
+  type ModelExecutionRecord,
   IdentifierSchema,
   HoraeError,
   ModelResultSchema,
@@ -19,12 +37,20 @@ import {
   type ModelTaskPlan,
   type ModelTaskPlanRecord,
 } from '../../../contracts/src/model-task-plan.js';
-import { collectModelEvidence, MODEL_STREAM_LIMITS } from '../../../providers/src/evidence.js';
+import {
+  collectModelEvidence,
+  MODEL_STREAM_LIMITS,
+  type ModelEvidence,
+} from '../../../providers/src/evidence.js';
 import {
   ModelStreamTimingRecordSchema,
   type ModelStreamTiming,
 } from '../../../contracts/src/session-timing.js';
+import { AnswerTextStream } from '../../../contracts/src/answer-text-stream.js';
+import { allowsAssistantPreview } from '../../../contracts/src/assistant-preview.js';
+import type { UserTurnRecord } from '../../../contracts/src/user-task-records.js';
 import { responseScopeMatches } from '../../../providers/src/response-scope.js';
+import { ModelFailureSchema, type ModelFailure } from '../../../contracts/src/model-execution.js';
 import {
   createPriceProfile,
   estimateReservation,
@@ -54,8 +80,176 @@ export interface ModelRequestsPorts {
   >;
 }
 
+/** Replay only existing sealed receipts. A missing journal leaves its operation unresolved. */
+export async function recoverChatRequestFailures(
+  store: Store,
+  settle: (payload: unknown) => unknown,
+) {
+  const rows = store.db
+    .prepare<
+      [],
+      { taskId: string; operationId: string; streamArtifactHash: string; ownerEpoch: number }
+    >(
+      `
+    SELECT json_extract(r.json,'$.taskId') taskId,r.id operationId,json_extract(t.json,'$.ownerEpoch') ownerEpoch,
+      json_extract(r.json,'$.streamArtifactHash') streamArtifactHash
+    FROM records r JOIN records op ON op.kind='operation' AND op.id=r.id
+    JOIN records root ON root.kind='user-root' AND root.id=json_extract(r.json,'$.taskId')
+    JOIN records t ON t.kind='task' AND t.id=root.id
+    WHERE r.kind='model-result' AND json_extract(op.json,'$.status')='UNKNOWN'
+      AND json_extract(r.json,'$.terminal')=0 AND json_extract(r.json,'$.hasErrors')=1
+      AND json_extract(r.json,'$.failure') IS NULL
+      AND json_extract(r.json,'$.timing.providerFirstEventAt') IS NULL
+  `,
+    )
+    .all();
+  for (const row of rows) {
+    try {
+      await settle({ ...row, id: randomUUID() });
+    } catch {
+      // An absent or unverifiable legacy recording cannot release an unknown reservation.
+    }
+    await new Promise<void>((done) => setImmediate(done));
+  }
+}
+
+function streamBilling(
+  execution: ModelExecutionRecord,
+  evidence: ModelEvidence,
+  events: unknown[],
+  terminal: boolean,
+  requestRejected: boolean,
+): BillingResult {
+  const { provider, model, adapterProfile } = execution.binding;
+  const profile = createPriceProfile(execution.priceProfile);
+  if (terminal) {
+    const reason = !evidence.responseShapeSupported
+      ? 'UNSUPPORTED_DIMENSION'
+      : !responseScopeMatches(provider, model, events, profile.unit, adapterProfile)
+        ? 'PROFILE_MISMATCH'
+        : null;
+    if (reason)
+      return {
+        status: 'UNKNOWN',
+        costMicroUsd: null,
+        reason,
+        profileHash: execution.priceProfileHash,
+      };
+  }
+  return settleUsage(profile, {
+    provider,
+    model,
+    requestShape: adapterProfile,
+    // A pre-stream refusal uses one request allowance. External monetary charges require usage evidence.
+    terminal: terminal || (requestRejected && profile.unit === 'modelCalls'),
+    nativeUsage: evidence.nativeUsage,
+  });
+}
+
+function turnPresentation(
+  execution: ModelExecutionRecord,
+  turn: UserTurnRecord | undefined | null,
+  evidence: ModelEvidence,
+  events: unknown[],
+  interrupted: boolean,
+  toolProtocolError: boolean,
+): ReturnType<typeof settledReasoningSummaryDetails> & { partial?: string } {
+  if (!turn || !allowsAssistantPreview(turn)) return {};
+  if (interrupted) {
+    const partial = new AnswerTextStream(
+      hasNativeDialogueFunction(execution.request.native),
+      !!execution.request.native,
+    ).push(evidence.candidateText);
+    return { partial };
+  }
+  if (
+    toolProtocolError ||
+    execution.binding.provider !== 'openai' ||
+    (evidence.reason !== 'complete' && evidence.reason !== 'tool_calls')
+  )
+    return {};
+  return settledReasoningSummaryDetails(events);
+}
+
+function streamBinding(operationId: string, taskId: string, execution: ModelExecutionRecord) {
+  return canonicalJson({
+    type: 'model-request',
+    version: 1,
+    operationId,
+    taskId,
+    requestArtifactHash: execution.requestArtifactHash,
+    priceProfileHash: execution.priceProfileHash,
+  });
+}
+
+function interruptedOutput(
+  execution: ModelExecutionRecord,
+  evidence: ModelEvidence,
+  events: unknown[],
+  intact: boolean,
+  partial?: string,
+) {
+  if (!intact) return {};
+  if (evidence.contextWindowExceeded) return { contextWindowExceeded: true as const };
+  if (evidence.reason !== 'truncated') return {};
+  if (interruptedNativeWrite(execution.request.native, events))
+    return { nativeWriteTruncated: true as const };
+  if (evidence.hasToolCalls || containsCallOrRefusal(events)) return {};
+  if (!execution.request.native && closedTextEdit(evidence.candidateText))
+    return { textWriteTruncated: true as const };
+  if (partial === evidence.candidateText && partial.trim().length >= 32)
+    return { answerInterrupted: true as const };
+  return {};
+}
+
+function currentNativeProposal(
+  completion: NativeCompletion,
+  request: ModelExecutionRecord['request'],
+  reason: string,
+) {
+  return nativeToolProposal(completion, request.prompt, reason === 'continuation', [
+    ...advertisedToolsInPrompt(request.prompt),
+    ...advertisedNativeControls(request.native),
+  ]);
+}
+
+function readNativeCompletion(
+  execution: ModelExecutionRecord,
+  evidence: ModelEvidence,
+  events: unknown[],
+  terminal: boolean,
+  hasErrors: boolean,
+) {
+  let nativeCompletion: NativeCompletion | null = null;
+  let toolProtocolError =
+    terminal &&
+    (evidence.toolProtocolError === true ||
+      (!hasErrors && evidence.reason === 'tool_calls' && !execution.request.native));
+  if (
+    execution.request.native &&
+    terminal &&
+    !hasErrors &&
+    ['complete', 'tool_calls', 'continuation'].includes(evidence.reason)
+  ) {
+    try {
+      nativeCompletion = bindNativeCallGrants(
+        completedNativeItems(execution.binding.provider, events),
+        execution.request,
+      );
+      toolProtocolError ||= missingNativeCall(
+        nativeCompletion,
+        evidence.reason,
+        evidence.candidateText,
+      );
+    } catch (error) {
+      if (!(error instanceof NativeCompletionError)) throw error;
+      toolProtocolError = true;
+    }
+  }
+  return { nativeCompletion, toolProtocolError };
+}
+
 async function handleModelResult(ports: ModelRequestsPorts, payload?: unknown): Promise<unknown> {
-  let result: unknown;
   canonicalJson(payload);
   const input = ModelResultSchema.parse(payload);
   const execution = ports.engine.modelGet({
@@ -65,7 +259,8 @@ async function handleModelResult(ports: ModelRequestsPorts, payload?: unknown): 
   if (!execution) throw new Error('MODEL_OPERATION_NOT_FOUND');
   const events: unknown[] = [];
   let timing: ModelStreamTiming | undefined;
-  let paymentRequired = false;
+  let failure: ModelFailure | undefined;
+  let sawProviderOutput = false;
   const { value: evidence, manifest } = await StreamSpool.consume(
     ports.dataDir,
     input.operationId,
@@ -74,24 +269,17 @@ async function handleModelResult(ports: ModelRequestsPorts, payload?: unknown): 
       if (
         first.done ||
         canonicalJson(first.value.event) !==
-          canonicalJson({
-            type: 'model-request',
-            version: 1,
-            operationId: input.operationId,
-            taskId: input.taskId,
-            requestArtifactHash: execution.requestArtifactHash,
-            priceProfileHash: execution.priceProfileHash,
-          })
+          streamBinding(input.operationId, input.taskId, execution)
       )
         throw new Error('MODEL_STREAM_BINDING_MISMATCH');
       function* providerFrames() {
         for (const { event } of entries) {
           if (event && typeof event === 'object' && !Array.isArray(event)) {
+            if (['native', 'text', 'usage', 'tool'].includes(String(event.type)))
+              sawProviderOutput = true;
             if (event.type === 'native') events.push(event);
-            else if (event.type === 'error') {
-              const detail = event.error;
-              if (detail && typeof detail === 'object' && !Array.isArray(detail))
-                paymentRequired ||= detail.status === 402 && detail.code === 'INVALID_REQUEST';
+            else if (event.type === 'error' && !failure) {
+              failure = ModelFailureSchema.safeParse(event.error).data;
             } else if (event.type === 'model-timing') {
               const parsed = ModelStreamTimingRecordSchema.safeParse(event);
               if (parsed.success) timing = parsed.data.timing;
@@ -104,6 +292,7 @@ async function handleModelResult(ports: ModelRequestsPorts, payload?: unknown): 
         execution.binding.provider,
         providerFrames(),
         execution.binding.adapterProfile,
+        !!execution.turnId,
       );
     },
     { artifactHash: input.streamArtifactHash, ceiling: MODEL_STREAM_LIMITS },
@@ -111,82 +300,100 @@ async function handleModelResult(ports: ModelRequestsPorts, payload?: unknown): 
   const terminal =
     evidence.terminal && (!manifest.recovery || manifest.recovery.sourceIntegrity === 'valid');
   const hasErrors = manifest.state !== 'completed' || evidence.hasErrors;
-  const billing: BillingResult =
-    terminal && !evidence.responseShapeSupported
-      ? {
-          status: 'UNKNOWN',
-          costMicroUsd: null,
-          reason: 'UNSUPPORTED_DIMENSION',
-          profileHash: execution.priceProfileHash,
-        }
-      : terminal &&
-          !responseScopeMatches(
-            execution.binding.provider,
-            execution.binding.model,
-            events,
-            createPriceProfile(execution.priceProfile).unit,
-            execution.binding.adapterProfile,
-          )
-        ? {
-            status: 'UNKNOWN',
-            costMicroUsd: null,
-            reason: 'PROFILE_MISMATCH',
-            profileHash: execution.priceProfileHash,
-          }
-        : settleUsage(execution.priceProfile, {
-            provider: execution.binding.provider,
-            model: execution.binding.model,
-            requestShape: execution.binding.adapterProfile,
-            terminal,
-            nativeUsage: evidence.nativeUsage,
-          });
-  const nativeCompletion =
-    execution.request.native &&
-    terminal &&
-    !hasErrors &&
-    ['complete', 'tool_calls', 'continuation'].includes(evidence.reason)
-      ? completedNativeItems(execution.binding.provider, events)
+  const requestRejected =
+    !terminal &&
+    hasErrors &&
+    !sawProviderOutput &&
+    manifest.state === 'completed' &&
+    !manifest.recovery &&
+    [400, 401, 402, 403, 404, 413, 415, 422, 429].includes(failure?.status ?? 0);
+  const billing = streamBilling(execution, evidence, events, terminal, requestRejected);
+  const { nativeCompletion, toolProtocolError } = readNativeCompletion(
+    execution,
+    evidence,
+    events,
+    terminal,
+    hasErrors,
+  );
+  const intact = terminal && !hasErrors && !toolProtocolError && !manifest.recovery;
+  const emptyReply =
+    !!execution.turnId &&
+    intact &&
+    !failure &&
+    !evidence.hasToolCalls &&
+    !evidence.contextWindowExceeded &&
+    !nativeCompletion?.calls.length &&
+    ['complete', 'truncated'].includes(evidence.reason) &&
+    !evidence.candidateText.trim() &&
+    !containsCallOrRefusal(events);
+  const nativeProposal =
+    nativeCompletion && !toolProtocolError
+      ? currentNativeProposal(nativeCompletion, execution.request, evidence.reason)
       : null;
-  const nativeProposal = nativeCompletion
-    ? nativeToolProposal(
-        nativeCompletion,
-        execution.request.prompt,
-        evidence.reason === 'continuation',
-        [
-          ...advertisedToolsInPrompt(execution.request.prompt),
-          ...advertisedNativeControls(execution.request.native),
-        ],
-      )
-    : null;
-  const nativeArtifact = nativeCompletion
-    ? ports.artifacts.put(canonicalJson(nativeCompletion))
-    : null;
-  const candidateJson = nativeProposal
-    ? null
-    : nativeTextCandidate(execution.request, evidence.candidateJson);
+  const nativeArtifact =
+    nativeCompletion && !emptyReply
+      ? ports.artifacts.put(
+          canonicalJson(
+            recordNativeCalls(
+              nativeCompletion,
+              nativeProposal,
+              execution.operationId,
+              advertisedToolsInPrompt(execution.request.prompt),
+            ),
+          ),
+        )
+      : null;
+  const candidateJson =
+    nativeProposal || !terminal || hasErrors || toolProtocolError || evidence.reason !== 'complete'
+      ? null
+      : nativeTextCandidate(execution.request, evidence.candidateJson, evidence.candidateText);
   const candidate = nativeProposal
     ? ports.artifacts.put(canonicalJson(nativeProposal))
     : terminal && !hasErrors && candidateJson !== null
       ? ports.artifacts.put(candidateJson)
       : undefined;
   const response =
-    terminal && !hasErrors && evidence.candidateText
+    terminal && !hasErrors && !emptyReply && evidence.candidateText
       ? ports.artifacts.put(evidence.candidateText)
       : undefined;
-  result = ports.engine.modelResult(input, {
+  const turn = execution.turnId
+    ? ports.store.getRecord<UserTurnRecord>('user-turn', execution.turnId)
+    : null;
+  const interrupted = !terminal || hasErrors || evidence.reason === 'truncated';
+  const { partial, ...summary } = turnPresentation(
+    execution,
+    turn,
+    evidence,
+    events,
+    interrupted,
+    toolProtocolError,
+  );
+  return ports.engine.modelResult(input, {
+    ...(emptyReply ? { emptyReply: true as const } : summary),
+    ...(toolProtocolError &&
+      (nativeCompletion?.calls.length === 0 ||
+        (!evidence.hasToolCalls && absentChatCall(events))) &&
+      !hasErrors &&
+      !manifest.recovery && { nativeToolAbsent: true as const }),
+    ...interruptedOutput(execution, evidence, events, intact, partial),
+    ...(partial?.trim() ? { partialResponseArtifactHash: ports.artifacts.put(partial).hash } : {}),
     ...(nativeArtifact ? { nativeCompletionHash: nativeArtifact.hash } : {}),
     nativeUsage: evidence.nativeUsage,
     reason: evidence.reason,
-    ...(paymentRequired && !terminal && hasErrors ? { paymentRequired: true as const } : {}),
+    ...(failure && hasErrors ? { failure } : {}),
+    ...(requestRejected ? { requestRejected: true as const } : {}),
+    ...(failure?.status === 402 && !terminal && hasErrors
+      ? { paymentRequired: true as const }
+      : {}),
     terminal,
-    hasErrors,
+    hasErrors: hasErrors || toolProtocolError || emptyReply,
+    ...(toolProtocolError && { toolProtocolError: true as const }),
     billing,
     streamArtifactHash: input.streamArtifactHash,
     ...(timing ? { timing } : {}),
     ...(candidate ? { candidateArtifactHash: candidate.hash } : {}),
     ...(response ? { responseArtifactHash: response.hash } : {}),
   });
-  return result;
 }
 
 async function handleModelCreate(

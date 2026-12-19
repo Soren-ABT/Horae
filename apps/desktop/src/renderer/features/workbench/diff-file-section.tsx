@@ -1,3 +1,4 @@
+import { t, useInterfaceLanguage } from '../../i18n.js';
 import { Fragment, memo, useEffect, useMemo, useState } from 'react';
 import type { ChangeFile, ChangeSetView } from '../../../../../../packages/contracts/src/review.js';
 import type { DiffRow, LineDiff } from '../../document-diff.js';
@@ -23,6 +24,7 @@ export const DiffFileSection = memo(function DiffFileSection({
   onToggle: (path: string) => void;
   onOpenFile: (tab: WorkspaceFileTab) => void;
 }) {
+  useInterfaceLanguage();
   const [result, setResult] = useState<LineDiff | null>(null);
   const [error, setError] = useState('');
   const { taskId, revisionHash, parentRevisionHash } = revision;
@@ -39,7 +41,7 @@ export const DiffFileSection = memo(function DiffFileSection({
       })
       .catch((failure: unknown) => {
         if (!request.signal.aborted)
-          setError(failure instanceof Error ? failure.message : '无法读取差异');
+          setError(failure instanceof Error ? failure.message : t('无法读取差异'));
       });
     return () => request.abort();
   }, [expanded, near, result, error, file.path, revisionHash, parentRevisionHash, taskId]);
@@ -51,7 +53,7 @@ export const DiffFileSection = memo(function DiffFileSection({
           type="button"
           className="bench-file-disclosure"
           aria-expanded={expanded}
-          aria-label={(expanded ? '折叠 ' : '展开 ') + file.path}
+          aria-label={(expanded ? t('折叠') + ' ' : t('展开') + ' ') + file.path}
           title={file.path}
           onClick={() => onToggle(file.path)}
         >
@@ -69,8 +71,8 @@ export const DiffFileSection = memo(function DiffFileSection({
         <button
           type="button"
           className="bench-tool"
-          aria-label={'在标签页打开 ' + file.path}
-          title="在标签页打开"
+          aria-label={t('在标签页打开') + ' ' + file.path}
+          title={t('在标签页打开')}
           onClick={() => onOpenFile(fileTabForChange(file.path, revision))}
         >
           <Icon name="external" size={15} />
@@ -81,14 +83,14 @@ export const DiffFileSection = memo(function DiffFileSection({
           <p className="bench-note" role="alert">
             {error}
             <button type="button" onClick={() => setError('')}>
-              重新读取
+              {t('重新读取')}
             </button>
           </p>
         ) : result?.status === 'ready' ? (
           <DiffContent rows={result.rows} path={file.path} />
         ) : (
           <p className="bench-note">
-            {result ? '差异超出逐行比较范围，可在文件标签中查看内容。' : '正在读取差异…'}
+            {result ? t('差异超出逐行比较范围，可在文件标签中查看内容。') : t('正在读取差异…')}
           </p>
         ))}
     </article>
@@ -98,7 +100,7 @@ export const DiffFileSection = memo(function DiffFileSection({
 function DiffContent({ rows, path }: { rows: DiffRow[]; path: string }) {
   const pieces = useMemo(() => diffContextPieces(rows), [rows]);
   const [open, setOpen] = useState(new Set<number>());
-  if (!rows.length) return <p className="bench-note">文件内容为空</p>;
+  if (!rows.length) return <p className="bench-note">{t('文件内容为空')}</p>;
   return (
     <div className="bench-diff-content">
       {pieces.map((piece) => {
@@ -120,7 +122,7 @@ function DiffContent({ rows, path }: { rows: DiffRow[]; path: string }) {
                 }
               >
                 <Icon name={expanded ? 'fold' : 'unfold'} size={14} />
-                {piece.end - piece.start} 行未修改
+                {piece.end - piece.start} {t('行未修改')}
               </button>
             )}
             {(!folded || expanded) && (

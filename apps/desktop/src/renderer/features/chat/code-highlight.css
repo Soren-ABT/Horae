@@ -1,0 +1,19 @@
+.code-token.is-string {
+  color: color-mix(in srgb, var(--positive) 65%, var(--text));
+}
+.code-token.is-variable,
+.code-token.is-keyword {
+  color: color-mix(in srgb, var(--accent-strong) 85%, var(--text));
+}
+.code-token.is-number {
+  color: color-mix(in srgb, var(--warning) 60%, var(--text));
+}
+.code-token.is-comment {
+  color: var(--text-secondary);
+}
+.code-token.is-add {
+  color: var(--diff-add);
+}
+.code-token.is-remove {
+  color: var(--diff-remove);
+}

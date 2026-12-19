@@ -1,4 +1,5 @@
 import type { TaskResourceSnapshot } from '../../../../packages/contracts/src/model-resources.js';
+import { t } from './i18n.js';
 import { remainingReasoningSteps } from '../../../../packages/contracts/src/reasoning-run-allowance.js';
 import type {
   SubmitUserMessageInput,
@@ -50,15 +51,24 @@ export function workspaceReasoningState({
     (!activeUnit.dialogue || activeUnit.dialogue.dependsOnResult);
   const reasoningQuestionInvalid = message.trim().length > 8192;
   const reasoningMaximumRounds = configuredDiscussionLimit(reasoningPolicy.data?.policy.dialogue);
-  const minimumCalls = ReasoningDiscussionCallsPerRound + 2;
+  const draft = reasoning.selection.poolExecution;
+  const single = draft?.kind === 'SINGLE';
+  const minimumCalls = single ? 2 : ReasoningDiscussionCallsPerRound + 2;
   const reasoningRunStepLimit = Math.min(
-    ReasoningDiscussionCallLimit,
+    single && taskResources?.preferences.strategy === 'SINGLE' ? 2 : ReasoningDiscussionCallLimit,
     taskResources?.preferences.limits.maxSteps ?? 40,
   );
+  const members = taskResources?.pools.find((pool) => pool.role === 'REASONING')?.members;
+  const selected = single
+    ? [reasoning.selection.modelEntryId]
+    : draft?.kind === 'BILATERAL_DIALOGUE'
+      ? [draft.aModelEntryId, draft.bModelEntryId]
+      : [];
   const reasoningExecutionInvalid =
     !!taskResources &&
-    !taskResources.pools.some((pool) => pool.role === 'REASONING' && pool.members.length > 0);
+    (!members?.length || selected.some((id) => id && !members.some((m) => m.modelEntryId === id)));
   const cumulativeGrant =
+    !single &&
     reasoningMaximumRounds * ReasoningDiscussionCallsPerRound + 2 > ReasoningDiscussionCallLimit &&
     taskResources
       ? Math.min(taskResources.preferences.limits.maxCalls, DirectedDiscussionTotalLimit)
@@ -69,7 +79,10 @@ export function workspaceReasoningState({
   );
   const reasoningRunTooShort =
     reasoningTotalSteps < minimumCalls
-      ? `至少需要 ${minimumCalls} 次调用，当前授权剩余 ${reasoningTotalSteps} 次`
+      ? t('至少需要 {min} 次调用，当前授权剩余 {left} 次', {
+          min: minimumCalls,
+          left: reasoningTotalSteps,
+        })
       : null;
   const reasoningTargetStale =
     reasoning.selection.target.kind === 'CANDIDATE' &&

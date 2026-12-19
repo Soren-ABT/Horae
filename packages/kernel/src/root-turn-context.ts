@@ -1,4 +1,7 @@
+import { isDeliveryReminder, turnDeliveryProgress } from './file-delivery.js';
+import { previousToolRecovery } from './tool-recovery.js';
 import { supportsBrowserAnnotation } from '../../contracts/src/browser-workspace.js';
+import { selectGlobalMemory } from './global-memory.js';
 import { modelTurnOperationId } from './model-turn-identity.js';
 import { annotationImage } from '../../documents/src/browser-annotation.js';
 import { createHash } from 'node:crypto';
@@ -14,13 +17,16 @@ import {
   type ToolCapabilityManifest,
   type UserTaskHandoff,
 } from '../../contracts/src/user-task.js';
-import type { CollaborationTurn } from '../../contracts/src/collaboration.js';
 import type {
   ReasoningWorkUnit,
   ReasoningAutoAdvisory,
 } from '../../contracts/src/reasoning-assist.js';
 import type { ProjectSnapshotSummary, ProjectManifest } from '../../contracts/src/project.js';
-import type { WorkspaceRevision, WorkspaceToolCall } from '../../contracts/src/workspace.js';
+import {
+  workspaceWriteScope,
+  type WorkspaceRevision,
+  type WorkspaceToolCall,
+} from '../../contracts/src/workspace.js';
 import type { TaskPlanContext } from '../../contracts/src/task-plan.js';
 import type { ArtifactStore, Store } from '../../storage/src/index.js';
 import type { UserContextSource } from './user-context.js';
@@ -39,9 +45,8 @@ import { attachmentAssociationId, type TaskAttachmentAuthority } from './attachm
 import type { ReasoningAuthority } from './reasoning-state.js';
 import type { ResearchAuthority } from './research-state.js';
 import type { ExecutionAuthority } from './execution-state.js';
-import { instructionScopePaths, type loadProjectInstructions } from './project-instructions.js';
-import { loadProjectSkillCatalog } from './project-skills.js';
-import { skillSurface } from './skill-discovery.js';
+import type { loadProjectInstructions } from './project-instructions.js';
+import { rootTurnGuidance } from './root-turn-guidance.js';
 import { GoalContextSchema } from '../../contracts/src/session-goal.js';
 import { readGoal } from './session-goal-accounting.js';
 import { videoForPrompt } from './video-input.js';
@@ -60,7 +65,6 @@ export interface RootTurnSeed {
   run: UserRunRecord;
   reasoning: ReasoningWorkUnit | null;
   autoResponse: ReasoningAutoAdvisory | null;
-  marker: CollaborationTurn | undefined;
   ordinal: number;
   turnId: string;
   turnKey: string;
@@ -96,7 +100,6 @@ export interface RootTurnContextHost {
   >;
   research(): Pick<ResearchAuthority, 'get'>;
   executions(): Pick<ExecutionAuthority, 'grant' | 'budget'>;
-  collaborationContext(task: Task): UserContextSource['collaboration'] | null;
   clusterContext(taskId: string): unknown;
   handoff(taskId: string): UserTaskHandoff | null;
   stages(task: Task): ReturnType<typeof stageHistory>;
@@ -125,12 +128,12 @@ export type RootTurnContextData = ReturnType<RootTurnContexts['collect']>;
 /** Complete authorized materials, immutable references and compiler input; never a UI page. */
 export class RootTurnContexts {
   constructor(
-    private store: Pick<Store, 'getRecord' | 'listRecords'>,
+    private store: Pick<Store, 'getRecord' | 'listRecords' | 'recordsForTask'>,
     private artifacts: Pick<ArtifactStore, 'read' | 'put'>,
     private host: RootTurnContextHost,
   ) {}
   private capabilities(seed: RootTurnSeed) {
-    const { task, reasoning, marker, turnId } = seed;
+    const { task, reasoning, turnId } = seed;
     const capabilities = this.host.capability(task, turnId);
     if (this.host.ultra(task.id)) {
       capabilities.allowedTools = capabilities.allowedTools.filter(
@@ -141,7 +144,7 @@ export class RootTurnContexts {
       );
       capabilities.schemaHash = toolSchemaHash(capabilities.allowedTools);
     }
-    if (reasoning || marker?.phase === 'REVIEW') {
+    if (reasoning) {
       capabilities.allowedTools = capabilities.allowedTools.filter(
         (name) =>
           !['workspace.edit', 'workspace.run', 'net.search'].includes(name) &&
@@ -151,7 +154,7 @@ export class RootTurnContexts {
       delete capabilities.research;
       capabilities.schemaHash = toolSchemaHash(capabilities.allowedTools);
     }
-    if (reasoning?.origin === 'AUTO') {
+    if (reasoning?.origin === 'AUTO' || reasoning?.singlePass) {
       capabilities.allowedTools = [];
       capabilities.schemaHash = toolSchemaHash([]);
     }
@@ -208,16 +211,16 @@ export class RootTurnContexts {
   }
 
   private toolResults(seed: RootTurnSeed) {
-    const { task, state, reasoning, marker } = seed;
+    const { task, state, reasoning } = seed;
     const memory = reasoning ?? state;
     const toolResults = this.host
       .tools(task.id)
-      .filter((request) => reasoning?.origin !== 'AUTO' || !request.knowledge)
-      .filter((request) => !request.research || (!reasoning && marker?.phase !== 'REVIEW'))
       .filter(
-        (request) =>
-          (!request.mcpBinding && request.call.name !== 'net.search') ||
-          (!reasoning && marker?.phase !== 'REVIEW'),
+        (request) => (!reasoning?.singlePass && reasoning?.origin !== 'AUTO') || !request.knowledge,
+      )
+      .filter((request) => !request.research || !reasoning)
+      .filter(
+        (request) => (!request.mcpBinding && request.call.name !== 'net.search') || !reasoning,
       )
       .filter((r) => this.host.disclosable(task, r))
       .map((request) => {
@@ -304,93 +307,38 @@ export class RootTurnContexts {
     };
   }
 
-  compile(data: RootTurnContextData) {
-    const {
-      task,
-      reasoning,
-      autoResponse,
-      ordinal,
-      turnId,
-      capabilities,
-      toolSurface,
-      grant,
-      projectSummary,
-      workspace,
-      workspaceRevision,
-      toolResults,
-    } = data;
+  compile(
+    data: RootTurnContextData,
+    budget: Pick<UserContextSource, 'adaptiveHistory' | 'maxBytes'>,
+    outputTokens?: number,
+  ) {
+    const { task, reasoning, autoResponse, ordinal, turnId, toolSurface, toolResults } = data;
     const handoff = this.host.handoff(task.id);
     const dialogueRequest =
-      !reasoning && !autoResponse && data.marker?.phase !== 'REVIEW'
-        ? this.host.reasonings().dialogueOffer(task)
-        : null;
+      !reasoning && !autoResponse ? this.host.reasonings().dialogueOffer(task) : null;
     const taskPlan = !reasoning && !autoResponse ? this.host.taskPlan(task) : undefined;
-    const goal =
-      !reasoning && !autoResponse && data.marker?.phase !== 'REVIEW'
-        ? readGoal(this.store, task.id)
-        : null;
+    const goal = !reasoning && !autoResponse ? readGoal(this.store, task.id) : null;
     const stages = this.host.stages(task);
-    const latestScopedTool = this.host
-      .tools(task.id)
-      .filter(
-        (request) =>
-          request.inputVersion === task.inputVersion &&
-          request.contractVersion === task.contractVersion &&
-          request.authorizationVersion === task.authorizationVersion &&
-          this.host.disclosable(task, request) &&
-          /^(project|workspace)\./.test(request.call.name),
-      )
-      .at(-1);
-    const instructionSnapshot =
-      workspace?.state === 'ACTIVE' &&
-      workspaceRevision &&
-      capabilities.allowedTools.includes('workspace.read')
-        ? workspaceRevision.project
-        : grant?.state === 'ACTIVE' &&
-            projectSummary &&
-            capabilities.allowedTools.includes('project.read')
-          ? projectSummary
-          : null;
-    const instructionEntries = instructionSnapshot
-      ? this.host.projectManifest(instructionSnapshot).entries
-      : [];
-    const revisionHash =
-      instructionSnapshot && instructionSnapshot === workspaceRevision?.project
-        ? workspace!.revisionHash
-        : undefined;
-    const skillCatalog =
-      instructionSnapshot && !reasoning && !autoResponse
-        ? loadProjectSkillCatalog(this.artifacts, instructionEntries, {
-            snapshotId: instructionSnapshot.id,
-            manifestHash: instructionSnapshot.manifestHash,
-            authorizationVersion: task.authorizationVersion,
-            readWith: revisionHash ? 'workspace.read' : 'project.read',
-            ...(revisionHash ? { revisionHash } : {}),
-          })
-        : undefined;
-    const scopePaths = instructionScopePaths(latestScopedTool?.call);
-    const skills =
-      !reasoning && !autoResponse && data.marker?.phase !== 'REVIEW'
-        ? skillSurface(this.store, this.artifacts, task, scopePaths)
-        : undefined;
-    const projectInstructions = instructionSnapshot
-      ? this.host.loadInstructions({
-          entries: instructionEntries,
-          snapshotId: instructionSnapshot.id,
-          manifestHash: instructionSnapshot.manifestHash,
-          ...(revisionHash ? { revisionHash } : {}),
-          authorizationVersion: task.authorizationVersion,
-          source: revisionHash ? 'working-copy' : 'project-snapshot',
-          scopePaths,
-        })
-      : [];
+    const { agentMd, skills, skillCatalog, projectInstructions, research } = rootTurnGuidance(
+      data,
+      this.host,
+      this.store,
+      this.artifacts,
+      !!dialogueRequest && !data.ongoing,
+    );
     const compiler =
       this.host.runtimeBinding(task.id)?.architecture === 'SINGLE'
         ? new SingleContextCompiler()
         : null;
-    return (compiler ? compiler.compile.bind(compiler) : new UltraContextCompiler().commander)({
+    const personalMemory =
+      !reasoning && !data.run.scheduledDeadline
+        ? selectGlobalMemory(this.store, task.id, task.mode)
+        : undefined;
+    const source: UserContextSource = {
       ...this.runtime(data),
+      ...budget,
       ...(data.ongoing ? { ongoingDiscussion: data.ongoing.question } : {}),
+      ...(personalMemory ? { personalMemory } : {}),
       ...this.toolAccess(data),
       ...(autoResponse
         ? { reasoningAutoAdvisory: this.host.reasonings().auto().context(task)! }
@@ -428,14 +376,17 @@ export class RootTurnContexts {
       contractVersion: task.contractVersion,
       stageHistory: stages,
       ...this.knowledgeSources(data),
-      ...this.history(data, stages, handoff),
+      ...this.history(data, stages, handoff, outputTokens),
       ...this.sourceAccess(data),
-      ...this.activeDomains(data),
+      ...this.activeDomains(data, research),
       toolResults,
       ...(!reasoning && !autoResponse && this.host.clusterContext(task.id)
         ? { cluster: this.host.clusterContext(task.id) }
         : {}),
-    });
+    };
+    return compiler
+      ? compiler.compile(source, agentMd)
+      : new UltraContextCompiler().commander(source, agentMd);
   }
 
   private runtime(data: RootTurnContextData) {
@@ -483,6 +434,14 @@ export class RootTurnContexts {
     const mcpTools = capabilities.allowedTools.filter(
       (name) => name === 'mcp.catalog' || name === 'mcp.call',
     );
+    const bindings = capabilities.mcpBindings ?? [];
+    const paperTools =
+      task.mode === 'research' && mcpTools.includes('mcp.call')
+        ? {
+            arxiv: bindings.find(({ serverId }) => serverId === 'arxiv')?.allowedTools ?? [],
+            openalex: bindings.find(({ serverId }) => serverId === 'openalex')?.allowedTools ?? [],
+          }
+        : undefined;
     return {
       ...(capabilities.allowedTools.includes('browser.control')
         ? { browser: { authorizationVersion: task.authorizationVersion } }
@@ -494,7 +453,8 @@ export class RootTurnContexts {
         ? {
             mcp: {
               authorizationVersion: task.authorizationVersion,
-              serverIds: (capabilities.mcpBindings ?? []).map(({ serverId }) => serverId),
+              serverIds: bindings.map(({ serverId }) => serverId),
+              ...(paperTools && { paperTools }),
               allowedTools: mcpTools,
             },
           }
@@ -518,7 +478,9 @@ export class RootTurnContexts {
     const { task, state, reasoning, capabilities, capabilityArtifact } = data;
     const memory = reasoning ?? state;
     return {
-      ...(reasoning?.origin !== 'AUTO' && capabilities.knowledgeBindings?.length
+      ...(!reasoning?.singlePass &&
+      reasoning?.origin !== 'AUTO' &&
+      capabilities.knowledgeBindings?.length
         ? {
             knowledgeBindings: capabilities.knowledgeBindings,
             knowledgeSources: {
@@ -582,6 +544,7 @@ export class RootTurnContexts {
               manifestHash: workspaceRevision.project.manifestHash,
               baseSnapshotId: workspace.baseSnapshotId,
               baseManifestHash: workspace.baseManifestHash,
+              writeScope: workspaceWriteScope(workspaceRevision),
               authorizationVersion: task.authorizationVersion,
               state: workspace.state,
               sequence: workspace.sequence,
@@ -598,7 +561,10 @@ export class RootTurnContexts {
             },
           }
         : {}),
-      ...(reasoning?.origin !== 'AUTO' && knowledgeGrant && knowledgeSummary
+      ...(!reasoning?.singlePass &&
+      reasoning?.origin !== 'AUTO' &&
+      knowledgeGrant &&
+      knowledgeSummary
         ? {
             knowledge: {
               ...knowledgeGrant,
@@ -618,12 +584,15 @@ export class RootTurnContexts {
     };
   }
 
-  private activeDomains(data: RootTurnContextData) {
-    const { task, reasoning, marker, capabilities, capabilityArtifact } = data;
+  private activeDomains(
+    data: RootTurnContextData,
+    research?: ReturnType<ResearchAuthority['get']>,
+  ) {
+    const { task, reasoning, capabilities, capabilityArtifact } = data;
     const execution = this.host.executions().grant(task.id);
     const environment = execution?.environment;
     return {
-      ...(!reasoning && marker?.phase !== 'REVIEW' && capabilities.research
+      ...(!reasoning && capabilities.research && research
         ? {
             research: {
               taskId: task.id,
@@ -633,7 +602,7 @@ export class RootTurnContexts {
               authorizationVersion: task.authorizationVersion,
               state: 'ACTIVE' as const,
               dossier: (() => {
-                const dossier = this.host.research().get({ taskId: task.id }).dossier;
+                const dossier = research.dossier;
                 return dossier
                   ? {
                       id: dossier.id,
@@ -642,7 +611,7 @@ export class RootTurnContexts {
                     }
                   : null;
               })(),
-              dossierFreshness: this.host.research().get({ taskId: task.id }).freshness,
+              dossierFreshness: research.freshness,
               capabilityManifestHash: capabilityArtifact.hash,
               allowedTools: capabilities.allowedTools.filter(
                 (
@@ -678,12 +647,49 @@ export class RootTurnContexts {
     data: RootTurnContextData,
     stages: ReturnType<typeof stageHistory>,
     handoff: UserTaskHandoff | null,
+    outputTokens?: number,
   ) {
-    const { task, root, state, reasoning, marker } = data;
+    const { task, root, state, reasoning } = data;
     const memory = reasoning ?? state;
+    const messages = this.host
+      .messages(task.id)
+      .filter((m) => !m.reasoningWorkUnitId || m.reasoningWorkUnitId === reasoning?.workUnitId);
+    const lastMessage = messages.at(-1);
+    const deliveryProgress = turnDeliveryProgress(data, messages, this.artifacts, this.host);
+    const toolRecovery =
+      !reasoning && previousToolRecovery(this.store, this.artifacts, task, messages.at(-1));
+    // Bound the size of each fresh edit independently of the input window.
+    // A successful checkpoint permits more work, but keep the smaller size
+    // on subsequent edits until the user changes the input.
+    let smallerEdits = 0;
+    if (outputTokens && !reasoning && !data.autoResponse) {
+      for (let i = messages.length - 1; i >= 0 && smallerEdits < 3; i--) {
+        const message = messages[i]!;
+        if (
+          message.inputVersion !== task.inputVersion ||
+          message.contractVersion !== task.contractVersion ||
+          message.role === 'user'
+        )
+          break;
+        if (
+          message.kind === 'invalid' &&
+          previousToolRecovery(this.store, this.artifacts, task, message) === 'write'
+        )
+          smallerEdits++;
+      }
+    }
     return {
+      ...(deliveryProgress && { deliveryProgress }),
+      ...(toolRecovery && { toolRecovery }),
+      ...(!reasoning &&
+        lastMessage &&
+        lastMessage.inputVersion === task.inputVersion &&
+        lastMessage.contractVersion === task.contractVersion &&
+        isDeliveryReminder(lastMessage) && { checkDelivery: true }),
+      ...(outputTokens &&
+        !reasoning &&
+        !data.autoResponse && { deliveryGuide: { outputTokens, smallerEdits } }),
       stageRecallPages: this.host.stageRecall(task, memory.recallStages ?? [], stages),
-      ...(marker ? { collaboration: this.host.collaborationContext(task)! } : {}),
       ...(handoff
         ? {
             handoff: {
@@ -703,18 +709,15 @@ export class RootTurnContexts {
         hardConstraints: root.hardConstraints,
         acceptanceCriteria: root.acceptanceCriteria,
       },
-      messages: this.host
-        .messages(task.id)
-        .filter((m) => !m.reasoningWorkUnitId || m.reasoningWorkUnitId === reasoning?.workUnitId)
-        .map((m) => ({
-          id: m.id,
-          sequence: m.sequence,
-          role: m.role,
-          text: this.artifacts.read(m.artifactHash).toString('utf8'),
-          artifactHash: m.artifactHash,
-          inputVersion: m.inputVersion,
-          contractVersion: m.contractVersion,
-        })),
+      messages: messages.map((m) => ({
+        id: m.id,
+        sequence: m.sequence,
+        role: m.role,
+        text: this.artifacts.read(m.artifactHash).toString('utf8'),
+        artifactHash: m.artifactHash,
+        inputVersion: m.inputVersion,
+        contractVersion: m.contractVersion,
+      })),
       ...(state.frontier
         ? {
             frontier: {

@@ -49,6 +49,7 @@ function validateToolResults(
 ) {
   const toolResults = input.toolResults ?? [];
   const toolIds = new Set<string>();
+  const currentToolIds = new Set<string>();
   for (const result of toolResults) {
     if (
       toolIds.has(result.requestId) ||
@@ -144,9 +145,10 @@ function validateToolResults(
       knowledgeBindings.some((binding) => bindingWithin(result.knowledge!, binding)) &&
       result.authorizationVersion === knowledgeAuthorization,
     );
-    if (
-      result.required &&
-      (!(isDelegate
+    const currentVersion =
+      result.inputVersion === input.inputVersion &&
+      result.contractVersion === input.contractVersion &&
+      (isDelegate
         ? result.authorizationVersion === input.delegation?.authorizationVersion
         : isBrowser || result.name === 'net.search'
           ? result.authorizationVersion ===
@@ -162,16 +164,15 @@ function validateToolResults(
                   ? currentKnowledge
                   : isWorkspace
                     ? authorizedSource
-                    : currentProject) ||
-        result.inputVersion !== input.inputVersion ||
-        result.contractVersion !== input.contractVersion)
-    )
+                    : currentProject);
+    if (currentVersion) currentToolIds.add(result.requestId);
+    else if (result.required)
       throw new HoraeError(
         'CONTEXT_REFERENCE_INVALID',
         'A required tool observation is not current authorized input',
       );
   }
-  return { toolResults, toolIds };
+  return { toolResults, toolIds, currentToolIds };
 }
 function prepareStages(input: ContextInput) {
   const stages = input.stageHistory ?? [];
@@ -227,11 +228,28 @@ function prepareStages(input: ContextInput) {
   }
   return { stages, stagePages };
 }
-/** Required user instructions/recalls are selected before optional assistant products. */
+/** The directory may need a smaller page when long user messages compete for space. */
+export function historyPage(
+  input: ContextInput,
+  kind: 'messages' | 'tools' | 'stages',
+  total: number,
+  limit: number,
+) {
+  const offset = input.history?.kind === kind ? input.history.offset : Math.max(0, total - limit);
+  return {
+    offset,
+    limit,
+    total,
+    nextOffset: offset + limit < total ? offset + limit : null,
+    previousOffset: offset > 0 ? Math.max(0, Math.min(offset, total) - limit) : null,
+  };
+}
+
+/** Select user instructions and explicit recalls before optional assistant products. */
 export function prepareContextHistory(material: ContextMaterial) {
   const { input, knowledgeBindings, knowledgeAuthorization } = material;
   const { messages, recalled } = prepareMessages(input);
-  const { toolResults, toolIds } = validateToolResults(
+  const { toolResults, toolIds, currentToolIds } = validateToolResults(
     input,
     knowledgeBindings,
     knowledgeAuthorization,
@@ -248,22 +266,16 @@ export function prepareContextHistory(material: ContextMaterial) {
   for (const id of recalledTools) selectedTools.add(id);
   const assistantHistory = messages.filter((message) => message.role === 'assistant');
   const { stages, stagePages } = prepareStages(input);
-  const page = (kind: 'messages' | 'tools' | 'stages', total: number, limit: number) => {
-    const offset = input.history?.kind === kind ? input.history.offset : Math.max(0, total - limit);
-    return {
-      offset,
-      limit,
-      total,
-      nextOffset: offset + limit < total ? offset + limit : null,
-      previousOffset: offset > 0 ? Math.max(0, Math.min(offset, total) - limit) : null,
-    };
-  };
+  // Preserve the assistant-only directory for single-page exchanges. Once
+  // paging is needed, keep the same positions even if a later request moves
+  // older user inputs out of the packet.
+  const directory = input.adaptiveHistory && messages.length > 32 ? messages : assistantHistory;
   const historyPages = {
-    messages: page('messages', assistantHistory.length, 32),
-    tools: page('tools', toolResults.length, 16),
-    stages: page('stages', stages.length, 16),
+    messages: historyPage(input, 'messages', directory.length, 32),
+    tools: historyPage(input, 'tools', toolResults.length, 16),
+    stages: historyPage(input, 'stages', stages.length, 16),
   };
-  const messageIndex = assistantHistory.slice(
+  const messageIndex = directory.slice(
     historyPages.messages.offset,
     historyPages.messages.offset + 32,
   );
@@ -274,9 +286,13 @@ export function prepareContextHistory(material: ContextMaterial) {
   const toolNavigation = new Map<string, ContextNavigationCard>();
   return {
     messages,
+    digest: undefined as import('./context-history-digest.js').HistoryDigest | undefined,
+    userWindow: undefined as
+      { omittedCount: number; excerptBytes: number; pageBytes: number } | undefined,
     assistantHistory,
     recalled,
     toolResults,
+    currentToolIds,
     recalledTools,
     stages,
     stagePages,

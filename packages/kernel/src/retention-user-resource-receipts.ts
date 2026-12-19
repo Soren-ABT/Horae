@@ -18,6 +18,7 @@ import {
   type UserRetentionResult,
 } from './retention-user-common.js';
 import * as S from './retention-user-resource-receipt-schemas.js';
+import { taskViewRetention } from './retention-execution-operations.js';
 const Hash = z.string().regex(/^[a-f0-9]{64}$/),
   Count = z.number().int().nonnegative();
 
@@ -90,6 +91,29 @@ export function resourceReceiptValueRetentionPolicy(raw: unknown): UserRetention
   }
   if (!raw || typeof raw !== 'object') return undefined;
   const value = raw as Record<string, unknown>;
+  if ('view' in value && 'snapshot' in value) {
+    const result = z
+      .strictObject({
+        view: z.unknown(),
+        snapshot: TaskResourceSnapshotBodySchema.extend({ artifactHash: Hash }).nullable(),
+      })
+      .safeParse(raw);
+    if (result.success) {
+      const { view, snapshot } = result.data;
+      return combineRetention(
+        taskViewRetention(view),
+        snapshot
+          ? retentionResult([
+              retentionEdge(
+                snapshot.artifactHash,
+                'task-resource-snapshot',
+                'snapshot.artifactHash',
+              ),
+            ])
+          : undefined,
+      );
+    }
+  }
   if ('connections' in value && 'models' in value && 'preferences' in value) {
     S.Catalog.parse(raw);
     return retentionResult();

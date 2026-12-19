@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import type { ReactNode } from 'react';
 import { bytes, type MessageGroup, type ResultRow } from './search-palette-types.js';
 type MessageProps = {
@@ -32,7 +33,7 @@ export function SearchMessageGroup({
     if (messagePage?.complete && messagePage.total === 0)
       return combined ? null : (
         <p className="search-group-note" role="status">
-          当前对话中没有匹配的正文
+          {t('当前对话中没有匹配的正文')}
         </p>
       );
   }
@@ -40,33 +41,35 @@ export function SearchMessageGroup({
     <section
       key="messages"
       className="search-result-group search-message-group"
-      aria-label="当前对话搜索结果"
+      aria-label={t('当前对话搜索结果')}
     >
       <header>
-        <h2>当前对话</h2>
+        <h2>{t('当前对话')}</h2>
         <span>
           {!messageTaskId
-            ? '未选择对话'
+            ? t('未选择对话')
             : !search
-              ? '等待输入'
+              ? t('等待输入')
               : messages.error
-                ? '未完成'
+                ? t('未完成')
                 : messagePage?.complete
-                  ? `共 ${messagePage.total} 条匹配消息`
+                  ? t('共 {count} 条匹配消息', {
+                      count: messagePage.total ?? messagePage.matchedSoFar,
+                    })
                   : messagePage
-                    ? `已发现 ${messagePage.matchedSoFar} 条匹配消息 · 尚未完成`
-                    : '准备扫描…'}
+                    ? t('已发现 {count} 条匹配消息 · 尚未完成', { count: messagePage.matchedSoFar })
+                    : t('准备扫描…')}
         </span>
       </header>
       {!messageTaskId ? (
-        <p className="search-group-note">请先打开一个已确认的对话；此处不会搜索其他任务。</p>
+        <p className="search-group-note">{t('请先打开一个已确认的对话；此处不会搜索其他任务。')}</p>
       ) : !search ? (
-        <p className="search-group-note">输入关键词查找这段对话的正文。</p>
+        <p className="search-group-note">{t('输入关键词查找这段对话的正文。')}</p>
       ) : messages.error ? (
         <div className="search-group-error" role="alert">
           <p>{messages.error}</p>
           <button type="button" onClick={() => onLoad()}>
-            重新搜索当前对话
+            {t('重新搜索当前对话')}
           </button>
         </div>
       ) : (
@@ -75,18 +78,18 @@ export function SearchMessageGroup({
           {messages.items.map(renderRow)}
           {messages.loading && (
             <p className="search-group-note" role="status">
-              正在扫描当前对话…
+              {t('正在扫描当前对话…')}
             </p>
           )}
           {!messages.loading && messagePage && !messagePage.complete && !messages.items.length && (
-            <p className="search-group-note">已扫描部分暂未发现匹配，剩余正文尚未扫描。</p>
+            <p className="search-group-note">{t('已扫描部分暂未发现匹配，剩余正文尚未扫描。')}</p>
           )}
           {messagePage && (
             <div className="search-group-more search-message-more">
-              <span>{newerMessages ? '对话已更新，重新搜索可核对新增正文。' : ''}</span>
+              <span>{newerMessages ? t('对话已更新，重新搜索可核对新增正文。') : ''}</span>
               <div>
                 <button type="button" disabled={messages.loading} onClick={() => onLoad()}>
-                  重新搜索当前对话
+                  {t('重新搜索当前对话')}
                 </button>
                 {messagePage.nextCursor && (
                   <button
@@ -94,7 +97,7 @@ export function SearchMessageGroup({
                     disabled={messages.loading}
                     onClick={() => onLoad(messagePage.nextCursor!)}
                   >
-                    {messagePage.complete ? '载入更多匹配消息' : '继续扫描当前对话'}
+                    {messagePage.complete ? t('载入更多匹配消息') : t('继续扫描当前对话')}
                   </button>
                 )}
               </div>
@@ -111,25 +114,26 @@ function SearchMessageProgress({ page: messagePage }: { page: NonNullable<Messag
     <div className="search-message-progress" role="status" aria-live="polite">
       <div>
         <span>
-          已扫描 {messagePage.scannedSources} / {messagePage.totalSources} 份正文 ·{' '}
+          {t('已扫描')} {messagePage.scannedSources} / {messagePage.totalSources} {t('份正文 ·')}{' '}
           {bytes(messagePage.scannedBytes)}
         </span>
-        <span>{messagePage.complete ? '扫描完成' : '扫描尚未完成'}</span>
+        <span>{messagePage.complete ? t('扫描完成') : t('扫描尚未完成')}</span>
       </div>
       <progress
-        aria-label="当前对话扫描进度"
+        aria-label={t('当前对话扫描进度')}
         value={messagePage.scannedSources}
         max={Math.max(1, messagePage.totalSources)}
       />
       <details>
-        <summary>搜索范围</summary>
-        <p>当前对话的初始目标和消息正文</p>
+        <summary>{t('搜索范围')}</summary>
+        <p>{t('当前对话的初始目标和消息正文')}</p>
         <p>
-          搜索开始时：输入 v{messagePage.snapshot.inputVersion} · 契约 v
-          {messagePage.snapshot.contractVersion} · 权限 v{messagePage.snapshot.authorizationVersion}
-          {' · 所有者 '}
+          {t('搜索开始时：输入 v')}
+          {messagePage.snapshot.inputVersion} {t('· 契约 v')}
+          {messagePage.snapshot.contractVersion} {t('· 权限 v')}
+          {messagePage.snapshot.authorizationVersion} {t('· 所有者')}{' '}
           {messagePage.snapshot.ownerEpoch}
-          {messagePage.snapshot.cancelled ? ' · 已取消任务的保存正文' : ''}
+          {messagePage.snapshot.cancelled ? ' ' + t('· 已取消任务的保存正文') : ''}
         </p>
       </details>
     </div>

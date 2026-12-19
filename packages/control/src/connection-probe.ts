@@ -89,7 +89,7 @@ export class ConnectionProbeCoordinator {
           controller.signal.aborted
             ? probe.abortCode
             : code === 'MODEL_ACCOUNT_BUSY'
-              ? 'RATE_LIMIT'
+              ? 'ACCOUNT_BUSY'
               : code === 'CREDENTIAL_GENERATION_CHANGED'
                 ? 'CONNECTION_CHANGED'
                 : code === 'RESOURCE_REVOKED'
@@ -166,6 +166,7 @@ export class ConnectionProbeCoordinator {
       thinking: _thinking,
       thinkingBudgetTokens: _budget,
       reasoningEffort: _effort,
+      requestReasoningSummary: _summary,
       ...sampling
     } = record.parameters ?? {};
     const config: ConnectionConfig = {

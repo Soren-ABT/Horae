@@ -1,135 +1,365 @@
-/*
- * Executed-call rows inside the transcript.
- *
- * Flat on purpose: the reference product spends one line per command or changed
- * file. A bordered card around each call made the conversation three times
- * taller than the reference and pushed real replies off the screen.
- */
-
-.activity-inline {
-  margin: 4px 0 10px;
+/* One disclosure per contiguous sequence. The same geometry holds as calls arrive. */
+.activity-inline,
+.flow-burst,
+.flow-burst.tool-activity.flow-single {
+  min-width: 0;
+  margin: var(--space-1) 0;
+  color: var(--text-secondary);
+  font-size: var(--chat-detail-size);
+  line-height: var(--leading-base);
 }
 
-.activity-inline-head {
+.activity-inline-head,
+.flow-head,
+.flow-burst.tool-activity.flow-single > .flow-head {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 2px 0;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 2px var(--space-1);
   border: 0;
+  border-radius: var(--radius-sm);
   background: none;
   color: var(--text-secondary);
   font: inherit;
-  font-size: var(--text-sm);
+  font-size: var(--chat-detail-size);
+  line-height: var(--leading-base);
   cursor: pointer;
 }
 
-.activity-inline-head:hover {
-  color: var(--text);
-}
-
-.activity-inline-rows {
-  list-style: none;
-  margin: 2px 0 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.activity-inline-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: 26px;
-  /* Under the header's label, not under its chevron. */
-  padding-left: 20px;
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-}
-
-/* A single call has no header, so its row aligns with the reply text. */
-.is-bare .activity-inline-row {
-  padding-left: 0;
-}
-
-.activity-inline-row > svg {
-  flex: none;
-  color: var(--text-faint);
-}
-.activity-inline-row:has(.activity-read-row) {
-  flex-wrap: wrap;
-}
-.activity-inline-target.activity-read-trigger {
-  color: var(--accent-strong);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
-}
-.activity-read-row {
-  flex: 1 0 100%;
-  min-width: 0;
-}
-.activity-read-content small,
-small.activity-read-content {
-  color: var(--text-secondary);
-}
-.activity-read-content pre {
-  margin: 3px 0 8px;
-  padding: 6px 10px;
-  max-height: 15rem;
-  overflow: auto;
-  white-space: pre-wrap;
+.flow-head.flow-note {
+  cursor: default;
   overflow-wrap: anywhere;
-  user-select: text;
+}
+
+.live-activity .live-activity-trigger,
+.reasoning-request-activity .reasoning-status-line {
+  border-radius: var(--radius-sm);
+  max-width: 100%;
+}
+
+.live-activity .live-activity-label {
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.live-activity .live-activity-body {
+  overflow-wrap: anywhere;
+}
+
+.reasoning-request-activity .reasoning-status-line > .reasoning-request-label {
+  min-width: 0;
+  flex-shrink: 1;
+  overflow-wrap: anywhere;
+}
+
+.reasoning-request-activity:is([data-reasoning-state='FAILED'], [data-reasoning-state='STALE'])
+  .reasoning-status-line
+  > svg:first-child {
+  color: var(--warning);
+}
+
+:is(.flow-burst, .activity-inline)[data-tone='running']
+  > :is(.flow-head, .activity-inline-head)
+  > svg:first-child,
+.flow-head.flow-note[role='status'] > svg,
+.activity-inline-row[data-pending-state='DISPATCHED'] .activity-row-state {
+  color: var(--accent-strong);
+}
+
+:is(.flow-burst, .activity-inline)[data-tone='attention']
+  > :is(.flow-head, .activity-inline-head)
+  > svg:first-child,
+.activity-inline-row[data-pending-state='RECOVERY_REQUIRED'] .activity-row-state,
+.activity-inline-row:is(.is-failed, .is-denied, .is-stale, .is-unconfirmed) .activity-row-state,
+.flow-head .flow-problem {
+  color: var(--warning);
+}
+
+.flow-burst > .flow-head:is(:hover, :focus-visible),
+.activity-delegate-details > .flow-head:is(:hover, :focus-visible),
+.activity-inline-head:is(:hover, :focus-visible) {
   background: var(--surface-soft);
   color: var(--text);
 }
 
-.activity-inline-verb {
-  flex: none;
-}
-
+.flow-summary,
 .activity-inline-target,
-.activity-inline-label {
-  flex: 0 1 auto;
+.activity-inline-label,
+.activity-target-text {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.flow-head > svg,
+.activity-inline-head > svg,
+.flow-count,
+.flow-problem,
+.activity-inline-main svg {
+  flex: none;
+}
+
+.flow-count {
+  color: var(--text-secondary);
+  padding-inline-start: var(--space-2);
+  border-inline-start: 1px solid var(--line-strong);
+  line-height: 1;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.flow-problem {
+  display: inline-flex;
+}
+
+.flow-burst > .flow-head > svg:last-child,
+.activity-inline-head > svg:last-child {
+  color: var(--text-muted);
+  margin-inline-start: 2px;
+  transition: transform var(--motion-fast) var(--ease-out);
+}
+
+.flow-burst[open] > .flow-head > svg:last-child,
+.activity-inline-head[aria-expanded='true'] > svg:last-child {
+  transform: rotate(90deg);
+}
+
+.flow-body,
+.activity-inline:has(.activity-inline-head) > .activity-inline-rows {
+  margin: 2px 0 6px 11px;
+  border-inline-start: 1px solid var(--line-strong);
+  padding-inline-start: var(--space-3);
+}
+
+.flow-burst[data-tone='running'] > .flow-body {
+  border-inline-start-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+}
+
+.activity-inline-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  line-height: var(--leading-base);
+}
+
+.activity-inline-row {
+  min-width: 0;
+  font-size: var(--chat-detail-size);
+  color: var(--text-secondary);
+}
+
+.activity-inline-row > .chat-content {
+  margin-block: var(--space-2) var(--space-1);
+  font-size: inherit;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+
+.activity-inline-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+}
+
+.activity-inline-main > svg {
+  color: var(--text-muted);
+}
+
+.activity-row-verb,
+.activity-row-state {
+  flex: none;
+  white-space: nowrap;
+}
+
+.activity-row-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
 .activity-inline-target {
-  font-family: var(--font-mono);
+  font-family: inherit;
   color: var(--text);
 }
 
-.activity-inline-row .is-added,
-.activity-inline-row .is-removed {
-  flex: none;
-  font-family: var(--font-mono);
-  white-space: nowrap;
+.activity-inline-row .activity-inline-main button.activity-inline-target {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 28px;
+  margin-inline-start: -6px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  corner-shape: var(--curve-control);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
 }
 
-.activity-inline-row .is-added {
+.activity-inline-row
+  .activity-inline-main
+  button.activity-inline-target:is(:hover, :focus-visible) {
+  color: var(--text);
+  background: var(--surface-soft);
+}
+.activity-inline-main button.activity-inline-target[aria-expanded='true'] .activity-target-text {
+  color: var(--text);
+}
+.activity-inline-main
+  button.activity-inline-target:is(:hover, :focus-visible)
+  .activity-target-text {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+}
+
+.activity-inline-main button.activity-inline-target > svg:last-child {
+  color: var(--text-muted);
+  transition: transform var(--motion-fast) var(--ease-out);
+}
+.activity-inline-main button.activity-inline-target[aria-expanded='true'] > svg:last-child {
+  transform: rotate(90deg);
+}
+.activity-inline-main .command-trigger .activity-target-text {
+  font-family: var(--font-mono);
+  font-size: var(--chat-code-size);
+  font-variant-ligatures: none;
+}
+
+.activity-inline-main .is-added,
+.activity-inline-main .is-removed,
+.activity-inline-duration {
+  flex: none;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-inline-main .is-added {
   color: var(--diff-add);
 }
 
-.activity-inline-row .is-removed {
-  color: var(--danger);
+.activity-inline-main .is-removed {
+  color: var(--diff-remove);
 }
 
 .activity-inline-duration {
-  flex: none;
-  font-family: var(--font-mono);
   color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 
-.activity-inline-row.is-running .activity-inline-verb {
+.activity-row-explanation,
+.activity-row-reason {
+  display: block;
+  margin: 0 0 var(--space-1) 21px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.activity-row-reason {
+  color: var(--warning);
+}
+
+.activity-delegate-details {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.activity-delegate-details > .flow-head {
+  padding-inline-start: 0;
+}
+
+.activity-row-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.activity-row-controls > button.text-button {
+  padding: var(--space-1);
+  border-radius: var(--radius-sm);
+  font-size: var(--chat-detail-size);
+}
+
+.activity-row-controls > button[aria-pressed='true'] {
+  background: var(--accent-soft);
   color: var(--accent-strong);
 }
 
-.activity-inline-row.is-denied .activity-inline-verb,
-.activity-inline-row.is-failed .activity-inline-verb {
-  color: color-mix(in srgb, var(--warning) 72%, var(--text));
+.activity-read-content small,
+small.activity-read-content {
+  color: var(--text-secondary);
+  font-size: var(--chat-detail-size);
+}
+
+.activity-read-content pre,
+.command-output pre {
+  max-height: 15rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  font: var(--chat-code-size)/1.6 var(--font-mono);
+}
+
+.activity-read-content pre,
+.command-output {
+  margin: var(--space-1) 0 var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  color: var(--text);
+}
+
+.command-output header,
+.command-output footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: var(--chat-detail-size);
+  font-family: var(--chat-font);
+  color: var(--text-secondary);
+}
+
+.command-output header > span {
+  margin-inline-end: auto;
+}
+
+.command-output button {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.command-output button[aria-pressed='true'] {
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+.command-output pre {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  margin: 6px 0;
+  white-space: pre;
+}
+
+@media (pointer: coarse) {
+  .flow-burst > .flow-head,
+  .activity-inline-head,
+  .activity-inline-row .activity-inline-main button.activity-inline-target {
+    min-height: 44px;
+  }
 }

@@ -1,9 +1,10 @@
+import { t } from './i18n.js';
 import { createPortal } from 'react-dom';
 import { Icon } from './icons.js';
 import type { SearchPaletteModel } from './search-palette-controller.js';
 import {
   categoryOrder,
-  labels,
+  categoryLabel,
   type SearchQueryContext,
   type ResultRow,
 } from './search-palette-types.js';
@@ -27,24 +28,33 @@ export function SearchPaletteView(model: SearchPaletteModel) {
         className="search-palette"
         role="dialog"
         aria-modal="true"
-        aria-label="搜索与命令"
+        aria-label={t('搜索与命令')}
       >
         <SearchPaletteInput {...model} />
+        <div className="search-categories" role="group" aria-label={t('搜索分类')}>
+          {categoryOrder.map((value) => (
+            <button
+              type="button"
+              key={value}
+              aria-pressed={model.category === value}
+              onClick={() => model.changeCategory(value)}
+            >
+              {categoryLabel(value)}
+            </button>
+          ))}
+        </div>
         {model.category === 'messages' && <SearchMessageFilters {...model} />}
         <SearchPaletteResults {...model} />
-        <footer className="search-palette-footer">
-          <div className="search-categories" role="group" aria-label="搜索分类">
-            {categoryOrder.map((value) => (
-              <button
-                type="button"
-                key={value}
-                aria-pressed={model.category === value}
-                onClick={() => model.changeCategory(value)}
-              >
-                {labels[value]}
-              </button>
-            ))}
-          </div>
+        <footer className="search-palette-footer" aria-hidden="true">
+          <span>
+            <kbd>↑ ↓</kbd> {t('选择')}
+          </span>
+          <span>
+            <kbd>Enter</kbd> {t('打开')}
+          </span>
+          <span>
+            <kbd>Esc</kbd> {t('关闭')}
+          </span>
         </footer>
       </div>
     </div>,
@@ -59,9 +69,10 @@ function SearchPaletteInput({
   totalHits,
   changeQuery,
   clearQuery,
+  dismiss,
 }: Pick<
   SearchPaletteModel,
-  'input' | 'query' | 'search' | 'totalHits' | 'changeQuery' | 'clearQuery'
+  'input' | 'query' | 'search' | 'totalHits' | 'changeQuery' | 'clearQuery' | 'dismiss'
 >) {
   return (
     <header className="search-palette-input-row">
@@ -69,22 +80,39 @@ function SearchPaletteInput({
       <input
         ref={input}
         type="search"
-        aria-label="搜索 Horae：聊天、项目、资料与命令"
-        placeholder="搜索 Horae"
+        aria-label={t('搜索 Horae：聊天、项目、资料与命令')}
+        placeholder={t('搜索 Horae')}
         value={query}
         maxLength={256}
         onChange={(event) => changeQuery(event.target.value)}
       />
       {query && (
-        <button type="button" className="search-clear" aria-label="清除搜索" onClick={clearQuery}>
-          ×
+        <button
+          type="button"
+          className="search-clear"
+          aria-label={t('清除搜索')}
+          onClick={clearQuery}
+        >
+          {t('清除')}
         </button>
       )}
       {search.length > 0 && (
-        <span className="search-count" aria-live="polite" aria-label={`${totalHits} 个结果`}>
+        <span
+          className="search-count"
+          aria-live="polite"
+          aria-label={t('{count} 个结果', { count: totalHits })}
+        >
           {totalHits}
         </span>
       )}
+      <button
+        type="button"
+        className="search-close"
+        aria-label={t('关闭搜索')}
+        onClick={() => dismiss()}
+      >
+        <Icon name="close" size={17} />
+      </button>
     </header>
   );
 }
@@ -96,28 +124,28 @@ function SearchMessageFilters({
   changeHistory,
 }: Pick<SearchPaletteModel, 'messageRole' | 'messageHistory' | 'changeRole' | 'changeHistory'>) {
   return (
-    <div className="search-message-filters" role="group" aria-label="当前对话筛选">
+    <div className="search-message-filters" role="group" aria-label={t('当前对话筛选')}>
       <label>
-        发言者
+        {t('发言者')}
         <select
-          aria-label="消息发言者"
+          aria-label={t('消息发言者')}
           value={messageRole}
           onChange={(event) => changeRole(event.target.value as SearchQueryContext['role'])}
         >
-          <option value="all">全部发言者</option>
-          <option value="user">用户</option>
-          <option value="assistant">助手</option>
+          <option value="all">{t('全部发言者')}</option>
+          <option value="user">{t('用户')}</option>
+          <option value="assistant">{t('助手')}</option>
         </select>
       </label>
       <label>
-        版本范围
+        {t('版本范围')}
         <select
-          aria-label="消息版本范围"
+          aria-label={t('消息版本范围')}
           value={messageHistory}
           onChange={(event) => changeHistory(event.target.value as SearchQueryContext['history'])}
         >
-          <option value="all">包含历史正文</option>
-          <option value="current-at-start">搜索开始时的当前版本</option>
+          <option value="all">{t('包含历史正文')}</option>
+          <option value="current-at-start">{t('搜索开始时的当前版本')}</option>
         </select>
       </label>
     </div>
@@ -138,27 +166,27 @@ function SearchPaletteResults(model: SearchPaletteModel) {
     <div className="search-palette-results" id={`${model.id}-results`}>
       {model.allEmpty && (
         <p className="search-group-note" role="status">
-          没有匹配的结果
+          {t('没有匹配的结果')}
         </p>
       )}
       {(model.category === 'all' || model.category === 'commands') &&
         model.commandRows.length > 0 && (
-          <section className="search-result-group" aria-label="快捷操作">
+          <section className="search-result-group" aria-label={t('快捷操作')}>
             <header>
-              <h2>快捷操作</h2>
+              <h2>{t('快捷操作')}</h2>
             </header>
             {model.commandRows.map(renderRow)}
             {model.category === 'commands' && model.commandRows.length < model.commandCount && (
               <div className="search-group-more">
                 <button type="button" onClick={model.moreCommands}>
-                  显示更多操作
+                  {t('显示更多操作')}
                 </button>
               </div>
             )}
           </section>
         )}
       {model.category === 'commands' && model.commandRows.length === 0 && (
-        <p className="search-group-note">没有匹配的操作</p>
+        <p className="search-group-note">{t('没有匹配的操作')}</p>
       )}
       {model.shownDomains.map((domain) =>
         domain === 'messages' ? (
@@ -187,7 +215,7 @@ function SearchPaletteResults(model: SearchPaletteModel) {
         ),
       )}
       {model.category === 'messages' && !model.messageTaskId && (
-        <p className="search-group-note">请先打开一个已确认的对话；此处不会搜索其他任务。</p>
+        <p className="search-group-note">{t('打开聊天后，就能在这里查找这段对话中的文字。')}</p>
       )}
     </div>
   );

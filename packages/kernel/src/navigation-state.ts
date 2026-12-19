@@ -237,13 +237,7 @@ export class NavigationAuthority {
         fail('NAVIGATION_VERSION_CONFLICT', 'Preset changed or was deleted');
       const primary = this.freezeSlot(input.primary);
       let collaboration: FrozenPresetCollaboration;
-      if (input.collaboration.kind === 'SINGLE') collaboration = { kind: 'SINGLE' };
-      else if (input.collaboration.kind === 'PAIRED')
-        collaboration = {
-          kind: 'PAIRED',
-          reviewer: this.freezeSlot(input.collaboration.reviewer),
-          rounds: input.collaboration.rounds,
-        };
+      if (input.collaboration.kind === 'SINGLE' || input.collaboration.kind === 'PAIRED') collaboration = { kind: 'SINGLE' };
       else {
         if (
           !input.permissions.workspaceEdits &&
@@ -267,9 +261,7 @@ export class NavigationAuthority {
         };
       }
       const secondary =
-        collaboration.kind === 'PAIRED'
-          ? [collaboration.reviewer]
-          : collaboration.kind === 'DELEGATED' || collaboration.kind === 'ULTRA'
+        collaboration.kind === 'DELEGATED' || collaboration.kind === 'ULTRA'
             ? collaboration.cluster.roles.map((role) => role.slot)
             : [];
       if (secondary.some((slot) => slot.priceProfile.unit !== primary.priceProfile.unit))

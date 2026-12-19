@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import React from 'react';
 import { RetainedChatRoute } from './app-chat-view.js';
 import { AppHeader } from './app-header-view.js';
@@ -23,6 +24,7 @@ type PrimaryRoutesProps = BranchRoutesProps & {
   snapshot: AppController['snapshot'];
   perform: AppController['perform'];
   openSettings: AppController['openSettings'];
+  closeSettings: AppController['closeSettings'];
   setResources: AppController['setResources'];
   displayName: AppController['displayName'];
   setDisplayName: AppController['setDisplayName'];
@@ -91,6 +93,7 @@ type AppMainContentProps = BranchRoutesProps & {
   snapshot: AppController['snapshot'];
   perform: AppController['perform'];
   openSettings: AppController['openSettings'];
+  closeSettings: AppController['closeSettings'];
   setResources: AppController['setResources'];
   displayName: AppController['displayName'];
   setDisplayName: AppController['setDisplayName'];
@@ -154,14 +157,14 @@ export function AppMainContent(props: AppMainContentProps) {
     <main id="main-content" className={'main-pane' + (props.artifact ? ' with-artifact' : '')}>
       <PrimaryRoutes {...props} />
       {props.artifact && (
-        <DockPanel title="原始产物" onClose={() => props.setArtifact(null)}>
+        <DockPanel title={t('原始产物')} onClose={() => props.setArtifact(null)}>
           <DocumentReader
             identity={props.artifact.hash}
-            path="原始产物"
+            path={t('原始产物')}
             text={props.artifact.content}
             metadata={[
-              { label: '原件 SHA-256', value: props.artifact.hash },
-              { label: '原件大小', value: `${props.artifact.size.toLocaleString()} bytes` },
+              { label: t('原件 SHA-256'), value: props.artifact.hash },
+              { label: t('原件大小'), value: `${props.artifact.size.toLocaleString()} bytes` },
             ]}
           />
         </DockPanel>
@@ -190,7 +193,7 @@ export function AppMainContent(props: AppMainContentProps) {
         onError={props.setError}
         onMessageNavigation={(navigation) => {
           if (!props.selected || navigation.view.source.taskId !== props.selected) {
-            props.setError('对话已经切换，请重新搜索。');
+            props.setError(t('对话已经切换，请重新搜索。'));
             return;
           }
           props.setMessageNavigation(navigation);
@@ -222,6 +225,7 @@ type AppWorkspaceProps = BranchRoutesProps & {
   snapshot: AppController['snapshot'];
   perform: AppController['perform'];
   openSettings: AppController['openSettings'];
+  closeSettings: AppController['closeSettings'];
   setResources: AppController['setResources'];
   displayName: AppController['displayName'];
   setDisplayName: AppController['setDisplayName'];
@@ -278,7 +282,11 @@ export function AppWorkspace(props: AppWorkspaceProps) {
       {props.error && (
         <div className="error-banner" role="alert">
           <p>{props.error}</p>
-          <button className="icon-button" aria-label="关闭错误" onClick={() => props.setError('')}>
+          <button
+            className="icon-button"
+            aria-label={t('关闭错误')}
+            onClick={() => props.setError('')}
+          >
             ×
           </button>
         </div>
@@ -298,6 +306,7 @@ type AppShellProps = BranchRoutesProps & {
   setScreen: AppController['setScreen'];
   setSearchOpen: AppController['setSearchOpen'];
   openSettings: AppController['openSettings'];
+  closeSettings: AppController['closeSettings'];
   displayName: AppController['displayName'];
   snapshot: AppController['snapshot'];
   isPending: AppController['isPending'];
@@ -398,10 +407,11 @@ export function AppShell(props: AppShellProps) {
     >
       <ToastHost />
       <a className="skip-link" href="#main-content">
-        跳至工作区{' '}
+        {t('跳至工作区')}{' '}
       </a>
       <DesktopTitlebar
         menus={props.windowMenus}
+        onNewChat={props.screen === 'chat' ? () => props.newChat(null) : undefined}
         sidebar={props.sidebar}
         onSidebar={() => props.setSidebar((value) => !value)}
         navigation={props.history}

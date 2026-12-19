@@ -14,7 +14,8 @@ import {
   browserOriginOf,
   type BrowserToolResult,
 } from '../../contracts/src/browser.js';
-import type { ApprovalDescriptor } from '../../contracts/src/approval.js';
+import { userDenialFeedback, type ApprovalDescriptor } from '../../contracts/src/approval.js';
+import { approvalDenialCode } from './approval-state.js';
 import type {
   ToolAdmissionRecords,
   ToolArtifacts,
@@ -131,8 +132,9 @@ export class BrowserToolAdmission {
           return this.failBrowserTool(
             task,
             request,
-            verdict.status === 'DENIED' ? 'APPROVAL_DENIED' : 'APPROVAL_STALE',
+            verdict.status === 'DENIED' ? approvalDenialCode(verdict.request) : 'APPROVAL_STALE',
             'The origin was not approved for this task.',
+            userDenialFeedback(verdict.request),
           );
         this.host.approvals().markReleased(task, descriptor);
       }
@@ -251,6 +253,7 @@ export class BrowserToolAdmission {
     request: UserToolRequest,
     code: string,
     message: string,
+    userFeedback?: string,
   ): UserToolNextResult {
     if (request.resultArtifactHash)
       return {
@@ -271,6 +274,7 @@ export class BrowserToolAdmission {
       url: null,
       title: null,
       text: null,
+      ...(userFeedback ? { userFeedback } : {}),
       truncated: false,
       screenshotPath: null,
       bytes: 0,

@@ -31,7 +31,7 @@ it('reuses a complete cost-bound observation only inside one synchronous user re
   expect(read().allowedActions).toMatchObject({
     start: true,
     migrate: true,
-    configureCollaboration: true,
+    configureCluster: true,
   });
   const operation = f.store.getRecord<Operation>('operation', issued.execution!.operationId)!;
   // Trusted fault injection: a task total alone must never hide an individual reservation violation.
@@ -39,7 +39,7 @@ it('reuses a complete cost-bound observation only inside one synchronous user re
   expect(read().allowedActions).toMatchObject({
     start: false,
     migrate: false,
-    configureCollaboration: false,
+    configureCluster: false,
   });
   f.store.putRecord('operation', operation.id, operation);
   const facts = f.store.getRecord<ModelResultFacts>('model-result', operation.id)!;
@@ -51,13 +51,13 @@ it('reuses a complete cost-bound observation only inside one synchronous user re
   expect(read().allowedActions).toMatchObject({
     start: false,
     migrate: false,
-    configureCollaboration: false,
+    configureCluster: false,
   });
   f.store.putRecord('model-result', operation.id, facts);
   expect(read().allowedActions).toMatchObject({
     start: true,
     migrate: true,
-    configureCollaboration: true,
+    configureCluster: true,
   });
   f.store.putRecord('operation', operation.id, {
     ...operation,
@@ -68,7 +68,7 @@ it('reuses a complete cost-bound observation only inside one synchronous user re
   expect(unknown.allowedActions).toMatchObject({
     start: false,
     migrate: false,
-    configureCollaboration: false,
+    configureCluster: false,
   });
   expect(unknown.view.operations.find((value) => value.id === operation.id)?.status).toBe(
     'UNKNOWN',

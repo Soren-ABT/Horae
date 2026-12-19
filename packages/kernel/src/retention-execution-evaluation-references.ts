@@ -73,6 +73,7 @@ export function treatmentReferences(
 }
 export function trialReferences(value: z.infer<typeof S.Trial>): RetentionPolicyResult {
   return result([
+    ...(value.agentMd ?? []).flatMap((ref, i) => edges(ref.hash, 'opaque', `agentMd[${i}].hash`)),
     ...edges(value.policyHash, 'harness-policy', 'policyHash'),
     ...edges(value.resourcesHash, 'evaluation-resources', 'resourcesHash'),
     ...edges(value.initialStateHash, 'evaluation-initial-state', 'initialStateHash'),
@@ -148,6 +149,9 @@ function comparisonReferences(value: z.infer<typeof EvaluationPackSchema>['harne
     ? [
         ...edges(value.hypothesisHash, 'opaque', 'harnessComparison.hypothesisHash'),
         ...value.armBindings.flatMap((arm, index) => [
+          ...(arm.agentMd ?? []).flatMap((ref, i) =>
+            edges(ref.hash, 'opaque', `harnessComparison.armBindings[${index}].agentMd[${i}].hash`),
+          ),
           ...edges(
             arm.policyHash,
             'harness-policy',
@@ -223,7 +227,10 @@ export function reportReferences(value: z.infer<typeof S.Report>): RetentionPoli
     ...edges(value.packHash, 'evaluation-pack', 'packHash'),
     ...edges(value.baselineHash, 'harness-policy', 'baselineHash'),
     ...edges(value.candidateHash, 'harness-policy', 'candidateHash'),
-    ...value.outcomes.flatMap((outcome) => outcomeReferences(outcome).edges),
+    ...value.outcomes.flatMap((outcome, index) => [
+      ...outcomeReferences(outcome).edges,
+      ...edges(outcome.inputHash, 'evaluation-attempt-input', `outcomes[${index}].inputHash`),
+    ]),
     ...edges(
       value.confirmationDesign?.buildHash,
       'evaluation-build',

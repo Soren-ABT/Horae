@@ -195,17 +195,52 @@ export function toolDefinitions(names: readonly string[]): readonly ToolDefiniti
 
 const { $schema, ...knowledgeTargetParameters } = z.toJSONSchema(KnowledgeTargetSchema);
 
+/** A tool name alone cannot upgrade an issued workspace request. Only inspect
+ * the discriminant of this tool's own edit variants in the frozen envelope. */
+export function workspaceEditDeclaration(
+  envelope: unknown,
+  operation: 'append' | 'patch',
+): 'offered' | 'legacy' | undefined {
+  const options = (envelope as { oneOf?: unknown } | null)?.oneOf;
+  if (!Array.isArray(options)) return;
+  const edit = options.find((item) => item?.properties?.name?.const === 'workspace.edit');
+  const variants = edit?.properties?.arguments?.properties?.edits?.items?.oneOf;
+  if (!Array.isArray(variants)) return;
+  const ops = new Set(variants.map((item) => item?.properties?.op?.const));
+  if (ops.has(operation)) return 'offered';
+  // A missing or partial schema cannot prove that a historical call was rejected.
+  const expected = ['create', 'write', 'replace', 'delete'];
+  if (operation === 'patch' && ops.has('append')) expected.push('append');
+  if (variants.length === expected.length && expected.every((op) => ops.has(op))) return 'legacy';
+}
+
 /** The native call carries metadata alongside the tool's own arguments. */
 export function nativeToolSchemas(
   names: readonly string[],
   coordination?: unknown,
+  issuedEnvelope?: unknown,
 ): readonly NativeToolSchema[] {
   return toolDefinitions(names).map(({ name, description, parameters }) => {
-    const properties = {
+    const properties: Record<string, unknown> = {
       ...(parameters.properties as Record<string, unknown> | undefined),
       ...(name.startsWith('knowledge.') ? { knowledgeTarget: knowledgeTargetParameters } : {}),
       ...(coordination ? { coordination } : {}),
     };
+    if (name === 'workspace.edit' && issuedEnvelope !== undefined) {
+      // Project only trusted registry parameters. Never splice schema fragments from a prompt
+      // into a native declaration or mutate the registry shared by other turns.
+      const edits = structuredClone(properties.edits) as {
+        items: { oneOf: { properties: { op: { const: string } } }[] };
+      };
+      edits.items.oneOf = edits.items.oneOf.filter((item) => {
+        const op = item.properties.op.const;
+        return (
+          (op !== 'append' && op !== 'patch') ||
+          workspaceEditDeclaration(issuedEnvelope, op) === 'offered'
+        );
+      });
+      properties.edits = edits;
+    }
     return { name, description, parameters: { ...parameters, properties } };
   });
 }

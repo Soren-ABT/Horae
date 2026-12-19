@@ -91,10 +91,11 @@ test('real immutable edits, independent review, and the actual execution environ
     '',
   ].join('\n');
   const editedAnswer = original.replace('answer = 41', 'answer = 42');
+  const initialAnswer = original.replace('answer = 41', 'answer = 40');
   const longOriginal =
     '// long file pagination\n' + 'const text = 0;\n'.repeat(1400) + 'export const tail = 1;\n';
   writeFileSync(join(source, 'long.ts'), longOriginal);
-  writeFileSync(join(source, 'answer.ts'), original);
+  writeFileSync(join(source, 'answer.ts'), initialAnswer);
   writeFileSync(join(source, 'obsolete.txt'), 'remove from working copy only\n');
   let processExited: Promise<void> | undefined;
   let application: ElectronApplication | undefined;
@@ -111,7 +112,7 @@ test('real immutable edits, independent review, and the actual execution environ
         const proposal: WorkProposal = {
           version: 1,
           kind: 'tool',
-          message: 'Offline SDK fixture: request four edits in the authorized project directory.',
+          message: calls === 1 ? '先把答案改为 41。' : '把答案改为 42，并更新项目说明。',
           frontier: {
             summary: 'Synthetic transport; real workspace execution.',
             nextSteps: [],
@@ -121,34 +122,45 @@ test('real immutable edits, independent review, and the actual execution environ
             name: 'workspace.edit',
             arguments: {
               expectedRevisionHash: revisionHash,
-              edits: [
-                {
-                  op: 'replace',
-                  path: 'long.ts',
-                  expectedHash: createHash('sha256').update(longOriginal).digest('hex'),
-                  oldText: 'export const tail = 1;',
-                  newText: 'export const tail = 2;',
-                },
-                {
-                  op: 'write',
-                  path: 'answer.ts',
-                  expectedHash: createHash('sha256').update(original).digest('hex'),
-                  content: editedAnswer,
-                },
-                {
-                  op: 'create',
-                  path: 'notes.md',
-                  expectedHash: null,
-                  content: '# Local fixture\n<iframe src="app://local/index.html"></iframe>\n',
-                },
-                {
-                  op: 'delete',
-                  path: 'obsolete.txt',
-                  expectedHash: createHash('sha256')
-                    .update('remove from working copy only\n')
-                    .digest('hex'),
-                },
-              ],
+              edits:
+                calls === 1
+                  ? [
+                      {
+                        op: 'write',
+                        path: 'answer.ts',
+                        expectedHash: createHash('sha256').update(initialAnswer).digest('hex'),
+                        content: original,
+                      },
+                    ]
+                  : [
+                      {
+                        op: 'replace',
+                        path: 'long.ts',
+                        expectedHash: createHash('sha256').update(longOriginal).digest('hex'),
+                        oldText: 'export const tail = 1;',
+                        newText: 'export const tail = 2;',
+                      },
+                      {
+                        op: 'write',
+                        path: 'answer.ts',
+                        expectedHash: createHash('sha256').update(original).digest('hex'),
+                        content: editedAnswer,
+                      },
+                      {
+                        op: 'create',
+                        path: 'notes.md',
+                        expectedHash: null,
+                        content:
+                          '# Local fixture\n<iframe src="app://local/index.html"></iframe>\n',
+                      },
+                      {
+                        op: 'delete',
+                        path: 'obsolete.txt',
+                        expectedHash: createHash('sha256')
+                          .update('remove from working copy only\n')
+                          .digest('hex'),
+                      },
+                    ],
             },
           },
         };
@@ -236,11 +248,28 @@ test('real immutable edits, independent review, and the actual execution environ
       maxSteps: 1,
     });
     await service.drain();
+    const first = (await service.handle('desktop.userTask', {
+      taskId: created.task.id,
+    })) as UserTaskView;
+    expect(first.workspace?.sequence).toBe(1);
+    expect(readFileSync(join(source, 'answer.ts'), 'utf8')).toBe(original);
+    const continued = (await service.handle('desktop.appendUserMessage', {
+      taskId: created.task.id,
+      expectedRevision: first.view.task.revision,
+      message: '把 41 改成 42，再补齐说明并清理旧文件。',
+    })) as TaskView;
+    revisionHash = first.workspace!.revisionHash;
+    await service.handle('desktop.startUserTask', {
+      taskId: created.task.id,
+      expectedRevision: continued.task.revision,
+      maxSteps: 1,
+    });
+    await service.drain();
     const edited = (await service.handle('desktop.userTask', {
       taskId: created.task.id,
     })) as UserTaskView;
-    expect(calls).toBe(1);
-    expect(edited.workspace?.sequence).toBe(1);
+    expect(calls).toBe(2);
+    expect(edited.workspace?.sequence).toBe(2);
     expect(edited.toolRequests[0]?.state).toBe('SUCCEEDED');
     expect(edited.workspace?.rootPath).toBe(source);
     // Project edits publish before review; review records an independent human decision.
@@ -314,7 +343,9 @@ test('real immutable edits, independent review, and the actual execution environ
         window.setContentSize(1707, 1020);
         return size;
       });
-      const card = page.getByRole('region', { name: '本次修改', exact: true });
+      const cards = page.getByRole('region', { name: '本次修改', exact: true });
+      await expect(cards).toHaveCount(2);
+      const card = cards.last();
       const composer = page.locator('.chat-main textarea').first();
       const draft = '这两个文件分别改了什么？';
       await composer.fill(draft);
@@ -324,6 +355,18 @@ test('real immutable edits, independent review, and the actual execution environ
       const open = (path: string) =>
         card.getByRole('button', { name: '在右侧打开文件 ' + path, exact: true });
       const longEditor = dock.getByRole('textbox', { name: 'long.ts', exact: true });
+      await test.step('read the first reply after a second reply changed the same file', async () => {
+        const firstCard = cards.first();
+        await expect(firstCard).toContainText('已编辑 answer.ts');
+        await expect(firstCard.getByTitle('撤销这次修改')).toHaveCount(0);
+        await firstCard.getByRole('button', { name: '查看变更' }).click();
+        const firstDiff = dock.getByRole('article', { name: 'answer.ts', exact: true });
+        await expect(firstDiff.locator('.is-remove code')).toHaveText('export const answer = 40;');
+        await expect(firstDiff.locator('.is-add code')).toHaveText('export const answer = 41;');
+        await expect(dock.getByRole('article')).toHaveCount(1);
+        await capture('first-reply-after-second-edit');
+        await tabs.getByRole('button', { name: '关闭标签 本轮修改', exact: true }).click();
+      });
       await open('long.ts').click();
       await expect(longEditor).toBeVisible();
       await dock.getByRole('separator', { name: '调整工作面板宽度' }).press('End');
@@ -428,6 +471,13 @@ test('real immutable edits, independent review, and the actual execution environ
       await card.getByRole('button', { name: '查看变更', exact: true }).click();
       const diff = dock.getByRole('region', { name: '文件差异', exact: true });
       await expect(diff.getByRole('article')).toHaveCount(4);
+      const currentAnswer = diff.getByRole('article', { name: 'answer.ts', exact: true });
+      await expect(currentAnswer.locator('.is-remove code')).toHaveText(
+        'export const answer = 41;',
+      );
+      await expect(currentAnswer.locator('.is-add code')).toHaveText('export const answer = 42;');
+      await dock.getByTitle('打开工作区版本历史').click();
+      await tabs.getByRole('button', { name: '关闭标签 本轮修改', exact: true }).press('Enter');
       await expect(diff.getByRole('article', { name: 'long.ts', exact: true })).toContainText(
         'export const tail = 2;',
       );
@@ -676,7 +726,7 @@ test('real immutable edits, independent review, and the actual execution environ
       if (path === 'answer.ts') {
         await expect(sourceToggle).toHaveCount(0);
         await expect(modal.locator('.document-diff .diff-remove code')).toHaveText(
-          'export const answer = 41;',
+          'export const answer = 40;',
         );
         await expect(modal.locator('.document-diff .diff-add code')).toHaveText(
           'export const answer = 42;',
@@ -869,11 +919,16 @@ test('real immutable edits, independent review, and the actual execution environ
       }, created.task.id);
       await page
         .getByRole('region', { name: '本次修改', exact: true })
+        .last()
         .getByRole('button', { name: '查看变更', exact: true })
         .click();
+      await expect(
+        dock.getByRole('article', { name: 'answer.ts', exact: true }).locator('.is-add code'),
+      ).toHaveText('export const answer = 42;');
+      await dock.getByTitle('打开工作区版本历史').click();
       const selector = dock.getByRole('combobox', { name: '选择修改版本' });
       const answer = dock.getByRole('article', { name: 'answer.ts', exact: true });
-      await expect(answer.locator('.is-add code')).toHaveText('export const answer = 41;');
+      await expect(answer.locator('.is-add code')).toHaveText('export const answer = 40;');
       await selector.focus();
       await selector.selectOption(edited.workspace!.revisionHash);
       await expect(selector).toBeFocused();
@@ -898,7 +953,7 @@ test('real immutable edits, independent review, and the actual execution environ
       await dock.getByRole('tab', { name: '变更', exact: true }).click();
       await expect(selector).toHaveValue(edited.workspace!.revisionHash);
       await selector.selectOption('');
-      await expect(answer.locator('.is-add code')).toHaveText('export const answer = 41;');
+      await expect(answer.locator('.is-add code')).toHaveText('export const answer = 40;');
     });
     const closed = application.waitForEvent('close');
     await page.evaluate(() => (window as unknown as { horae: DesktopApi }).horae.shutdownAndExit());

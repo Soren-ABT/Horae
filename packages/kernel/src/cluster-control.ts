@@ -51,7 +51,6 @@ export class ClusterControlAuthority {
     const resourceSnapshot = new ModelResourceAuthority(this.store, this.artifacts).snapshot(t.id);
     const delegated =
       resourceSnapshot?.preferences.strategy === 'SINGLE' &&
-      !resourceSnapshot.preferences.extraReview &&
       i.strategy === 'DELEGATED' &&
       !i.resourcePolicy;
     if (
@@ -59,7 +58,7 @@ export class ClusterControlAuthority {
       !delegated &&
       (!i.resourcePolicy ||
         resourceSnapshot.preferences.strategy !== 'ULTRA' ||
-        i.resourcePolicy.extraReview !== resourceSnapshot.preferences.extraReview)
+        i.resourcePolicy.extraReview)
     )
       fail(
         'RESOURCE_STRATEGY_FROZEN',

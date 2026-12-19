@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Icon } from './icons.js';
 import './desktop-titlebar.css';
@@ -14,6 +15,7 @@ export interface WindowMenuItem {
 interface TitlebarProps {
   menus: Array<{ label: string; items: WindowMenuItem[] }>;
   sidebar: boolean;
+  onNewChat?: (() => void) | undefined;
   onSidebar: () => void;
   navigation: { canBack: boolean; canForward: boolean; back: () => void; forward: () => void };
 }
@@ -22,39 +24,51 @@ function WindowNavigation({
   navigation,
   sidebar,
   onSidebar,
-}: Pick<TitlebarProps, 'navigation' | 'sidebar' | 'onSidebar'>) {
+  onNewChat,
+}: Pick<TitlebarProps, 'navigation' | 'sidebar' | 'onSidebar' | 'onNewChat'>) {
   return (
     <div className="window-navigation">
       <button
-        title="后退 · Alt+←"
-        aria-label="后退"
+        title={t('后退 · Alt+←')}
+        aria-label={t('后退')}
         disabled={!navigation.canBack}
         onClick={navigation.back}
       >
         <Icon name="arrow-left" size={20} />
       </button>
       <button
-        title="前进 · Alt+→"
-        aria-label="前进"
+        title={t('前进 · Alt+→')}
+        aria-label={t('前进')}
         disabled={!navigation.canForward}
         onClick={navigation.forward}
       >
         <Icon name="arrow-right" size={20} />
       </button>
       <button
-        title="切换左侧栏 · Ctrl+Shift+S"
-        aria-label={sidebar ? '收起任务侧栏' : '展开任务侧栏'}
+        title={t('切换左侧栏 · Ctrl+Shift+S')}
+        aria-label={sidebar ? t('收起任务侧栏') : t('展开任务侧栏')}
         aria-pressed={sidebar}
         aria-controls="task-sidebar"
         onClick={onSidebar}
       >
         <Icon name="panel-left" size={20} />
       </button>
+      {onNewChat && !sidebar && (
+        <button type="button" aria-label={t('新任务首页')} title={t('新聊天')} onClick={onNewChat}>
+          <Icon name="new-chat" size={18} />
+        </button>
+      )}
     </div>
   );
 }
 
-export function DesktopTitlebar({ menus, sidebar, onSidebar, navigation }: TitlebarProps) {
+export function DesktopTitlebar({
+  menus,
+  sidebar,
+  onSidebar,
+  navigation,
+  onNewChat,
+}: TitlebarProps) {
   const [open, setOpen] = useState<number | null>(null);
   const root = useRef<HTMLElement>(null);
   const prior = useRef<HTMLElement | null>(null);
@@ -96,11 +110,16 @@ export function DesktopTitlebar({ menus, sidebar, onSidebar, navigation }: Title
     };
   }, [open]);
   return (
-    <header className="desktop-titlebar" ref={root} aria-label="窗口工具栏">
-      <WindowNavigation navigation={navigation} sidebar={sidebar} onSidebar={onSidebar} />
+    <header className="desktop-titlebar" ref={root} aria-label={t('窗口工具栏')}>
+      <WindowNavigation
+        navigation={navigation}
+        sidebar={sidebar}
+        onSidebar={onSidebar}
+        onNewChat={onNewChat}
+      />
       <nav
         role="menubar"
-        aria-label="应用菜单栏"
+        aria-label={t('应用菜单栏')}
         className="desktop-menubar"
         onKeyDown={(event) => {
           if (event.key === 'Tab' && open !== null) {
@@ -140,7 +159,7 @@ export function DesktopTitlebar({ menus, sidebar, onSidebar, navigation }: Title
             <button
               type="button"
               role="menuitem"
-              aria-label={index === 0 ? '应用菜单' : menu.label + '菜单'}
+              aria-label={index === 0 ? t('应用菜单') : t('{label}菜单', { label: menu.label })}
               className="desktop-menu-trigger"
               data-menu-index={index}
               aria-haspopup="menu"

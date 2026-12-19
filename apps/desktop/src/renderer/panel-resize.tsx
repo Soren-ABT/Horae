@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import {
   useLayoutEffect,
   useRef,
@@ -318,9 +319,9 @@ export function PanelResizeHandle({
       aria-valuemin={resize.min}
       aria-valuemax={resize.maximum}
       aria-valuenow={resize.width}
-      aria-valuetext={`${resize.width} 像素`}
+      aria-valuetext={t('{width} 像素', { width: resize.width })}
       tabIndex={0}
-      title="拖动调整宽度；方向键微调，Shift 加速，Home/End 到边界，双击复位"
+      title={t('拖动调整宽度；方向键微调，Shift 加速，Home/End 到边界，双击复位')}
     />
   );
 }

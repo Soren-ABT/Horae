@@ -1,3 +1,4 @@
+import { writeFits } from './workspace-write-budget.js';
 import { canonicalJson, HoraeError, type Task } from '../../contracts/src/index.js';
 import {
   ToolCapabilityManifestSchema,
@@ -183,9 +184,7 @@ export class ToolAdmissionPolicy {
         ).filter(
           (name) =>
             task.allowedCapabilities.includes(name) &&
-            (name !== 'workspace.edit' ||
-              workspace.writtenBytesUsed + workspace.writtenBytesReserved + 1048576 <=
-                32 * 1048576),
+            (name !== 'workspace.edit' || writeFits(workspace)),
         ),
       );
     const executionGrant = this.host.executions().grant(task.id),

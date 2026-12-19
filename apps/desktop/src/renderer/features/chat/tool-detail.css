@@ -1,0 +1,136 @@
+.activity-read-content.file-snapshot {
+  margin: 4px 0 8px;
+  padding: 9px 14px 12px;
+  color: var(--text);
+  border-radius: var(--radius-lg);
+  corner-shape: var(--curve-sheet);
+  background: var(--surface-soft);
+}
+.file-snapshot header {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-block-end: 4px;
+  color: var(--text-secondary);
+}
+.file-snapshot header small {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.file-snapshot header button {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  min-height: 26px;
+  min-width: 26px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.file-snapshot header button[aria-pressed='true'] {
+  background: var(--surface);
+  color: var(--text);
+}
+.file-snapshot header button:is(:hover, :focus-visible) {
+  background: var(--surface-sunken);
+  color: var(--text);
+}
+.activity-read-row .activity-read-content.file-snapshot header + pre {
+  margin: 0;
+  padding: 4px 0;
+  border: none;
+  border-radius: 0;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+.activity-read-row .file-snapshot.activity-read-content pre[data-wrap] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.activity-read-row .file-snapshot[data-prose] pre {
+  font: var(--chat-detail-size)/1.65 var(--chat-font);
+}
+.activity-read-content.file-snapshot pre,
+.command-output pre,
+.command-line code {
+  tab-size: 4;
+  font-variant-ligatures: none;
+  text-autospace: no-autospace;
+}
+.file-snapshot .file-snapshot-line {
+  --marker-width: calc(3ch + 12px);
+  display: block;
+  min-height: 1lh;
+  padding-inline-start: var(--marker-width);
+  margin-inline-start: 0;
+}
+.file-snapshot pre:not([data-wrap]) .file-snapshot-line {
+  min-width: max-content;
+}
+.file-snapshot-line::before {
+  box-sizing: border-box;
+  position: sticky;
+  inset-inline-start: 0;
+  display: inline-block;
+  content: attr(data-line);
+  width: var(--marker-width);
+  padding-inline-end: 12px;
+  margin-inline-start: calc(-1 * var(--marker-width));
+  text-align: end;
+  user-select: none;
+  color: var(--text-muted);
+  background: var(--surface-soft);
+  font-variant-numeric: tabular-nums;
+}
+.file-snapshot-line:hover {
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
+}
+.file-snapshot-line:hover::before {
+  color: var(--text-secondary);
+}
+.command-output pre[data-placeholder] {
+  color: var(--text-secondary);
+}
+.command-caution {
+  color: var(--warning);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.command-output .log-pagination {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+.command-output .log-pagination span {
+  font-variant-numeric: tabular-nums;
+  margin-inline: 6px;
+  white-space: nowrap;
+}
+.command-output .log-pagination button[aria-disabled='true'] {
+  opacity: 0.4;
+  cursor: default;
+}
+.command-output .log-retry {
+  color: var(--accent-strong);
+}
+@container chat-column (max-width:420px) {
+  .chat-column .command-output,
+  .activity-read-content.file-snapshot {
+    padding-inline: 10px;
+  }
+  .chat-column .command-output header {
+    gap: 3px;
+  }
+}
+@media (any-pointer: coarse) {
+  .chat-column .command-output button,
+  .chat-column .file-snapshot button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}

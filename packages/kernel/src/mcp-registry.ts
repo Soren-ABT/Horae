@@ -11,6 +11,8 @@ import {
 } from '../../contracts/src/mcp-registry.js';
 import type { Store } from '../../storage/src/index.js';
 import { pluginMcpBindingCurrent } from './extension-tools.js';
+import { defaultMcpServers } from '../../knowledge/src/scholarly-catalog.js';
+const defaults = defaultMcpServers();
 
 export const MCP_SERVER_RECORD = 'managed-mcp-server';
 
@@ -20,7 +22,9 @@ function error(code: string, message: string): never {
 
 export function readMcpServer(store: Pick<Store, 'getRecord'>, id: string) {
   const raw = store.getRecord(MCP_SERVER_RECORD, id);
-  return raw === undefined ? null : ManagedMcpServerSchema.parse(raw);
+  return raw === undefined
+    ? (defaults.find((server) => server.config.id === id) ?? null)
+    : ManagedMcpServerSchema.parse(raw);
 }
 
 export class McpRegistry {
@@ -30,9 +34,15 @@ export class McpRegistry {
   ) {}
 
   list() {
-    return this.store
+    const configured = this.store
       .listRecords<unknown>(MCP_SERVER_RECORD)
       .map((item) => ManagedMcpServerSchema.parse(item));
+    return [
+      ...configured,
+      ...defaults.filter(
+        (item) => !configured.some((server) => server.config.id === item.config.id),
+      ),
+    ];
   }
 
   read(raw: unknown) {

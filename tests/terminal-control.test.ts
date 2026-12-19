@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Engine } from '../packages/kernel/src/engine.js';
+import { restoreAcceptedChat } from './helpers/legacy-user-mode.js';
 import { openStore, ArtifactStore, type Store } from '../packages/storage/src/index.js';
 import { canonicalJson } from '../packages/contracts/src/index.js';
 import { estimateReservation } from '../packages/providers/src/billing.js';
@@ -179,12 +180,7 @@ function closed(status: 'ACCEPTED' | 'CANCELLED') {
   start(env);
   const result = settle(env, 'candidate');
   if (status === 'ACCEPTED') {
-    /*
-     * Chat delivery ends in READY with no review gate. ACCEPTED remains a
-     * legacy/retained-candidate state, so reach it through the independent
-     * selection + review interface rather than through a chat turn. The
-     * closed-task controls below still must not reopen it.
-     */
+    // Seed the persisted terminal state a pre-upgrade client would have written.
     const candidate = result.candidatePortfolio!.candidates.find(
       (entry) => entry.candidate.scopeId === null,
     )!.candidate;
@@ -195,13 +191,7 @@ function closed(status: 'ACCEPTED' | 'CANCELLED') {
       artifactHash: candidate.artifactHash,
       reason: 'Retain the delivered candidate explicitly for terminal-control coverage.',
     });
-    env.engine.userReview({
-      taskId: env.taskId,
-      expectedRevision: selected.task.revision,
-      turnId: candidate.turnId,
-      artifactHash: candidate.artifactHash,
-      decision: 'APPROVE',
-    });
+    restoreAcceptedChat(env.store, selected.task, candidate);
   } else
     env.engine.userStop({
       taskId: env.taskId,

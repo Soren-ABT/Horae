@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import { useSyncExternalStore } from 'react';
 import {
   MOTION_OPTIONS,
@@ -57,6 +58,7 @@ const prismOptions: { value: PrismPalette; label: string }[] = [
 const fontOptions: { value: InterfaceFont; label: string }[] = [
   { value: 'theme', label: '跟随风格' },
   { value: 'source-han', label: '思源黑体' },
+  { value: 'claude', label: 'Claude 风格' },
 ];
 const contentFontOptions: { value: ContentFont; label: string }[] = [
   { value: 'interface', label: '沿用界面设置' },
@@ -101,7 +103,7 @@ function PreviewOptions<T extends string>({
               )}
             </span>
             <span className="st-preview-caption">
-              {option.label}
+              {t(option.label)}
               <Icon name="check" size={13} />
             </span>
           </label>
@@ -116,7 +118,7 @@ function PrismPaletteOptions({ appearance }: { appearance: Appearance }) {
   const dark = appearance.colorMode === 'dark' || (appearance.colorMode === 'system' && systemDark);
   return (
     <PreviewOptions
-      label="棱镜配色"
+      label={t('棱镜配色')}
       name="prism-palette"
       value={dark ? appearance.prismDark : appearance.prismLight}
       options={prismOptions}
@@ -138,9 +140,9 @@ export function AppearanceSettings() {
   const appearance = useSyncExternalStore(subscribeAppearance, getAppearance, getAppearance);
   const stored = isAppearanceStorageAvailable();
   return (
-    <SettingsPage title="外观" className="st-preferences st-appearance">
+    <SettingsPage title={t('外观')} className="st-preferences st-appearance">
       <PreviewOptions
-        label="界面风格"
+        label={t('界面风格')}
         name="appearance-style"
         value={appearance.style}
         options={styleOptions}
@@ -148,7 +150,7 @@ export function AppearanceSettings() {
       />
       {appearance.style === 'prism' && <PrismPaletteOptions appearance={appearance} />}
       <PreviewOptions
-        label="颜色模式"
+        label={t('颜色模式')}
         name="appearance-color-mode"
         value={appearance.colorMode}
         options={modeOptions}
@@ -156,14 +158,14 @@ export function AppearanceSettings() {
       />
       <SettingsCard>
         <SettingsRow
-          label="界面字体"
+          label={t('界面字体')}
           htmlFor="interface-font"
           control={
             <Select
               id="interface-font"
-              label="界面字体"
+              label={t('界面字体')}
               value={appearance.font}
-              options={fontOptions}
+              options={fontOptions.map((option) => ({ ...option, label: t(option.label) }))}
               onChange={(font) => setAppearance({ font })}
             />
           }
@@ -171,28 +173,31 @@ export function AppearanceSettings() {
       </SettingsCard>
       <details className="st-appearance-advanced">
         <summary>
-          高级
+          {t('高级')}
           <Icon name="chevron-down" size={16} />
         </summary>
         <SettingsCard>
           <SettingsRow
-            label="内容字体"
+            label={t('内容字体')}
             htmlFor="content-font"
             control={
               <Select
                 id="content-font"
-                label="内容字体"
+                label={t('内容字体')}
                 value={appearance.contentFont}
-                options={contentFontOptions}
+                options={contentFontOptions.map((option) => ({
+                  ...option,
+                  label: t(option.label),
+                }))}
                 onChange={(contentFont) => setAppearance({ contentFont })}
               />
             }
           />
           <SettingsRow
-            label="界面缩放"
+            label={t('界面缩放')}
             control={
               <Segmented
-                label="界面缩放"
+                label={t('界面缩放')}
                 value={String(appearance.uiScale)}
                 options={scaleOptions}
                 onChange={(next) => setAppearance({ uiScale: Number(next) })}
@@ -200,12 +205,12 @@ export function AppearanceSettings() {
             }
           />
           <SettingsRow
-            label="动态效果"
+            label={t('动态效果')}
             control={
               <Segmented
-                label="动态效果"
+                label={t('动态效果')}
                 value={appearance.motion}
-                options={motionOptions}
+                options={motionOptions.map((option) => ({ ...option, label: t(option.label) }))}
                 onChange={(next) => setAppearance({ motion: next })}
               />
             }
@@ -213,12 +218,12 @@ export function AppearanceSettings() {
           {sizeFields.map(({ key, id, label, min, max }) => (
             <SettingsRow
               key={key}
-              label={label}
+              label={t(label)}
               htmlFor={id}
               control={
                 <NumberField
                   id={id}
-                  label={label}
+                  label={t(label)}
                   value={appearance[key] ?? (appearance.style === 'paper' ? 16 : 15)}
                   min={min}
                   max={max}
@@ -232,13 +237,13 @@ export function AppearanceSettings() {
       </details>
       {stored ? null : (
         <p className="st-section-desc" role="status">
-          无法写入本机存储，本次改动只在本会话内生效。
+          {t('无法写入本机存储，本次改动只在本会话内生效。')}
         </p>
       )}
       <div className="st-actions st-preference-footer">
-        <span>保存在此设备</span>
+        <span>{t('保存在此设备')}</span>
         <button type="button" className="st-button" onClick={() => resetAppearance()}>
-          恢复默认外观
+          {t('恢复默认外观')}
         </button>
       </div>
     </SettingsPage>

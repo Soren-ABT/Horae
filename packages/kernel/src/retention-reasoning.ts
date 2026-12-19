@@ -36,7 +36,8 @@ const ReasoningView = z.strictObject({
     pause: z.boolean(),
     resume: z.boolean(),
     cancel: z.boolean(),
-    check: z.boolean(),
+    // Receipts made before the reply reviewer was retired include this action.
+    check: z.boolean().optional(),
     handoff: z.boolean(),
   }),
 });

@@ -61,7 +61,7 @@ const Hit = Block.extend({
   excerptEndLine: Count,
 });
 const SearchResult = z.strictObject({
-  indexVersion: z.literal(BLOCK_INDEX_VERSION),
+  indexVersion: z.enum(['unicode-block-bm25-v2', BLOCK_INDEX_VERSION]),
   scannedBytes: Count,
   blocks: z.array(Block),
   hits: z.array(Hit),

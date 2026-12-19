@@ -47,6 +47,10 @@ async function fixture() {
     old: new archived.Engine(store, artifacts, owner),
   };
 }
+function currentChatCapabilities(old: NonNullable<ReturnType<Engine['userGet']>>) {
+  const { configureCollaboration, ...actions } = old.allowedActions as typeof old.allowedActions & { configureCollaboration: boolean };
+  return { ...old, allowedActions: { ...actions, configureCluster: configureCollaboration, review: false }, modelAvailability: { primary: 'AVAILABLE' } };
+}
 function equivalent(f: Awaited<ReturnType<typeof fixture>>) {
   expect(f.engine.view(ACTIVE_TASK)).toEqual(f.old.view(ACTIVE_TASK));
   expect(f.engine.selectedTaskView(ACTIVE_TASK)).toEqual(f.old.selectedTaskView(ACTIVE_TASK));
@@ -56,7 +60,7 @@ function equivalent(f: Awaited<ReturnType<typeof fixture>>) {
     { beforeSequence: 110, limit: 7 },
   ])
     expect(f.engine.userGet({ taskId: ACTIVE_TASK, ...page })).toEqual(
-      f.old.userGet({ taskId: ACTIVE_TASK, ...page }),
+      currentChatCapabilities(f.old.userGet({ taskId: ACTIVE_TASK, ...page })!),
     );
 }
 
@@ -135,7 +139,7 @@ it('retains evidence check sequence, repeated check ordering and unindexed histo
 
 it('reuses verified small CAS bodies within a reply, bounds retained bytes and verifies again on the next reply', async () => {
   const f = await fixture();
-  const latest = f.old.userGet({ taskId: ACTIVE_TASK, latest: true })!;
+  const latest = currentChatCapabilities(f.old.userGet({ taskId: ACTIVE_TASK, latest: true })!);
   const hash = latest.messages[0]!.artifactHash;
   const read = vi.spyOn(f.artifacts, 'read');
   expect(f.engine.userGet({ taskId: ACTIVE_TASK, latest: true })).toEqual(latest);

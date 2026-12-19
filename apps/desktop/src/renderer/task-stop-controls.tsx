@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { useEffect, useState } from 'react';
 import type { z } from 'zod';
 import type {
@@ -47,6 +48,12 @@ export function stopIsConfirmed(
   );
 }
 
+function stopNotice({ input }: StopFeedback) {
+  return t('目标 Run：{id}。取消不会回滚已经发生的副作用。', {
+    id: input.expectedRunId ?? t('无'),
+  });
+}
+
 export function TaskStopControls({
   task,
   perform,
@@ -75,7 +82,7 @@ export function TaskStopControls({
           window.horae.getUserExecutions({ taskId: feedback.input.taskId, limit: 1 }),
         ]);
         if (!current) return;
-        if (!latest) throw new Error('无法读取目标任务。');
+        if (!latest) throw new Error(t('无法读取目标任务。'));
         const phase: Phase =
           (latest.run?.id ?? null) !== feedback.input.expectedRunId
             ? 'STALE'
@@ -92,7 +99,7 @@ export function TaskStopControls({
               ? {
                   input: old.input,
                   phase: 'UNCONFIRMED',
-                  error: error instanceof Error ? error.message : '状态核对失败。',
+                  error: error instanceof Error ? error.message : t('状态核对失败。'),
                 }
               : old,
           );
@@ -126,7 +133,7 @@ export function TaskStopControls({
             ? {
                 input,
                 phase: 'UNCONFIRMED',
-                error: error instanceof Error ? error.message : '停止请求未确认。',
+                error: error instanceof Error ? error.message : t('停止请求未确认。'),
               }
             : old,
         );
@@ -144,24 +151,24 @@ export function TaskStopControls({
             disabled={isPending('stop-PAUSE')}
             onClick={() => stop('PAUSE')}
           >
-            {isPending('stop-PAUSE') ? '正在请求暂停…' : '暂停后续推进'}
+            {isPending('stop-PAUSE') ? t('正在请求暂停…') : t('暂停后续推进')}
           </button>
         )}
         {active && (
           <button
             className={compact ? 'composer-send composer-stop' : 'text-button'}
             type="button"
-            aria-label={compact ? '停止当前执行' : undefined}
-            title={compact ? '停止当前执行' : undefined}
+            aria-label={compact ? t('停止当前执行') : undefined}
+            title={compact ? t('停止当前执行') : undefined}
             disabled={isPending('stop-INTERRUPT')}
             onClick={() => stop('INTERRUPT')}
           >
             {compact ? (
               <span className="stop-square" />
             ) : isPending('stop-INTERRUPT') ? (
-              '正在请求中止…'
+              t('正在请求中止…')
             ) : (
-              '中止当前执行'
+              t('中止当前执行')
             )}
           </button>
         )}
@@ -172,7 +179,7 @@ export function TaskStopControls({
             disabled={isPending('stop-CANCEL')}
             onClick={() => stop('CANCEL')}
           >
-            {isPending('stop-CANCEL') ? '正在请求取消…' : '取消任务'}
+            {isPending('stop-CANCEL') ? t('正在请求取消…') : t('取消任务')}
           </button>
         )}
       </div>
@@ -182,21 +189,19 @@ export function TaskStopControls({
           role="status"
           aria-live="polite"
         >
-          <strong>{phaseLabels[feedback.phase]}</strong>
+          <strong>{t(phaseLabels[feedback.phase])}</strong>
           {feedback.error && <span>{feedback.error}</span>}
           {feedback.phase === 'CONFIRMED' &&
             feedback.input.action === 'PAUSE' &&
             task.toolRequests.some((request) => request.state === 'QUEUED') && (
-              <span>尚有已授权工具排队；暂停保留它们，恢复后才会继续。</span>
+              <span>{t('尚有已授权工具排队；暂停保留它们，恢复后才会继续。')}</span>
             )}
-          <span>
-            目标 Run：{feedback.input.expectedRunId ?? '无'}。取消不会回滚已经发生的副作用。
-          </span>
+          <span>{stopNotice(feedback)}</span>
         </p>
       )}
       {!feedback && cancelled && (
         <p className="stop-feedback" role="status">
-          任务资格已取消；这不代表执行已结束，请在运行记录中核对未决项。
+          {t('任务资格已取消；这不代表执行已结束，请在运行记录中核对未决项。')}
         </p>
       )}
     </div>

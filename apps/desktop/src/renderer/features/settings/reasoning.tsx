@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import { useId, useState, type FormEvent } from 'react';
 import {
   DiscussionMaximumSchema,
@@ -33,13 +34,18 @@ export function ReasoningSettings({ resources, setResources, userTask, selected 
   const current =
     task && task.id === selected && !['ACCEPTED', 'CANCELLED'].includes(task.status) ? task : null;
   return (
-    <SettingsPage title="深入推理">
+    <SettingsPage title={t('深入推理')}>
       {(current || scope === 'current') && (
         <SettingsCard>
           <SettingsRow
-            label="应用范围"
+            label={t('应用范围')}
             control={
-              <Segmented label="应用范围" options={scopes} value={scope} onChange={setScope} />
+              <Segmented
+                label={t('应用范围')}
+                options={scopes.map((option) => ({ ...option, label: t(option.label) }))}
+                value={scope}
+                onChange={setScope}
+              />
             }
           />
         </SettingsCard>
@@ -53,7 +59,7 @@ export function ReasoningSettings({ resources, setResources, userTask, selected 
           />
         ) : (
           <p className="st-section-desc" role="status">
-            当前会话暂不可配置。
+            {t('当前会话暂不可配置。')}
           </p>
         )
       ) : resources ? (
@@ -72,7 +78,7 @@ export function ReasoningSettings({ resources, setResources, userTask, selected 
         />
       ) : (
         <p className="st-section-desc" role="status">
-          读取中…
+          {t('读取中…')}
         </p>
       )}
     </SettingsPage>
@@ -91,7 +97,7 @@ function CurrentReasoningSettings({ taskId, revision }: { taskId: string; revisi
       </p>
     ) : (
       <p className="st-section-desc" role="status">
-        读取中…
+        {t('读取中…')}
       </p>
     );
   }
@@ -158,9 +164,9 @@ function ReasoningPreferencesForm({
       await onSave({ mode: activeMode, maxDiscussionRounds: parsed.data });
       setMode(null);
       setRounds(null);
-      setFeedback({ text: '已保存', error: false });
+      setFeedback({ text: t('已保存'), error: false });
     } catch (error) {
-      setFeedback({ text: error instanceof Error ? error.message : '保存失败', error: true });
+      setFeedback({ text: error instanceof Error ? error.message : t('保存失败'), error: true });
     } finally {
       setSaving(false);
     }
@@ -170,12 +176,12 @@ function ReasoningPreferencesForm({
     <form className="st-section" onSubmit={save}>
       <SettingsCard>
         <SettingsRow
-          label="开启方式"
-          description={modeNotes[activeMode]}
+          label={t('开启方式')}
+          description={t(modeNotes[activeMode])}
           control={
             <Segmented
-              label="开启方式"
-              options={modes}
+              label={t('开启方式')}
+              options={modes.map((option) => ({ ...option, label: t(option.label) }))}
               value={activeMode}
               onChange={(next) => {
                 if (saving) return;
@@ -186,9 +192,9 @@ function ReasoningPreferencesForm({
           }
         />
         <SettingsRow
-          label="讨论轮数上限"
+          label={t('讨论轮数上限')}
           htmlFor={maximumId}
-          description="双方各发言两次计一轮，解决后即可结束"
+          description={t('双方各发言两次计一轮，解决后即可结束')}
           control={
             <span className="st-number">
               <input
@@ -208,7 +214,7 @@ function ReasoningPreferencesForm({
                   setRounds(event.target.value);
                 }}
               />
-              <span className="st-unit">轮</span>
+              <span className="st-unit">{t('轮')}</span>
             </span>
           }
         />
@@ -219,7 +225,7 @@ function ReasoningPreferencesForm({
           type="submit"
           disabled={saving || !changed || !parsed.success}
         >
-          保存
+          {t('保存')}
         </button>
         {feedback.text && (
           <span className="st-section-desc" role={feedback.error ? 'alert' : 'status'}>

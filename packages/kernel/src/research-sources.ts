@@ -44,7 +44,7 @@ import {
   type UserToolRequest,
   type UserTurnRecord,
 } from '../../contracts/src/user-task.js';
-import { checkPairedMetrics } from '../../verification/src/research-data.js';
+import { checkResearchMetrics } from '../../verification/src/research-data.js';
 import type { ArtifactStore, Store } from '../../storage/src/index.js';
 import { KnowledgeAuthority } from './knowledge-state.js';
 import type { ClusterTurn, ClusterScope } from '../../contracts/src/cluster.js';
@@ -1217,7 +1217,7 @@ export class ResearchSourceResolver implements ResearchCheckResolver {
       coverage: _coverage,
       studyValidity: _studyValidity,
       ...checked
-    } = checkPairedMetrics(result.text, analysis);
+    } = checkResearchMetrics(result.text, analysis);
     return {
       ...checked,
       scopeArtifactHashes: verification.scopeArtifactHashes,

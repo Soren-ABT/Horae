@@ -364,24 +364,6 @@ export class ClusterActionAuthority {
       fail('CLUSTER_STALE_CANDIDATE', 'Merge targets current candidate exactly');
     this.artifacts.read(a.candidateArtifactHash);
     if (
-      p.resourcePolicy?.extraReview &&
-      !s.reviewOf &&
-      a.disposition === 'INCLUDE' &&
-      !this.port
-        .scopes(p)
-        .some(
-          (review) =>
-            review.reviewOf?.scopeId === s.id &&
-            review.reviewOf.candidateArtifactHash === a.candidateArtifactHash &&
-            review.candidate?.scopeEpoch === review.epoch &&
-            review.state === 'CANDIDATE',
-        )
-    )
-      fail(
-        'CLUSTER_REVIEW_REQUIRED',
-        'Complete a separate review of this exact candidate before integration',
-      );
-    if (
       a.disposition === 'INCLUDE' &&
       s.workspaceRevisionHash &&
       s.baseWorkspaceRevisionHash &&

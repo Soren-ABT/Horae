@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import type { UserTaskView } from '../../../../../../packages/contracts/src/user-task.js';
 import { useSubagentList } from '../../subagent-history.js';
 import { sideAgentEntries } from './side-agent-list.js';
@@ -11,8 +12,8 @@ export function useSideAgents(task: UserTaskView, enabled: boolean, retry: numbe
     entries: sideAgentEntries(records ?? [], cluster),
     complete: !!cluster && !!records,
     errors: [
-      delegateError && '委派记录：' + delegateError,
-      clusterError && '集群工作包：' + clusterError,
+      delegateError && t('委派记录：') + delegateError,
+      clusterError && t('集群工作包：') + clusterError,
     ].filter(Boolean),
   };
 }

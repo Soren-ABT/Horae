@@ -1,8 +1,5 @@
-import {
-  reasoningExecutionContext,
-  localReasoningHistory,
-  localReasoningPages,
-} from './reasoning-stages.js';
+import { localReasoningHistory, localReasoningPages } from './reasoning-stages.js';
+import { reasoningHistoryReads } from './reasoning-history-window.js';
 import { canonicalJson, HoraeError, type Operation, type Task } from '../../contracts/src/index.js';
 import {
   GetUserReasoningInputSchema,
@@ -208,31 +205,25 @@ export function reasoningWorkView(
       resume:
         current &&
         ['PAUSED', 'WAITING'].includes(u.state) &&
-        u.waitReason !== 'CHECK' &&
         run.state === 'ACTIVE' &&
         remainingReasoningSteps(run) > 0 &&
         u.callsAllocated < u.maxCalls,
       cancel: !closed(u) && t.status !== 'ACCEPTED' && !consumed,
-      check: !u.dialogue && u.origin !== 'AUTO' && current && !!u.candidate && !consumed,
       handoff:
         !u.dialogue &&
         u.origin !== 'AUTO' &&
         !consumed &&
         current &&
-        !!u.candidate &&
-        u.checks.some(
-          (c) =>
-            c.workUnitEpoch === u.epoch &&
-            c.candidateTurnId === u.candidate!.turnId &&
-            c.candidateArtifactHash === u.candidate!.artifactHash,
-        ),
+        u.state === 'RETURNED' &&
+        !!u.candidate,
     },
   };
 }
 
 export function reasoningWorkContext(u: ReasoningWorkUnit, store: Store, artifacts: ArtifactStore) {
-  const execution = reasoningExecutionContext(u, artifacts, store);
   const config = JSON.parse(artifacts.read(u.configArtifactHash).toString('utf8'));
+  if (config.singlePass !== u.singlePass)
+    throw new HoraeError('REASONING_CONFIG_CONFLICT', 'The report delivery mode changed');
   if (
     canonicalJson(config.consumer ?? null) !== canonicalJson(u.consumer ?? null) ||
     canonicalJson(config.slot ?? config.root) !== canonicalJson(u.slot)
@@ -267,16 +258,18 @@ export function reasoningWorkContext(u: ReasoningWorkUnit, store: Store, artifac
         'Local answer metadata differs from its source artifact',
       );
   }
+  const { stages, ...inputReads } = reasoningHistoryReads(u, artifacts);
   return {
     ...(u.origin !== 'AUTO'
       ? {
+          ...inputReads,
           localStageHistory: localReasoningHistory(u, store),
-          localStageRecallPages: localReasoningPages(u, store, artifacts),
+          localStageRecallPages: localReasoningPages(u, store, artifacts, stages),
         }
       : {}),
-    ...(execution ? { execution } : {}),
     taskId: u.taskId,
     origin: u.origin ?? 'MANUAL',
+    ...(u.singlePass ? { singlePass: true as const } : {}),
     ...(u.consumer ? { consumer: u.consumer } : {}),
     workUnitId: u.workUnitId,
     epoch: u.epoch,
@@ -295,7 +288,11 @@ export function reasoningWorkContext(u: ReasoningWorkUnit, store: Store, artifac
         }
       : null,
     checks: u.checks,
-    userMessages: u.userMessages ?? [],
+    userMessages: (u.userMessages ?? []).map(({ id, artifactHash, text }) => ({
+      id,
+      artifactHash,
+      text,
+    })),
     sourceRunId: u.sourceRunId,
     readOnly: true as const,
   };
@@ -351,6 +348,7 @@ export function reasoningHandoffsContext(
   scopeId: string,
 ) {
   const latest = new Map<string, ReasoningConsumerAdoption>();
+  const currentRun = store.getRecord<{ runId?: string }>('user-state', task.id)?.runId;
   for (const a of currentReasoningAdoptions(store, task).sort(
     (a, b) => a.createdSequence - b.createdSequence,
   ))
@@ -359,6 +357,7 @@ export function reasoningHandoffsContext(
     const h = store.getRecord<ReasoningResultHandoff>('reasoning-handoff', a.handoffId);
     if (!h || h.consumerScopeId !== scopeId) return [];
     const u = source.unit(task.id, h.workUnitId);
+    if (u.singlePass && currentRun !== u.sourceRunId) return [];
     if (
       !source.fresh(u, task) ||
       closed(u) ||
@@ -373,6 +372,7 @@ export function reasoningHandoffsContext(
       {
         handoffId: h.id,
         workUnitId: u.workUnitId,
+        ...(u.singlePass ? { singlePassQuestion: u.question } : {}),
         reportArtifactHash: h.reportArtifactHash,
         reportContent: artifacts.read(h.reportArtifactHash).toString('utf8'),
         adoptionId: a.id,

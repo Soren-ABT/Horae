@@ -2,6 +2,12 @@
   "name": "horae",
   "version": "0.0.1",
   "private": true,
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Soren-ABT/Horae.git"
+  },
+  "bugs": "https://github.com/Soren-ABT/Horae/issues",
   "type": "module",
   "packageManager": "pnpm@11.25.0",
   "engines": {
@@ -12,6 +18,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p apps/desktop/tsconfig.json",
     "test": "pnpm build && vitest run",
     "check": "pnpm typecheck && pnpm architecture && pnpm boundaries && pnpm test && pnpm format:check && pnpm evidence:verify",
+    "check:public": "pnpm typecheck && pnpm architecture && pnpm boundaries && pnpm build && node scripts/check-public.mjs",
+    "desktop:test:public": "pnpm desktop:test session-goal-desktop.spec.ts context-window-desktop.spec.ts file-creation-recovery.spec.ts native-write-recovery.spec.ts permission-request.spec.ts streaming-workspace-tool.spec.ts tool-protocol-recovery.spec.ts",
     "architecture": "node scripts/check-architecture.mjs",
     "boundaries": "node scripts/check-import-boundaries.mjs --strict",
     "capability:check": "node scripts/capability-check.mjs",
@@ -26,11 +34,12 @@
     "daemon": "node dist/apps/daemon/src/main.js",
     "native:build": "powershell -NoProfile -File native/host/build.ps1",
     "native:documents": "powershell -NoProfile -File native/host/build-documents.ps1",
-    "desktop:build": "pnpm build && electron-vite build --config apps/desktop/electron.vite.config.ts",
+    "desktop:build": "pnpm build && electron-vite build --config apps/desktop/electron.vite.config.ts && node scripts/stage-document-viewers.mjs && node scripts/prepare-tex-engine.mjs",
     "desktop:package:windows": "pnpm desktop:build && node scripts/package-windows.mjs",
     "desktop:package": "pnpm desktop:build && node scripts/package-desktop.mjs",
     "desktop:sign-release": "node scripts/sign-desktop-release.mjs",
     "bench:harness": "pnpm build && node scripts/bench-harness.mjs",
+    "eval:agent-md": "pnpm build && node scripts/eval-agent-md.mjs",
     "desktop": "pnpm desktop:build && electron apps/desktop",
     "desktop:test": "playwright test --config playwright.config.ts"
   },
@@ -45,6 +54,7 @@
     "@modelcontextprotocol/server": "2.4.0",
     "@vercel/sandbox": "4.1.0",
     "@vscode/tree-sitter-wasm": "0.3.1",
+    "@xmldom/xmldom": "0.8.15",
     "ajv": "8.20.0",
     "better-sqlite3": "13.0.3",
     "electron-updater": "6.8.11",

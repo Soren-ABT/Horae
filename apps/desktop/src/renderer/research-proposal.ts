@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import { canonicalJson } from '../../../../packages/contracts/src/index.js';
 import {
@@ -44,7 +45,7 @@ export function createResearchProposal({
     if (!local || !data?.policy || !data.allowedActions.propose || (staleDraft && !rebaseConfirmed))
       return;
     if (local.advancedEdited) {
-      setImportError('JSON 修改尚未应用。请先校验并应用，或重新载入当前草稿后提交。');
+      setImportError(t('JSON 修改尚未应用。请先校验并应用，或重新载入当前草稿后提交。'));
       return;
     }
     const draft = ResearchDraftSchema.safeParse({

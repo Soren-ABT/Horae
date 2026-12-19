@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import type {
   ClusterScope,
   UserClusterView,
@@ -47,7 +48,7 @@ export function sideAgentEntries(
       record,
       key: 'delegate:' + record.id,
       seed: record.id,
-      title: record.goal || '子代理委派 · ' + record.id.slice(-6),
+      title: record.goal || t('子代理委派 · {id}', { id: record.id.slice(-6) }),
       status: delegateStatus[record.state],
       group: agentGroup(record.state),
       date: record.settledAt ?? record.createdAt,

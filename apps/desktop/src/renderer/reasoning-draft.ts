@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { z } from 'zod';
 import { IdentifierSchema, canonicalJson } from '../../../../packages/contracts/src/index.js';
 import {
@@ -36,6 +37,7 @@ const DraftExecutionSchema = z.discriminatedUnion('kind', [
 ]);
 export type ReasoningExecutionDraft = z.infer<typeof DraftExecutionSchema>;
 const PoolExecutionDraftSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('SINGLE') }),
   z.strictObject({
     kind: z.literal('BILATERAL_DIALOGUE'),
     purpose: DialoguePurposeSchema,
@@ -64,6 +66,33 @@ const SelectionSchema = z.strictObject({
   consumerLabel: z.string().max(8192).optional(),
 });
 export type ReasoningDraftSelection = z.infer<typeof SelectionSchema>;
+export function workspaceReasoningExecution(
+  selection: ReasoningDraftSelection,
+  maxDiscussionRounds: number,
+  availableCalls: number,
+): Pick<StartUserReasoningInput, 'execution' | 'maxCalls' | 'modelEntryId'> {
+  const draft = selection.poolExecution;
+  if (draft?.kind === 'SINGLE') {
+    return {
+      execution: { kind: 'SINGLE', returnToConsumer: true },
+      ...(selection.modelEntryId ? { modelEntryId: selection.modelEntryId } : {}),
+      maxCalls: 1,
+    };
+  }
+  return {
+    maxCalls: availableCalls,
+    execution: {
+      kind: 'BILATERAL_DIALOGUE',
+      maxDiscussionRounds,
+      ...(draft?.kind === 'BILATERAL_DIALOGUE' && draft.aModelEntryId
+        ? { a: { modelEntryId: draft.aModelEntryId } }
+        : {}),
+      ...(draft?.kind === 'BILATERAL_DIALOGUE' && draft.bModelEntryId
+        ? { b: { modelEntryId: draft.bModelEntryId } }
+        : {}),
+    },
+  };
+}
 export function resolvePoolReasoningExecution(
   draft: PoolExecutionDraft | undefined,
 ): StartUserReasoningInput['execution'] | null {
@@ -75,22 +104,7 @@ export function resolvePoolReasoningExecution(
       ...(draft.aModelEntryId ? { a: { modelEntryId: draft.aModelEntryId } } : {}),
       ...(draft.bModelEntryId ? { b: { modelEntryId: draft.bModelEntryId } } : {}),
     };
-  if (
-    !draft.solverModelEntryId ||
-    !draft.criticModelEntryId ||
-    (!draft.reuseSolver && !draft.synthesisModelEntryId)
-  )
-    return null;
-  return {
-    kind: 'SEQUENTIAL_REVIEW',
-    solver: { modelEntryId: draft.solverModelEntryId },
-    critic: { modelEntryId: draft.criticModelEntryId },
-    synthesis: draft.reuseSolver
-      ? { reuse: 'SOLVER' }
-      : { modelEntryId: draft.synthesisModelEntryId },
-    rounds: draft.rounds,
-    reason: `用户选择冻结推理池内的求解、批判与修正模型，共 ${draft.rounds} 轮。`,
-  };
+  return { kind: 'SINGLE' };
 }
 export function completedReasoningSelection(
   input: StartUserReasoningInput,
@@ -131,36 +145,11 @@ export function completedReasoningSelection(
       };
     return next;
   }
-  if (
-    execution.kind === 'SEQUENTIAL_REVIEW' &&
-    'modelEntryId' in execution.solver &&
-    'modelEntryId' in execution.critic &&
-    ('reuse' in execution.synthesis || 'modelEntryId' in execution.synthesis)
-  ) {
-    next.poolExecution = {
-      kind: execution.kind,
-      solverModelEntryId: execution.solver.modelEntryId,
-      criticModelEntryId: execution.critic.modelEntryId,
-      synthesisModelEntryId:
-        'modelEntryId' in execution.synthesis ? execution.synthesis.modelEntryId : '',
-      reuseSolver: 'reuse' in execution.synthesis,
-      rounds: execution.rounds,
-    };
-  } else {
-    const parsed = DraftExecutionSchema.safeParse(
-      execution.kind === 'SINGLE'
-        ? execution
-        : {
-            kind: execution.kind,
-            solver: execution.solver,
-            critic: execution.critic,
-            synthesis: execution.synthesis,
-            rounds: execution.rounds,
-            note: '',
-          },
-    );
-    if (parsed.success) next.execution = parsed.data;
-  }
+  if (execution.kind === 'SEQUENTIAL_REVIEW') {
+    if ('modelEntryId' in execution.solver) next.modelEntryId = execution.solver.modelEntryId;
+    else next.execution = { kind: 'SINGLE', model: execution.solver };
+  } else if (execution.returnToConsumer) next.poolExecution = { kind: 'SINGLE' };
+  else next.execution = execution;
   return next;
 }
 const key = (taskId: string) => 'horae.reasoning-draft.v1:' + IdentifierSchema.parse(taskId);
@@ -187,11 +176,21 @@ export function readReasoningDraft(
     const parsed = z
       .strictObject({ version: z.literal(1), value: SelectionSchema })
       .parse(JSON.parse(raw));
-    return { value: parsed.value, error: '' };
+    const value = parsed.value;
+    if (value.execution?.kind === 'SEQUENTIAL_REVIEW')
+      value.execution = {
+        kind: 'SINGLE',
+        ...(value.execution.solver && { model: value.execution.solver }),
+      };
+    if (value.poolExecution?.kind === 'SEQUENTIAL_REVIEW') {
+      value.modelEntryId = value.poolExecution.solverModelEntryId;
+      delete value.poolExecution;
+    }
+    return { value, error: '' };
   } catch {
     return {
       value: fallback,
-      error: '推理草稿标记无法读取。请明确选择普通消息或深入推理后再发送。',
+      error: t('推理草稿标记无法读取。请明确选择普通消息或深入推理后再发送。'),
     };
   }
 }
@@ -200,28 +199,13 @@ export function resolveReasoningExecution(
 ): StartUserReasoningInput['execution'] | null {
   if (!draft) return { kind: 'SINGLE' };
   if (draft.kind !== 'SEQUENTIAL_REVIEW') return draft;
-  if (!draft.solver || !draft.critic || !draft.synthesis) return null;
-  const identity = (slot: NonNullable<typeof draft.solver>) =>
-    slot.connectionId + '@v' + slot.connectionRevision;
-  const synthesis =
-    'reuse' in draft.synthesis
-      ? '复用求解模型 ' + identity(draft.solver)
-      : identity(draft.synthesis);
-  const reason = `用户为本次推理显式选择 ${draft.rounds} 轮；求解 ${identity(draft.solver)}，批判 ${identity(draft.critic)}，合成 ${synthesis}。${draft.note?.trim() ? ' 用户备注：' + draft.note.trim() : ''}`;
-  return {
-    kind: draft.kind,
-    rounds: draft.rounds,
-    solver: draft.solver,
-    critic: draft.critic,
-    synthesis: draft.synthesis,
-    reason,
-  };
+  return { kind: 'SINGLE', ...(draft.solver && { model: draft.solver }) };
 }
 export function reasoningMinimumCalls(
   draft: ReasoningExecutionDraft | PoolExecutionDraft | undefined,
 ): number {
   if (draft?.kind === 'BILATERAL_DIALOGUE') return ReasoningDialogueMinimumCalls;
-  return draft?.kind === 'SEQUENTIAL_REVIEW' ? 1 + 2 * draft.rounds : 1;
+  return 1;
 }
 
 export function saveReasoningDraft(
@@ -230,12 +214,12 @@ export function saveReasoningDraft(
   storage = browserStorage,
 ): string {
   const parsed = SelectionSchema.safeParse(value);
-  if (!parsed.success) return '推理调用上限必须是 1–32 之间的整数。';
+  if (!parsed.success) return t('推理调用上限必须是 1–32 之间的整数。');
   try {
     storage().setItem(key(taskId), JSON.stringify({ version: 1, value: parsed.data }));
     return '';
   } catch {
-    return '推理草稿标记尚未保存到本机；请保留问题并重试。';
+    return t('推理草稿标记尚未保存到本机；请保留问题并重试。');
   }
 }
 
@@ -254,7 +238,7 @@ export function readPendingReasoning(taskId: string, storage = browserStorage) {
   } catch {
     return {
       value: null,
-      error: '上次推理提交的本机记录无法核对；请保留问题并检查任务记录，暂不创建另一份推理。',
+      error: t('上次推理提交的本机记录无法核对；请保留问题并检查任务记录，暂不创建另一份推理。'),
     };
   }
 }
@@ -263,7 +247,7 @@ export function savePendingReasoning(
   storage = browserStorage,
 ): string {
   const parsed = StartUserReasoningInputSchema.safeParse(value);
-  if (!parsed.success) return '推理问题或本次授权无效，尚未提交。';
+  if (!parsed.success) return t('推理问题或本次授权无效，尚未提交。');
   try {
     storage().setItem(
       pendingKey(parsed.data.taskId),
@@ -271,7 +255,7 @@ export function savePendingReasoning(
     );
     return '';
   } catch {
-    return '推理提交身份尚未保存，未发送请求。';
+    return t('推理提交身份尚未保存，未发送请求。');
   }
 }
 export function clearPendingReasoning(taskId: string, storage = browserStorage): string {
@@ -279,7 +263,7 @@ export function clearPendingReasoning(taskId: string, storage = browserStorage):
     storage().removeItem(pendingKey(taskId));
     return '';
   } catch {
-    return '推理已创建，本机待核对记录尚未清理；重试仍沿用原身份。';
+    return t('推理已创建，本机待核对记录尚未清理；重试仍沿用原身份。');
   }
 }
 
@@ -327,7 +311,7 @@ export function readReasoningAnswer(
   } catch {
     return {
       value: { text: '', pending: null },
-      error: '局部补充草稿无法核对，请先检查这次推理已保存的补充记录。',
+      error: t('局部补充草稿无法核对，请先检查这次推理已保存的补充记录。'),
     };
   }
 }
@@ -344,7 +328,7 @@ export function saveReasoningAnswer(
       (parsed.data.pending.command.taskId !== taskId ||
         parsed.data.pending.command.workUnitId !== workUnitId))
   )
-    return '局部补充与本次推理身份不匹配，未发送。';
+    return t('局部补充与本次推理身份不匹配，未发送。');
   try {
     storage().setItem(
       answerKey(taskId, workUnitId),
@@ -352,6 +336,6 @@ export function saveReasoningAnswer(
     );
     return '';
   } catch {
-    return '局部补充身份尚未保存，未发送新请求。';
+    return t('局部补充身份尚未保存，未发送新请求。');
   }
 }

@@ -1,0 +1,149 @@
+.session-goal-strip,
+.session-goal-summary,
+.session-goal-actions,
+.session-goal-editor .session-goal-check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.session-goal-strip {
+  container: goal-strip / inline-size;
+  margin: 0 6px 6px;
+  min-height: 32px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.session-goal-summary {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  border-radius: var(--radius-sm);
+  padding: 6px;
+  font-size: inherit;
+  color: inherit;
+}
+
+.session-goal-summary strong {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.session-goal-summary span {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.session-goal-summary small {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.session-goal-summary:hover {
+  background: var(--surface-soft);
+}
+
+.session-goal-editor {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.session-goal-editor label {
+  display: grid;
+  gap: var(--space-2);
+  align-content: end;
+  min-width: 0;
+}
+
+.session-goal-limits {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: 1fr 1fr 1.35fr;
+  font-size: 13px;
+}
+
+.session-goal-editor input[type='number'],
+.session-goal-editor textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 9px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.session-goal-editor textarea {
+  resize: vertical;
+  min-height: 90px;
+  max-height: 38vh;
+  line-height: 1.6;
+}
+
+.session-goal-editor input:disabled {
+  opacity: 0.55;
+}
+.session-goal-editor p,
+.session-goal-progress,
+.session-goal-check {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  margin: 0;
+}
+
+.session-goal-progress {
+  padding-block: var(--space-3);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.session-goal-objective {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 33vh;
+  overflow: auto;
+}
+
+.session-goal-progress strong {
+  color: var(--text);
+}
+
+.session-goal-progress p {
+  white-space: pre-wrap;
+  margin: 8px 0 0;
+}
+
+.session-goal-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+
+.session-goal-error,
+.session-goal-editor p[role='alert'] {
+  color: var(--danger, var(--text));
+  margin-bottom: 8px;
+}
+
+@container goal-strip (max-width: 430px) {
+  .session-goal-summary small {
+    display: none;
+  }
+}
+@media (max-width: 480px) {
+  .session-goal-limits {
+    grid-template-columns: 1fr 1fr;
+  }
+  .session-goal-limits label:last-child {
+    grid-column: 1 / -1;
+  }
+}

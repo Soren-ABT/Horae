@@ -210,11 +210,18 @@
   width: 100%;
   max-width: none;
 }
-/* The existing form remains mounted: expanding a document must not replace its draft or send path. */
+/* Compact only an idle form. An attachment or retry can offer both stop and
+   submit even with an empty textarea, and needs the full toolbar. */
 :is(.chat-workspace, .main-pane):has(> .dock-panel-expanded)
   :where(.chat-composer-dock)
-  .chat-composer:not(:focus-within):not(:has(.reasoning-draft-chip)):has(
-    textarea:placeholder-shown
+  .chat-composer:has(.chat-input:placeholder-shown):not(
+    :focus-within,
+    :has(
+      .reasoning-draft-chip,
+      .attachment-strip,
+      .attachment-status,
+      .task-stop-controls + .composer-send
+    )
   ) {
   display: grid;
   grid-template-columns: 30px minmax(0, 1fr) 30px 30px 34px;
@@ -225,74 +232,58 @@
   @media (pointer: coarse) {
     grid-template-columns: 44px minmax(0, 1fr) repeat(3, 44px);
   }
-}
-:is(.chat-workspace, .main-pane):has(> .dock-panel-expanded)
-  :where(.chat-composer-dock)
-  .chat-composer:not(:focus-within):not(:has(.reasoning-draft-chip)):has(textarea:placeholder-shown)
-  :is(
-    .composer-bottom,
-    .composer-options,
-    .composer-options-left,
-    .task-stop-controls,
-    .task-stop-actions
-  ) {
-  display: contents;
-}
-:is(.chat-workspace, .main-pane):has(> .dock-panel-expanded)
-  :where(.chat-composer-dock)
-  .chat-composer:not(:focus-within):not(:has(.reasoning-draft-chip)):has(textarea:placeholder-shown)
-  textarea {
-  grid-column: 2;
-  grid-row: 1;
-  min-height: 28px;
-  max-height: 28px;
-  padding: 3px 0;
-  font-size: 13px;
-  overflow-y: hidden;
-}
-:is(.chat-workspace, .main-pane):has(> .dock-panel-expanded)
-  :where(.chat-composer-dock)
-  .chat-composer:not(:focus-within):not(:has(.reasoning-draft-chip)):has(textarea:placeholder-shown)
-  .composer-option-add {
-  grid-column: 1;
-  grid-row: 1;
-}
-:is(.chat-workspace, .main-pane):has(> .dock-panel-expanded)
-  :where(.chat-composer-dock)
-  .chat-composer:not(:focus-within):not(:has(.reasoning-draft-chip)):has(textarea:placeholder-shown)
-  .composer-option-approval {
-  grid-column: 3;
-  grid-row: 1;
-  padding: 0;
-}
-:is(.chat-workspace, .main-pane):has(> .dock-panel-expanded)
-  :where(.chat-composer-dock)
-  .chat-composer:not(:focus-within):not(:has(.reasoning-draft-chip)):has(textarea:placeholder-shown)
-  :is(.composer-option-model, .composer-option-approval span) {
-  display: none;
-}
-:is(.chat-workspace, .main-pane):has(> .dock-panel-expanded)
-  :where(.chat-composer-dock)
-  .chat-composer:not(:focus-within):not(:has(.reasoning-draft-chip)):has(textarea:placeholder-shown)
-  .composer-mic {
-  grid-column: 4;
-  grid-row: 1;
-}
-:is(.chat-workspace, .main-pane):has(> .dock-panel-expanded)
-  :where(.chat-composer-dock)
-  .chat-composer:not(:focus-within):not(:has(.reasoning-draft-chip)):has(textarea:placeholder-shown)
-  :is(.composer-send, .composer-stop) {
-  grid-column: 5;
-  grid-row: 1;
-  width: 34px;
-  height: 34px;
-}
-:is(.chat-workspace, .main-pane):has(> .dock-panel-expanded)
-  :where(.chat-composer-dock)
-  .chat-composer
-  .stop-feedback {
-  grid-column: 1 / -1;
-  grid-row: 2;
+  &
+    :is(
+      .composer-bottom,
+      .composer-options,
+      .composer-options-left,
+      .task-stop-controls,
+      .task-stop-actions
+    ) {
+    display: contents;
+  }
+  & .chat-input {
+    grid-column: 2;
+    grid-row: 1;
+    min-height: 28px;
+    max-height: 28px;
+    padding: 3px 0;
+    font-size: 13px;
+    overflow-y: hidden;
+  }
+  & .composer-option-add {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  & .composer-option-approval {
+    grid-column: 3;
+    grid-row: 1;
+    padding: 0;
+  }
+  &
+    :is(
+      .composer-option-file,
+      .composer-model-controls,
+      .composer-option-approval span,
+      .composer-send.with-caption > span
+    ) {
+    display: none;
+  }
+  & .composer-mic {
+    grid-column: 4;
+    grid-row: 1;
+  }
+  & .composer-send {
+    grid-column: 5;
+    grid-row: 1;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+  }
+  & .stop-feedback {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
 }
 .workspace[data-workbench] > .main-pane > .main-surface {
   overflow: visible;

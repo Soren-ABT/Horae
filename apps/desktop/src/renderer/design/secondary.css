@@ -1,0 +1,199 @@
+/* Secondary destinations share the same quiet rail and reading surface. */
+.app-shell .app-rail {
+  background: var(--canvas);
+  gap: 6px;
+}
+.app-shell .app-rail > button,
+.app-shell .rail-more > summary {
+  border-radius: var(--radius-md);
+  height: 36px;
+  width: 36px;
+}
+.app-shell .app-rail > button > svg,
+.app-shell .rail-more > summary > svg {
+  width: 21px;
+  height: 21px;
+}
+.app-shell .app-rail .rail-settings {
+  margin-bottom: 4px;
+}
+.app-shell .app-rail .rail-settings > svg {
+  width: 19px;
+  height: 19px;
+}
+.app-shell .sidebar {
+  border-radius: 0;
+  box-shadow: none;
+  border-color: var(--line);
+}
+.app-shell .workspace:not([data-screen='chat']) {
+  background: var(--workspace-paper);
+}
+.workspace:not([data-screen='chat']) .main-surface {
+  container: secondary-page / inline-size;
+}
+.app-shell .rail-more > div {
+  background: var(--surface);
+  border-color: var(--line);
+  box-shadow: var(--shadow-menu);
+}
+.app-shell .rail-more > div button {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  font-size: var(--text-sm);
+  color: var(--text);
+  min-height: 34px;
+}
+.rail-more [role='menuitem'] svg {
+  color: var(--text-secondary);
+}
+.rail-more kbd {
+  font: inherit;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  margin-left: auto;
+}
+
+/* Use the same text column for task details as for the tool index. */
+.dock-panel
+  :is(.side-plan-scroll, .side-agents-scroll, .side-sources-scroll, .side-subagent-scroll) {
+  max-width: 840px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 24px clamp(16px, 5%, 40px) 40px;
+  scrollbar-width: thin;
+}
+.dock-panel :is(.side-agent-group h2, .side-plan-scroll h3, .side-subagent-scroll h3) {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  line-height: 1.65;
+}
+.dock-panel :is(.side-plan-head h2, .side-sources-head h2) {
+  color: var(--text);
+  font-size: var(--text-xl);
+  margin: 0;
+  font-weight: 600;
+}
+.dock-panel .side-sources-head {
+  padding: 0 0 16px;
+  border-bottom: 1px solid var(--line);
+}
+.side-sources-head > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.side-sources-scroll > .side-back {
+  width: auto;
+  display: flex;
+  gap: 6px;
+  color: var(--text-secondary);
+  padding: 0 5px;
+  margin: -6px 0 16px -5px;
+  font-size: var(--text-sm);
+}
+.side-sources-scroll .side-source-list {
+  margin-top: 8px;
+}
+.side-sources-scroll .side-source-icon {
+  border: none;
+  border-radius: 0;
+  color: var(--text-secondary);
+  width: 20px;
+  background: transparent;
+}
+.side-sources-scroll .side-source-row {
+  border-radius: var(--radius-sm);
+  padding: 10px 8px;
+  margin: 0 -8px;
+  width: calc(100% + 16px);
+}
+.side-sources-scroll .side-source-row em {
+  color: var(--text-secondary);
+  background: none;
+  font-size: var(--text-xs);
+  padding: 0;
+}
+.dock-panel
+  :is(
+    .side-agent-row strong,
+    .side-source-row strong,
+    .side-plan-role strong,
+    .side-message p,
+    .side-subagent-detail > header strong,
+    .side-list,
+    .side-prose
+  ) {
+  color: var(--text);
+  font-size: var(--text-base);
+  overflow-wrap: anywhere;
+}
+.dock-panel
+  :is(
+    .side-source-row small,
+    .side-sources-head small,
+    .side-plan-role small,
+    .side-agent-row small,
+    .side-agent-row time,
+    .side-agent-feedback,
+    .side-agent-run summary,
+    .side-agent-run dt,
+    .side-subagent-detail > header > span,
+    .side-agent-goal summary,
+    .side-result-link,
+    .side-message small,
+    .side-empty p,
+    .side-muted,
+    .side-empty,
+    .side-agents-link
+  ) {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.65;
+}
+.dock-panel
+  :is(
+    .side-plan-head,
+    .side-agent-run,
+    .side-subagent-detail > header,
+    .side-agents-link,
+    .side-plan-scope
+  ) {
+  border-color: var(--line);
+}
+.dock-panel .side-message {
+  padding: 10px 0;
+  background: transparent;
+  border-radius: 0;
+  border: none;
+  border-top: 1px solid var(--line);
+}
+.dock-panel :is(.side-secondary, .side-plan-scope > span, .side-icon-button, .side-back) {
+  background: var(--surface);
+  color: var(--text-secondary);
+  border-color: var(--line);
+  font-size: var(--text-sm);
+}
+.dock-panel .side-empty h3 {
+  color: var(--text);
+  font-size: var(--text-lg);
+}
+.dock-panel
+  :is(
+    .side-agent-row,
+    .side-source-row,
+    .side-agents-link,
+    .side-back,
+    .side-secondary,
+    .side-icon-button
+  ):hover:not(:disabled) {
+  background: var(--surface-soft);
+  color: var(--text);
+}
+@media (prefers-reduced-motion: reduce) {
+  .side-subagent-detail,
+  .side-tool-grid-legacy {
+    animation: none;
+  }
+}

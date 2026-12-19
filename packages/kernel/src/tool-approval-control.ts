@@ -3,6 +3,7 @@ import type { ExecutionJob } from '../../contracts/src/user-execution.js';
 import {
   APPROVAL_WAITING_REASON,
   APPROVAL_REQUIRED_REASON,
+  userDenialFeedback,
   type ApprovalDescriptor,
   type ApprovalRequest,
 } from '../../contracts/src/approval.js';
@@ -11,14 +12,14 @@ import type {
   UserRunRecord,
   UserTaskState,
 } from '../../contracts/src/user-task.js';
-import type { ApprovalAuthority } from './approval-state.js';
+import { approvalDenialCode, approvalRequestId, type ApprovalAuthority } from './approval-state.js';
 import type { PermissionAuthority } from './permission-state.js';
 import { resolveSandbox, type SandboxAction } from './sandbox-policy.js';
 import { assessToolRules } from './tool-rule-matching.js';
 import { toolRuleView, type ToolRuleRecords } from './tool-rule-state.js';
 interface ToolApprovalRecords {
   getRecord<T>(
-    kind: 'approval-root-wait' | 'approval-root-current' | 'user-tool-request',
+    kind: 'approval-root-wait' | 'approval-root-current' | 'user-tool-request' | 'approval-request',
     id: string,
   ): T | undefined;
   putRecord(
@@ -50,7 +51,7 @@ export class ToolApprovalControl {
   ):
     | { status: 'ALLOW'; bypassed: boolean }
     | { status: 'WAIT'; approvalId: string }
-    | { status: 'DENY'; code: string } {
+    | { status: 'DENY'; code: string; feedback?: string } {
     const { deny, ask: ruleAsk } = assessToolRules(
       toolRuleView(this.records, task.id),
       descriptor.call,
@@ -58,8 +59,15 @@ export class ToolApprovalControl {
     if (deny) return { status: 'DENY', code: 'TOOL_RULE_VETO' };
     const state = this.host.permission(task.id);
     const decision = resolveSandbox(this.host.sandboxContext(task.id), action);
-    if (decision.verdict === 'allowed' && !ruleAsk) return { status: 'ALLOW', bypassed: true };
-    if (state.approval === 'never')
+    // A permission change can cover future effects, never override a decision
+    // already bound to the queued action (including a denial awaiting settlement).
+    const prior = this.records.getRecord<ApprovalRequest>(
+      'approval-request',
+      approvalRequestId(task.id, descriptor.actionId),
+    );
+    const covered = decision.verdict === 'allowed' && !ruleAsk;
+    if (covered && !prior) return { status: 'ALLOW', bypassed: true };
+    if (decision.verdict === 'denied' || (state.approval === 'never' && !covered))
       return {
         status: 'DENY',
         code: ruleAsk
@@ -72,12 +80,14 @@ export class ToolApprovalControl {
     // policy is still AUTO.
     const verdict = this.host.guard(task, descriptor, { pending: true });
     if (verdict.status === 'PENDING') return { status: 'WAIT', approvalId: verdict.request!.id };
-    if (verdict.status === 'ALLOW') return { status: 'ALLOW', bypassed: false };
+    if (verdict.status === 'ALLOW') return { status: 'ALLOW', bypassed: covered };
+    const feedback = userDenialFeedback(verdict.request);
     return {
       status: 'DENY',
+      ...(feedback ? { feedback } : {}),
       code:
         verdict.status === 'DENIED'
-          ? 'APPROVAL_DENIED'
+          ? approvalDenialCode(verdict.request)
           : verdict.status === 'RELEASED'
             ? 'APPROVAL_ALREADY_RELEASED'
             : 'APPROVAL_STALE',

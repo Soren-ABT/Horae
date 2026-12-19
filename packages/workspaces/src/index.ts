@@ -30,6 +30,7 @@ import {
   WorkspaceToolResultSchema,
   WorkspaceFileInputSchema,
   WorkspaceFilePageSchema,
+  type WorkspaceEdit,
   type WorkspaceRevision,
   type WorkspaceRoot,
   type WorkspaceToolCall,
@@ -43,7 +44,11 @@ import {
   projectPathExclusion,
 } from '../../projects/src/index.js';
 import { ArtifactStore } from '../../storage/src/index.js';
-import { assertWorkspaceAncestor, namespace, diff, text, preserveFileStyle } from './manifest.js';
+import { assertWorkspaceAncestor, namespace, diff, text } from './manifest.js';
+import { editedContent, replacementConflictMessage } from './edit-content.js';
+import { checkEditBase, editDiagnostics } from './edit-preflight.js';
+export { editedContent } from './edit-content.js';
+export { checkEditBase } from './edit-preflight.js';
 
 function rawRevision(artifacts: ArtifactStore, hash: string): WorkspaceRevision {
   return WorkspaceRevisionSchema.parse(JSON.parse(artifacts.read(hash).toString('utf8')));
@@ -138,6 +143,7 @@ function failure(
   status: WorkspaceToolResult['status'],
   code: string,
   scannedBytes = 0,
+  message = editDiagnostics[code] ?? code,
 ): WorkspaceToolResult {
   return WorkspaceToolResultSchema.parse({
     workspaceId: revision.workspaceId,
@@ -150,7 +156,7 @@ function failure(
     nextOffsetBytes: null,
     sourceRefs: [],
     scannedBytes,
-    payload: { kind: 'error', code, message: code },
+    payload: { kind: 'error', code, message },
   });
 }
 
@@ -215,11 +221,7 @@ function workspaceTarget(
 function planWorkspaceDisk(
   sourceRoot: string,
   roots: readonly WorkspaceRoot[] | undefined,
-  edits: readonly {
-    path: string;
-    op: 'create' | 'write' | 'replace' | 'delete';
-    expectedHash: string | null;
-  }[],
+  edits: readonly Pick<WorkspaceEdit, 'path' | 'op' | 'expectedHash'>[],
   pending: ReadonlyMap<string, Buffer>,
 ): DiskPlan {
   const plan: DiskPlan = { writes: [], deletes: [] },
@@ -374,54 +376,39 @@ export function executeWorkspaceTool(
   if (revision.sequence >= WORKSPACE_LIMITS.revisions)
     return failure(revision, revisionHash, 'LIMIT_EXCEEDED', 'WORKSPACE_REVISION_LIMIT');
   const manifest = loadProjectManifest(dataDir, revision.project);
+  const invalid = checkEditBase(manifest, call.arguments.edits);
+  if (invalid)
+    return failure(revision, revisionHash, invalid.status, invalid.code, 0, invalid.message);
   const files = new Map(manifest.entries.map((entry) => [entry.path, { ...entry }]));
   const artifacts = new ArtifactStore(dataDir),
     pending = new Map<string, Buffer>();
   try {
     let scannedBytes = 0,
       writtenBytes = 0;
-    for (const edit of call.arguments.edits) {
-      if (projectPathExclusion(edit.path))
-        return failure(
-          revision,
-          revisionHash,
-          'INVALID_REQUEST',
-          'WORKSPACE_EXCLUDED_PATH',
-          scannedBytes,
-        );
+    for (const [index, edit] of call.arguments.edits.entries()) {
       const old = files.get(edit.path);
-      if ((old?.artifactHash ?? null) !== edit.expectedHash || (edit.op !== 'create' && !old))
-        return failure(revision, revisionHash, 'CONFLICT', 'WORKSPACE_FILE_CONFLICT', scannedBytes);
-      let oldText: string | undefined, oldContent: Buffer | undefined;
+      let oldContent: Buffer | undefined;
       if (old) {
         const content = artifacts.read(old.artifactHash);
         if (content.length !== old.size) throw new Error('WORKSPACE_ENTRY_SIZE_MISMATCH');
         oldContent = content;
-        // A BOM is presentation, not the text being replaced; re-attach it on output.
-        oldText = text(content).replace(/^\uFEFF/, '');
         scannedBytes += content.length;
       }
-      if (edit.op === 'delete') {
+      const candidate = editedContent(edit, oldContent);
+      if (!candidate.matched)
+        return failure(
+          revision,
+          revisionHash,
+          'CONFLICT',
+          edit.op === 'patch' ? 'WORKSPACE_PATCH_CONFLICT' : 'WORKSPACE_REPLACE_NOT_UNIQUE',
+          scannedBytes,
+          replacementConflictMessage(index + 1, candidate),
+        );
+      const bytes = candidate.bytes;
+      if (bytes === null) {
         files.delete(edit.path);
         continue;
       }
-      let content: string;
-      if (edit.op === 'replace') {
-        const at = oldText!.indexOf(edit.oldText);
-        // Count overlapping matches too; ambiguous replacements never silently pick the first.
-        if (at < 0 || oldText!.indexOf(edit.oldText, at + 1) >= 0)
-          return failure(
-            revision,
-            revisionHash,
-            'CONFLICT',
-            'WORKSPACE_REPLACE_NOT_UNIQUE',
-            scannedBytes,
-          );
-        content = oldText!.slice(0, at) + edit.newText + oldText!.slice(at + edit.oldText.length);
-      } else content = edit.content;
-      const bytes = oldContent
-        ? preserveFileStyle(Buffer.from(content, 'utf8'), oldContent)
-        : Buffer.from(content, 'utf8');
       writtenBytes += bytes.length;
       if (bytes.length > PROJECT_LIMITS.fileBytes || writtenBytes > WORKSPACE_LIMITS.writtenBytes)
         return failure(

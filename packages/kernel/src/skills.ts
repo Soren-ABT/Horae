@@ -20,6 +20,7 @@ import {
   userSkills,
 } from './skill-discovery.js';
 import { reviewDiff } from './review-diff.js';
+import { readIeeeResources } from '../../knowledge/src/ieee-pack.js';
 
 const CANDIDATE = 'skill-candidate';
 type Command = ReturnType<typeof SkillCommandSchema.parse>;
@@ -39,6 +40,23 @@ export class SkillAuthority {
   manage(raw: unknown): SkillReply {
     const input = SkillCommandSchema.parse(raw);
     switch (input.action) {
+      case 'resources': {
+        const entry = availableSkills(
+          this.store,
+          this.artifacts,
+          this.task(input.taskId),
+          input.path,
+          input.name,
+        ).find((item) => item.card.name === input.name);
+        if (entry?.card.owner !== 'BUILTIN')
+          fail('SKILL_RESOURCE_UNAVAILABLE', 'The selected skill is supplied by another source');
+        if (entry.card.locator.startsWith('professional/')) {
+          if (input.paths.some((path) => path !== 'SKILL.md'))
+            fail('SKILL_RESOURCE_UNAVAILABLE', 'This skill only provides SKILL.md');
+          return { files: [{ path: 'SKILL.md', content: entry.content }] };
+        }
+        return { files: readIeeeResources(input.name, input.paths) };
+      }
       case 'catalog': {
         const task = this.task(input.taskId);
         return {

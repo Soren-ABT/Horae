@@ -1,27 +1,37 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { t } from './i18n.js';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { RegisteredAttachmentPicker } from './attachments-ui-picker.js';
 import {
+  ATTACHMENT_LIMITS,
   AttachmentPreparationSchema,
   type AttachmentPreparation,
+  type PreparedAttachmentItem,
   type AttachmentSelection,
   type AttachmentAssociation,
-  type PreparedAttachmentItem,
 } from '../../../../packages/contracts/src/attachments.js';
-import type { KnowledgeLibraryPage } from '../../../../packages/contracts/src/knowledge-library.js';
-import type { KnowledgeReaderScope } from './features/library/pdf-reader.js';
-import { KnowledgeDocumentPreview } from './features/library/knowledge-library.js';
+
+import { AttachmentPreview, type OpenAttachment } from './attachment-preview.js';
+import { fileIcon } from './file-icon.js';
 import { Icon } from './icons.js';
 import {
   readAttachmentDraft,
   saveAttachmentDraft,
   attachmentSelections,
   entriesFromSelections,
+  hasUnsubmittedAttachments,
+  restoreSubmittedAttachments,
   withoutSubmittedAttachments,
   type AttachmentDraftEntry,
 } from './attachment-draft.js';
 import './attachments-ui.css';
 
 const failure = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const unsentMessage = (count?: number) => (count ? t('{count} 个附件暂留草稿', { count }) : '');
+const unreadableDrop = (error: unknown) =>
+  error !== null &&
+  typeof error === 'object' &&
+  'code' in error &&
+  error.code === 'ATTACHMENT_DROP_UNREADABLE';
 const activeStates = new Set(['CAPTURING', 'PREPARING', 'CANCELLING']);
 const statusNames: Record<AttachmentPreparation['state'], string> = {
   CAPTURING: '捕获中',
@@ -38,16 +48,87 @@ type RegisteredDocuments = NonNullable<AttachmentDraftEntry['documents']>;
 function useBrowserAttachment(scope: string, receive: (entries: AttachmentDraftEntry[]) => void) {
   const onDraft = useEffectEvent(receive);
   useEffect(() => {
-    const apply = (e: Event) => {
-      if ((e as CustomEvent<string>).detail !== scope) return;
+    const sync = () => {
       const updated = readAttachmentDraft(scope);
-      if (!updated.error) {
-        onDraft(updated.entries);
-      }
+      if (!updated.error) onDraft(updated.entries);
     };
+    const apply = (e: Event) => {
+      if ((e as CustomEvent<string>).detail === scope) sync();
+    };
+    // A retained chat has no listener while another screen is visible.
+    sync();
     window.addEventListener('horae-browser-attachment', apply);
     return () => window.removeEventListener('horae-browser-attachment', apply);
   }, [scope]);
+}
+
+function useAttachmentPreparationReads(
+  requestKey: string,
+  pollRevision: number,
+  receive: (id: string, job: AttachmentPreparation | null) => void,
+  setError: (message: string) => void,
+) {
+  const apply = useEffectEvent(receive);
+  useEffect(() => {
+    let current = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const query = async () => {
+      let again = false;
+      for (const requestId of requestKey.split('|').filter(Boolean)) {
+        try {
+          const job = await window.horae.getAttachmentPreparation({ requestId });
+          if (!current) return;
+          apply(requestId, job);
+          if (job && activeStates.has(job.state)) again = true;
+        } catch (error) {
+          if (current) setError(t('附件状态核对失败：{reason}', { reason: failure(error) }));
+        }
+      }
+      if (current && again) timer = setTimeout(() => void query(), 1200);
+    };
+    void query();
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [requestKey, pollRevision, setError]);
+}
+
+function validatePreparation(requestId: string, raw: AttachmentPreparation | null) {
+  const job = raw === null ? null : AttachmentPreparationSchema.parse(raw);
+  if (
+    job &&
+    (job.requestId !== requestId || (job.manifest && job.manifest.requestId !== requestId))
+  )
+    throw new Error(t('附件准备回执身份不匹配。'));
+  return job;
+}
+
+function useAttachmentOperation() {
+  const [pending, setPending] = useState(false);
+  const operation = useRef(false);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    // The picker may have finished while React suspended a hidden chat.
+    setPending(operation.current);
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  return { pending, setPending, operation, alive };
+}
+
+function discardHiddenPlaceholder(scope: string, requestId: string) {
+  // The previous refs may predate new browser attachments or a reopened task.
+  const { entries, error } = readAttachmentDraft(scope);
+  if (error) return;
+  const next = entries.filter(
+    (item) =>
+      item.requestId !== requestId || item.documents || item.manifestHash || item.selectedItemIds,
+  );
+  if (next.length !== entries.length && !saveAttachmentDraft(scope, next))
+    window.dispatchEvent(new CustomEvent('horae-browser-attachment', { detail: scope }));
 }
 
 export function useAttachmentDraft(scope: string) {
@@ -60,16 +141,8 @@ export function useAttachmentDraft(scope: string) {
   const [error, setError] = useState(initial.error);
   const [storageError, setStorageError] = useState(initial.error);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [pending, setPending] = useState(false);
+  const { pending, setPending, operation, alive } = useAttachmentOperation();
   const [pollRevision, setPollRevision] = useState(0);
-  const operation = useRef(false),
-    alive = useRef(true);
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
   const commit = (next: AttachmentDraftEntry[]) => {
     const issue = saveAttachmentDraft(scope, next);
     if (issue) {
@@ -85,12 +158,7 @@ export function useAttachmentDraft(scope: string) {
   };
   const receive = (requestId: string, raw: AttachmentPreparation | null) => {
     if (!alive.current || !refs.current.some((entry) => entry.requestId === requestId)) return;
-    const job = raw === null ? null : AttachmentPreparationSchema.parse(raw);
-    if (
-      job &&
-      (job.requestId !== requestId || (job.manifest && job.manifest.requestId !== requestId))
-    )
-      throw new Error('附件准备回执身份不匹配。');
+    const job = validatePreparation(requestId, raw);
     const prior = jobsRef.current[requestId];
     // A pre-begin read can arrive after the confirmed preparation response.
     // Durable preparations are not deleted by a draft removal.
@@ -115,37 +183,21 @@ export function useAttachmentDraft(scope: string) {
     }
   };
   useBrowserAttachment(scope, (entries) => {
+    if (JSON.stringify(refs.current) === JSON.stringify(entries)) return;
     refs.current = entries;
     setEntries(entries);
     setPollRevision((v) => v + 1);
   });
-  const requestKey = entries.map((entry) => entry.requestId).join('|');
-  useEffect(() => {
-    let current = true,
-      timer: ReturnType<typeof setTimeout> | undefined;
-    const query = async () => {
-      let again = false;
-      for (const requestId of requestKey.split('|').filter(Boolean)) {
-        try {
-          const job = await window.horae.getAttachmentPreparation({ requestId });
-          if (!current) return;
-          receive(requestId, job);
-          if (job && activeStates.has(job.state)) again = true;
-        } catch (error) {
-          if (current) setError('附件状态核对失败：' + failure(error));
-        }
-      }
-      if (current && again) timer = setTimeout(() => void query(), 1200);
-    };
-    void query();
-    return () => {
-      current = false;
-      if (timer) clearTimeout(timer);
-    };
-  }, [requestKey, pollRevision]);
+  useAttachmentPreparationReads(
+    entries.map((entry) => entry.requestId).join('|'),
+    pollRevision,
+    receive,
+    setError,
+  );
   const invoke = async (
     entry: AttachmentDraftEntry,
     action: 'prepare' | 'cancel' | 'resume' | 'query',
+    source?: 'drop',
   ) => {
     if (operation.current) return;
     operation.current = true;
@@ -162,7 +214,10 @@ export function useAttachmentDraft(scope: string) {
                   requestId: entry.requestId,
                   documents: entry.documents,
                 })
-              : await window.horae.prepareAttachments({ requestId: entry.requestId })
+              : await window.horae.prepareAttachments({
+                  requestId: entry.requestId,
+                  ...(source ? { source } : {}),
+                })
             : job && action === 'cancel'
               ? await window.horae.cancelAttachmentPreparation({
                   requestId: entry.requestId,
@@ -174,23 +229,38 @@ export function useAttachmentDraft(scope: string) {
                     expectedRevision: job.revision,
                   })
                 : null;
+      if (action === 'prepare' && !result && !entry.documents) {
+        if (alive.current)
+          commit(refs.current.filter((item) => item.requestId !== entry.requestId));
+        else discardHiddenPlaceholder(scope, entry.requestId);
+        return;
+      }
       if (!alive.current) return;
-      if (action === 'prepare' && !result && !entry.documents)
-        commit(refs.current.filter((item) => item.requestId !== entry.requestId));
-      else receive(entry.requestId, result);
+      receive(entry.requestId, result);
       // Polling is read-only. A successful explicit action can begin a new active interval.
       if (result && activeStates.has(result.state)) setPollRevision((old) => old + 1);
     } catch (error) {
-      if (alive.current) setError('未确认附件操作结果，原请求已保留：' + failure(error));
+      if (alive.current) {
+        if (source && unreadableDrop(error)) {
+          commit(refs.current.filter((item) => item.requestId !== entry.requestId));
+          setError(failure(error));
+        } else {
+          setError(t('未确认附件操作结果，原请求已保留：{reason}', { reason: failure(error) }));
+        }
+      }
     } finally {
       operation.current = false;
       if (alive.current) setPending(false);
     }
   };
-  const add = (documents?: RegisteredDocuments) => {
-    if (operation.current || storageError) return false;
+  const add = (documents?: RegisteredDocuments, source?: 'drop') => {
+    if (operation.current) return false;
+    if (storageError) {
+      setError(storageError);
+      return false;
+    }
     if (refs.current.length >= 16) {
-      setError('每条消息最多添加 16 组来源，合计最多 16 个文件。');
+      setError(t('每条消息最多添加 16 组来源，合计最多 16 个文件。'));
       return false;
     }
     const entry: AttachmentDraftEntry = {
@@ -200,7 +270,7 @@ export function useAttachmentDraft(scope: string) {
       ...(documents ? { documents } : {}),
     };
     if (!commit([...refs.current, entry])) return false;
-    void invoke(entry, 'prepare');
+    void invoke(entry, 'prepare', source);
     return true;
   };
   const resolved = attachmentSelections(entries, jobs);
@@ -215,9 +285,14 @@ export function useAttachmentDraft(scope: string) {
     selections: resolved.selections,
     ready: !storageError && !resolved.error && !pending,
     hasItems: entries.length > 0,
-    reason: storageError || resolved.error,
-    addFiles: () => {
-      add();
+    reason: storageError || resolved.error || unsentMessage(resolved.unsent),
+    addFiles: () => void add(),
+    addDroppedFiles: (count: number) => {
+      if (count > ATTACHMENT_LIMITS.filesPerSelection)
+        setError(
+          t('一次最多添加 {count} 个文件。', { count: ATTACHMENT_LIMITS.filesPerSelection }),
+        );
+      else if (count > 0) add(undefined, 'drop');
     },
     addRegistered: (docs: RegisteredDocuments) => add(docs),
     retry: (entry: AttachmentDraftEntry) => void invoke(entry, 'query'),
@@ -234,8 +309,13 @@ export function useAttachmentDraft(scope: string) {
     },
     clear: () => commit([]),
     restore: (selections: AttachmentSelection[]) => commit(entriesFromSelections(selections)),
+    recoverRejected: (selections: AttachmentSelection[]) => {
+      if (selections.length === 0) return true;
+      const next = restoreSubmittedAttachments(refs.current, selections);
+      return next !== null && commit(next);
+    },
     hasUnsubmitted: (selections: AttachmentSelection[]) =>
-      withoutSubmittedAttachments(refs.current, selections).length > 0,
+      hasUnsubmittedAttachments(refs.current, jobsRef.current, selections),
     consume: (selections: AttachmentSelection[]) => {
       const next = withoutSubmittedAttachments(refs.current, selections);
       return JSON.stringify(next) === JSON.stringify(refs.current) || commit(next);
@@ -244,35 +324,50 @@ export function useAttachmentDraft(scope: string) {
 }
 export type AttachmentDraftController = ReturnType<typeof useAttachmentDraft>;
 
-type Opened = {
-  item: PreparedAttachmentItem;
-  scope: KnowledgeReaderScope;
-  createdAt: string;
-  trigger: HTMLElement;
-};
-export function AttachmentPreview({ opened, onClose }: { opened: Opened; onClose: () => void }) {
-  const [host] = useState(
-    () =>
-      opened.trigger.closest('.chat-workspace') ??
-      document.querySelector('.main-pane') ??
-      document.body,
-  );
-  return createPortal(
-    <KnowledgeDocumentPreview
-      document={opened.item.document}
-      collection={{
-        id: opened.item.binding.collectionId,
-        generationHash: opened.item.binding.generationHash,
-        label: opened.item.fileName,
-        createdAt: opened.createdAt,
-      }}
-      scope={opened.scope}
-      returnFocus={opened.trigger}
-      onClose={onClose}
-    />,
-    host,
+export function attachmentActions({ pending, addFiles, setPickerOpen }: AttachmentDraftController) {
+  return [
+    {
+      label: t('添加文件'),
+      description: t('PDF、UTF-8 文本、代码和数据'),
+      icon: 'paperclip' as const,
+      action: addFiles,
+      disabled: pending,
+    },
+    {
+      label: t('从资料空间选择'),
+      description: t('仅附加所选文档'),
+      icon: 'library' as const,
+      action: () => setPickerOpen(true),
+      disabled: pending,
+      dividerAfter: true,
+    },
+  ];
+}
+
+function AttachmentIdentity({ item }: { item: PreparedAttachmentItem }) {
+  const size = item.originalSize;
+  const length =
+    size < 1024
+      ? size + ' B'
+      : size < 1048576
+        ? (size / 1024).toFixed(1) + ' KiB'
+        : (size / 1048576).toFixed(1) + ' MiB';
+  const pdf = item.document.mediaType === 'application/pdf';
+  return (
+    <>
+      <span className="attachment-format" aria-hidden="true">
+        <Icon name={fileIcon(item.fileName, item.document.mediaType)} size={17} />
+      </span>
+      <span className="attachment-identity">
+        <span dir="auto">{item.fileName}</span>
+        <small aria-hidden="true">
+          {pdf ? 'PDF' : t('文本')} · {length}
+        </small>
+      </span>
+    </>
   );
 }
+
 export function AttachmentComposer({
   controller,
   disabled = false,
@@ -282,7 +377,7 @@ export function AttachmentComposer({
   disabled?: boolean;
   frozen?: AttachmentSelection[];
 }) {
-  const [opened, setOpened] = useState<Opened | null>(null);
+  const [opened, setOpened] = useState<OpenAttachment | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const removeFocused = (action: () => void) => {
     action();
@@ -296,14 +391,13 @@ export function AttachmentComposer({
     <div ref={root}>
       {frozen?.length ? (
         <div className="attachment-frozen">
-          <small>上一条提交待核对 · 文件清单已冻结</small>
           <FrozenAttachments selections={frozen} />
         </div>
       ) : null}
       {hasDraftEntries && (
         <div
           className="attachment-strip"
-          aria-label={frozen?.length ? '下一条草稿附件' : '草稿附件'}
+          aria-label={frozen?.length ? t('下一条草稿附件') : t('草稿附件')}
         >
           {controller.entries.flatMap((entry) => {
             const job = controller.jobs[entry.requestId];
@@ -312,14 +406,14 @@ export function AttachmentComposer({
                 <div className="attachment-chip" key={entry.requestId}>
                   <button type="button" disabled>
                     <Icon name="paperclip" size={14} />
-                    <span>待核对的附件</span>
+                    <span>{t('待核对的附件')}</span>
                   </button>
                   <button
                     type="button"
                     disabled={controller.pending}
                     onClick={() => controller.retry(entry)}
                   >
-                    核对
+                    {t('核对')}
                   </button>
                   {job === null && (
                     <button
@@ -327,15 +421,15 @@ export function AttachmentComposer({
                       disabled={controller.pending}
                       onClick={() => controller.prepare(entry)}
                     >
-                      重试选择
+                      {t('重试选择')}
                     </button>
                   )}
                   <button
                     type="button"
-                    aria-label="移除待核对附件"
+                    aria-label={t('移除待核对附件')}
                     onClick={() => removeFocused(() => controller.remove(entry.requestId))}
                   >
-                    ×
+                    <Icon name="close" size={13} />
                   </button>
                 </div>,
               ];
@@ -352,6 +446,7 @@ export function AttachmentComposer({
                   <button
                     type="button"
                     disabled={!prepared || !job.manifestHash}
+                    title={prepared?.fileName}
                     onClick={(event) =>
                       prepared &&
                       job.manifestHash &&
@@ -368,22 +463,30 @@ export function AttachmentComposer({
                       })
                     }
                   >
-                    <Icon name="paperclip" size={14} />
-                    <span>{item?.fileName ?? '来源身份待核对'}</span>
+                    {prepared ? (
+                      <AttachmentIdentity item={prepared} />
+                    ) : (
+                      <>
+                        <Icon name="paperclip" size={14} />
+                        <span>{item?.fileName ?? t('来源身份待核对')}</span>
+                      </>
+                    )}
                   </button>
-                  <small>
-                    {item?.state === 'FAILED'
-                      ? '失败'
-                      : prepared
-                        ? '可附加'
-                        : statusNames[job.state]}
-                  </small>
+                  {!prepared && (
+                    <small>
+                      {item?.state === 'FAILED'
+                        ? item.kind === 'UNSUPPORTED'
+                          ? t('不支持此格式')
+                          : t('读取失败')
+                        : t(statusNames[job.state])}
+                    </small>
+                  )}
                   <button
                     type="button"
-                    aria-label={'移除附件 ' + (item?.fileName ?? id)}
+                    aria-label={t('移除附件 {name}', { name: item?.fileName ?? id })}
                     onClick={() => removeFocused(() => controller.remove(entry.requestId, id))}
                   >
-                    ×
+                    <Icon name="close" size={13} />
                   </button>
                 </div>
               );
@@ -398,7 +501,7 @@ export function AttachmentComposer({
                       disabled={controller.pending}
                       onClick={() => controller.cancel(entry)}
                     >
-                      取消准备
+                      {t('取消准备')}
                     </button>
                   )}
                   {job.allowedActions.resume && (
@@ -408,7 +511,7 @@ export function AttachmentComposer({
                       disabled={controller.pending}
                       onClick={() => controller.resume(entry)}
                     >
-                      恢复附件准备
+                      {t('恢复附件准备')}
                     </button>
                   )}
                 </span>,
@@ -422,7 +525,7 @@ export function AttachmentComposer({
           {controller.error || controller.reason}
           {controller.storageError && (
             <button type="button" className="text-button" onClick={controller.clear}>
-              明确清除附件草稿记录
+              {t('明确清除附件草稿记录')}
             </button>
           )}
         </p>
@@ -442,7 +545,7 @@ export function AttachmentComposer({
 function FrozenAttachments({ selections }: { selections: AttachmentSelection[] }) {
   const [jobs, setJobs] = useState<Record<string, AttachmentPreparation | null>>({}),
     [error, setError] = useState('');
-  const [opened, setOpened] = useState<Opened | null>(null);
+  const [opened, setOpened] = useState<OpenAttachment | null>(null);
   useEffect(() => {
     let current = true;
     void Promise.all(
@@ -452,7 +555,7 @@ function FrozenAttachments({ selections }: { selections: AttachmentSelection[] }
           job &&
           (job.requestId !== selection.requestId || job.manifestHash !== selection.manifestHash)
         )
-          throw new Error('冻结附件清单不匹配。');
+          throw new Error(t('冻结附件清单不匹配。'));
         return [selection.requestId, job] as const;
       }),
     )
@@ -471,7 +574,7 @@ function FrozenAttachments({ selections }: { selections: AttachmentSelection[] }
   }, [JSON.stringify(selections)]);
   return (
     <>
-      <div className="attachment-strip" aria-label="已冻结附件">
+      <div className="attachment-strip" aria-label={t('已冻结附件')}>
         {selections.flatMap((selection) =>
           selection.selectedItemIds.map((id) => {
             const job = jobs[selection.requestId],
@@ -481,6 +584,7 @@ function FrozenAttachments({ selections }: { selections: AttachmentSelection[] }
                 <button
                   type="button"
                   disabled={!item}
+                  title={item?.fileName}
                   onClick={(event) =>
                     item &&
                     job &&
@@ -497,8 +601,11 @@ function FrozenAttachments({ selections }: { selections: AttachmentSelection[] }
                     })
                   }
                 >
-                  <Icon name="paperclip" size={14} />
-                  <span>{item?.fileName ?? '冻结附件 · 待核对'}</span>
+                  {item ? (
+                    <AttachmentIdentity item={item} />
+                  ) : (
+                    <span>{job === undefined ? t('正在读取附件…') : t('附件暂不可用')}</span>
+                  )}
                 </button>
               </div>
             );
@@ -528,7 +635,7 @@ export function AttachmentHistory({
   onRevoke?: (association: AttachmentAssociation) => void;
   revokeDisabled?: boolean;
 }) {
-  const [opened, setOpened] = useState<Opened | null>(null);
+  const [opened, setOpened] = useState<OpenAttachment | null>(null);
   useEffect(
     () => setOpened(null),
     [taskId, authorizationVersion, JSON.stringify(associations?.map((a) => [a.id, a.state]))],
@@ -538,12 +645,13 @@ export function AttachmentHistory({
     <div className="attachment-history">
       {associations.map((association) => (
         <div key={association.id}>
-          <div className="attachment-strip" aria-label="消息附件">
+          <div className="attachment-strip" aria-label={t('消息附件')}>
             {association.items.map((item) => (
               <div className="attachment-chip" key={item.id}>
                 <button
                   type="button"
                   disabled={association.state !== 'ACTIVE'}
+                  title={item.fileName}
                   onClick={(event) =>
                     setOpened({
                       item,
@@ -557,225 +665,29 @@ export function AttachmentHistory({
                     })
                   }
                 >
-                  <Icon name="paperclip" size={14} />
-                  <span>{item.fileName}</span>
+                  <AttachmentIdentity item={item} />
                 </button>
-                <small>{association.state === 'ACTIVE' ? '已附加' : '访问已撤销'}</small>
+                <small>{association.state === 'ACTIVE' ? t('已附加') : t('访问已撤销')}</small>
               </div>
             ))}
           </div>
           {association.state === 'ACTIVE' && onRevoke && (
             <details className="attachment-status">
-              <summary>附件访问</summary>
+              <summary>{t('附件访问')}</summary>
               <button
                 className="text-button"
                 type="button"
                 disabled={revokeDisabled}
                 onClick={() => onRevoke(association)}
               >
-                撤销这条消息的附件访问
+                {t('撤销这条消息的附件访问')}
               </button>
-              <span>保留历史出处和原件，不删除文件。</span>
+              <span>{t('保留历史出处和原件，不删除文件。')}</span>
             </details>
           )}
         </div>
       ))}
       {opened && <AttachmentPreview opened={opened} onClose={() => setOpened(null)} />}
     </div>
-  );
-}
-
-function RegisteredAttachmentPicker({
-  onClose,
-  onSelect,
-}: {
-  onClose: () => void;
-  onSelect: (docs: RegisteredDocuments) => void;
-}) {
-  const [query, setQuery] = useState(''),
-    [page, setPage] = useState<KnowledgeLibraryPage | null>(null),
-    [items, setItems] = useState<KnowledgeLibraryPage['items']>([]);
-  const [selected, setSelected] = useState<Record<string, RegisteredDocuments[number]>>({});
-  const [error, setError] = useState(''),
-    [loading, setLoading] = useState(false);
-  const panel = useRef<HTMLDivElement>(null),
-    input = useRef<HTMLInputElement>(null),
-    prior = useRef(document.activeElement as HTMLElement | null),
-    generation = useRef(0);
-  const selectionKey = (item: RegisteredDocuments[number]) =>
-    `${item.collectionId}:${item.generationHash}:${item.documentId}`;
-  const close = () => {
-    if (prior.current?.isConnected && !prior.current.matches(':disabled')) prior.current.focus();
-    onClose();
-  };
-  useLayoutEffect(() => {
-    input.current?.focus();
-    const listener = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229) return;
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        close();
-      }
-      if (event.key === 'Tab') {
-        const nodes = Array.from(
-          panel.current?.querySelectorAll<HTMLElement>(
-            'button:not(:disabled),input:not(:disabled),[tabindex="0"]',
-          ) ?? [],
-        );
-        const first = nodes[0],
-          last = nodes.at(-1);
-        if (
-          event.shiftKey &&
-          (document.activeElement === first || !panel.current?.contains(document.activeElement))
-        ) {
-          event.preventDefault();
-          last?.focus();
-        } else if (
-          !event.shiftKey &&
-          (document.activeElement === last || !panel.current?.contains(document.activeElement))
-        ) {
-          event.preventDefault();
-          first?.focus();
-        }
-      }
-    };
-    document.addEventListener('keydown', listener, true);
-    return () => {
-      generation.current++;
-      document.removeEventListener('keydown', listener, true);
-    };
-  }, []);
-  const load = async (cursor?: NonNullable<KnowledgeLibraryPage['nextCursor']>) => {
-    const token = ++generation.current;
-    setLoading(true);
-    setError('');
-    try {
-      const result = await window.horae.queryKnowledgeLibrary({
-        query,
-        limit: 50,
-        ...(cursor ? { cursor } : {}),
-      });
-      if (token !== generation.current) return;
-      setPage(result);
-      setItems((old) => (cursor ? [...old, ...result.items] : result.items));
-    } catch (e) {
-      if (token === generation.current) {
-        setError(failure(e));
-        setPage(null);
-        setItems([]);
-      }
-    } finally {
-      if (token === generation.current) setLoading(false);
-    }
-  };
-  useEffect(() => {
-    generation.current++;
-    setPage(null);
-    setItems([]);
-    const timer = setTimeout(() => void load(), 150);
-    return () => {
-      clearTimeout(timer);
-      generation.current++;
-    };
-  }, [query]);
-  return createPortal(
-    <div
-      className="attachment-picker-overlay"
-      data-attachment-picker-open
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) close();
-      }}
-    >
-      <div
-        className="attachment-picker"
-        ref={panel}
-        role="dialog"
-        aria-modal="true"
-        aria-label="从资料空间选择附件"
-      >
-        <header>
-          <h2>从资料空间选择</h2>
-          <button type="button" aria-label="关闭资料选择" onClick={close}>
-            ×
-          </button>
-        </header>
-        <input
-          ref={input}
-          type="search"
-          aria-label="搜索可附加资料"
-          placeholder="搜索名称与来源"
-          value={query}
-          maxLength={256}
-          onChange={(event) => setQuery(event.target.value)}
-        />
-        <div className="attachment-picker-list">
-          {items.map((item) => {
-            const ref = {
-                collectionId: item.collectionId,
-                generationHash: item.generationHash,
-                documentId: item.id,
-              },
-              key = selectionKey(ref);
-            return (
-              <label key={key}>
-                <input
-                  type="checkbox"
-                  aria-label={'选择资料 ' + item.path}
-                  checked={!!selected[key]}
-                  disabled={!selected[key] && Object.keys(selected).length >= 16}
-                  onChange={(event) =>
-                    setSelected((old) => {
-                      const next = { ...old };
-                      if (event.target.checked) next[key] = ref;
-                      else delete next[key];
-                      return next;
-                    })
-                  }
-                />
-                <span>
-                  {item.path}
-                  <small>
-                    {item.collectionLabel} · {item.mediaType === 'application/pdf' ? 'PDF' : '文本'}{' '}
-                    · {(item.size / 1024).toFixed(1)} KiB
-                  </small>
-                </span>
-              </label>
-            );
-          })}
-          {!loading && !error && page?.total === 0 && (
-            <p className="attachment-status">没有匹配资料。</p>
-          )}
-          {error && (
-            <p role="alert">
-              {error}{' '}
-              <button type="button" onClick={() => void load()}>
-                从头重试
-              </button>
-            </p>
-          )}
-          {loading && <p role="status">正在查询资料…</p>}
-          {page?.nextCursor && (
-            <button type="button" disabled={loading} onClick={() => void load(page.nextCursor!)}>
-              更多资料 · {items.length} / {page.total}
-            </button>
-          )}
-        </div>
-        <footer>
-          <small>已选 {Object.keys(selected).length} / 16 · 只附加所选文档</small>
-          <button
-            type="button"
-            disabled={!Object.keys(selected).length}
-            onClick={() => {
-              if (prior.current?.isConnected) prior.current.focus();
-              onSelect(Object.values(selected));
-            }}
-          >
-            附加所选资料
-          </button>
-        </footer>
-      </div>
-    </div>,
-    document.body,
   );
 }

@@ -1,4 +1,5 @@
 import type { WebContents } from 'electron';
+import { clickVisibleReference } from './visible-click.js';
 import {
   browserOriginAllowed,
   BROWSER_LIMITS,
@@ -68,11 +69,6 @@ function operate(this: HTMLElement, origin: string, action: string, text: string
   const fileInput = this instanceof HTMLInputElement && this.type === 'file';
   if (action === 'upload') return fileInput;
   if (fileInput || this.matches(mask)) return false;
-  if (action === 'click') {
-    this.scrollIntoView({ block: 'center' });
-    this.click();
-    return true;
-  }
   if (!(
     this instanceof HTMLInputElement ||
     this instanceof HTMLTextAreaElement ||
@@ -197,7 +193,8 @@ export class PageReferences {
   ) {
     const item = this.refs.get(ref);
     if (!item) return false;
-    const current = (await this.frames(origins)).find(
+    const frames = await this.frames(origins);
+    const current = frames.find(
       (f) =>
         f.id === item.frame &&
         f.loaderId === item.document &&
@@ -212,6 +209,15 @@ export class PageReferences {
     if (!resolved?.object?.objectId) return false;
     const { object } = resolved;
     try {
+      if (action === 'click')
+        return await clickVisibleReference(this.wc, {
+          objectId: object.objectId,
+          context,
+          frame: current.id,
+          nested: current.id !== frames[0]?.id,
+          origin: item.origin,
+          mask: sensitive + ',input[type=file i]',
+        });
       const value = await this.send('Runtime.callFunctionOn', {
         objectId: object.objectId,
         functionDeclaration: operate.toString(),

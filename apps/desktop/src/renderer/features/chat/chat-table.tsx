@@ -1,10 +1,18 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { t, useInterfaceLanguage } from '../../i18n.js';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { IconButton } from '../../design/primitives.js';
 import { Icon } from '../../icons.js';
 import { toast } from '../../ui/toast.js';
 import './chat-table-actions.css';
 
-function copyTable(table: HTMLTableElement) {
+function copyTable(table: HTMLTableElement, announce?: (success: boolean) => void) {
   const rows = Array.from(table.rows, (row) =>
     Array.from(row.cells, (cell) => {
       const text = cell.innerText;
@@ -13,15 +21,77 @@ function copyTable(table: HTMLTableElement) {
   );
   void window.horae
     .copyText({ text: rows.join('\r\n') })
-    .then(() => toast({ title: '已复制表格', tone: 'success' }))
-    .catch((error) => toast({ title: '复制失败', description: String(error), tone: 'error' }));
+    .then(() => (announce ? announce(true) : toast({ title: t('已复制表格'), tone: 'success' })))
+    .catch((error) =>
+      announce
+        ? announce(false)
+        : toast({ title: t('复制失败'), description: String(error), tone: 'error' }),
+    );
+}
+
+// A modal blocks the shell's toast region, so acknowledge this copy locally.
+function ExpandedCopy({ table }: { table: RefObject<HTMLTableElement | null> }) {
+  const [done, setDone] = useState<boolean>();
+  useEffect(() => {
+    if (done === undefined) return;
+    const timer = window.setTimeout(() => setDone(undefined), 1600);
+    return () => window.clearTimeout(timer);
+  }, [done]);
+  return (
+    <>
+      <span className="chat-table-copy-note" role="status">
+        {done === undefined ? '' : done ? t('已复制表格') : t('复制失败')}
+      </span>
+      <IconButton
+        label={t('复制表格')}
+        onClick={() => table.current && copyTable(table.current, setDone)}
+      >
+        <Icon name={done ? 'check' : 'copy'} size={16} />
+      </IconButton>
+    </>
+  );
+}
+
+// A row label is useful while panning wide results, unless it would take up
+// most of the viewport itself. Keep scroll feedback out of React's render path.
+function useTableViewport(ref: RefObject<HTMLTableElement | null>, active: boolean) {
+  useLayoutEffect(() => {
+    const table = ref.current;
+    const scroll = table?.parentElement;
+    const first = table?.tHead?.rows[0]?.cells[0];
+    if (!active || !table || !scroll || !first) return;
+    const edges = () => {
+      const offset = Math.abs(scroll.scrollLeft);
+      scroll.toggleAttribute('data-panned', offset > 1);
+      scroll.toggleAttribute('data-more', offset + scroll.clientWidth < scroll.scrollWidth - 1);
+    };
+    const observer = new ResizeObserver(() => {
+      const wide = scroll.scrollWidth > scroll.clientWidth + 1;
+      scroll.toggleAttribute('data-freeze', wide && first.offsetWidth <= scroll.clientWidth * 0.4);
+      if (wide || scroll.scrollHeight > scroll.clientHeight + 1) scroll.tabIndex = 0;
+      else scroll.removeAttribute('tabindex');
+      edges();
+    });
+    observer.observe(scroll);
+    observer.observe(first);
+    observer.observe(table);
+    scroll.addEventListener('scroll', edges);
+    return () => {
+      observer.disconnect();
+      scroll.removeEventListener('scroll', edges);
+    };
+  }, [ref, active]);
 }
 
 export function ChatTable({ children }: { children?: ReactNode }) {
+  useInterfaceLanguage();
   const [expanded, setExpanded] = useState(false);
   const table = useRef<HTMLTableElement>(null);
   const actions = useRef<HTMLDivElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
+  const large = useRef<HTMLTableElement>(null);
+  useTableViewport(table, true);
+  useTableViewport(large, expanded);
 
   // Keep the header readable even when the last visible column is scrolled or right-aligned.
   function placeActions() {
@@ -49,16 +119,25 @@ export function ChatTable({ children }: { children?: ReactNode }) {
   }, []);
   useLayoutEffect(placeActions, [children]);
   useLayoutEffect(() => {
-    if (expanded) dialog.current?.showModal();
+    if (!expanded) return;
+    dialog.current?.showModal();
+    dialog.current?.querySelector<HTMLButtonElement>('.chat-table-close')?.focus();
+    const small = table.current?.parentElement;
+    const big = large.current?.parentElement;
+    if (small && big && small.scrollLeft) {
+      big.scrollLeft =
+        (small.scrollLeft * (big.scrollWidth - big.clientWidth)) /
+        Math.max(1, small.scrollWidth - small.clientWidth);
+    }
   }, [expanded]);
 
   return (
     <div className="chat-table-frame" onPointerEnter={placeActions} onFocusCapture={placeActions}>
       <div className="chat-table-actions" ref={actions}>
-        <IconButton label="复制表格" onClick={() => table.current && copyTable(table.current)}>
+        <IconButton label={t('复制表格')} onClick={() => table.current && copyTable(table.current)}>
           <Icon name="copy" size={16} />
         </IconButton>
-        <IconButton label="展开表格" aria-haspopup="dialog" onClick={() => setExpanded(true)}>
+        <IconButton label={t('展开表格')} aria-haspopup="dialog" onClick={() => setExpanded(true)}>
           <Icon name="maximize" size={16} />
         </IconButton>
       </div>
@@ -74,20 +153,25 @@ export function ChatTable({ children }: { children?: ReactNode }) {
         <dialog
           ref={dialog}
           className="chat-table-dialog"
-          aria-label="展开的表格"
+          aria-label={t('展开的表格')}
           onClose={() => setExpanded(false)}
           onKeyDown={(event) => {
             if (event.key === 'Escape') event.stopPropagation();
           }}
         >
           <div className="hp-dialog-header">
-            <span className="hp-dialog-title">表格</span>
-            <IconButton label="关闭表格" autoFocus onClick={() => dialog.current?.close()}>
+            <span className="hp-dialog-title">{t('表格')}</span>
+            <ExpandedCopy table={large} />
+            <IconButton
+              label={t('关闭表格')}
+              className="chat-table-close"
+              onClick={() => dialog.current?.close()}
+            >
               <Icon name="close" size={18} />
             </IconButton>
           </div>
           <div className="chat-table-scroll">
-            <table>{children}</table>
+            <table ref={large}>{children}</table>
           </div>
         </dialog>
       )}

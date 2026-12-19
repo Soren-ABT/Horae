@@ -5,6 +5,7 @@ import type { UserRunRecord, UserTaskState } from '../../contracts/src/user-task
 import {
   ScheduledTaskSchema,
   ScheduledRunSchema,
+  needsScheduledInput,
   type ScheduledRecoveryIssue,
   type ScheduledRun,
   type ScheduledRunPage,
@@ -101,6 +102,20 @@ export function readScheduledRun(store: Store, id: string): ScheduledRun | null 
   throw new HoraeError('SCHEDULED_RECORD_UNREADABLE', `Cannot read scheduled run ${id}`);
 }
 
+export function requireRetryableScheduledRun(
+  store: Store,
+  scheduleId: string,
+  runId: string,
+  missed: boolean,
+) {
+  const run = readScheduledRun(store, runId);
+  if (
+    run?.scheduleId !== scheduleId ||
+    (missed ? run.status !== 'MISSED' : run.status !== 'BLOCKED' || !needsScheduledInput(run.errorCode))
+  )
+    throw new HoraeError('SCHEDULED_RETRY_INVALID', 'Choose a retryable occurrence from this schedule');
+}
+
 export function listScheduledRuns(store: Store, scheduleId: string): ScheduledRun[] {
   const rows: ScheduledRun[] = [];
   for (const value of store.listRecords<unknown>(SCHEDULED_RUN_KIND)) {
@@ -123,6 +138,13 @@ export function scheduledApprovalPending(store: Store, runId: string | null): bo
 
 export function scheduledApprovalRequired(): HoraeError {
   return new HoraeError('SCHEDULED_APPROVAL_PENDING', '请先处理原会话的审批，再恢复定时任务。');
+}
+
+export function assertScheduledCanResume(store: Store, task: ScheduledTask) {
+  if (task.state !== 'PAUSED' && task.state !== 'BLOCKED')
+    throw new HoraeError('SCHEDULED_STATE_INVALID', 'Only a paused schedule can resume');
+  if (task.pauseReason === 'WAITING_APPROVAL' && scheduledApprovalPending(store, task.lastRunId))
+    throw scheduledApprovalRequired();
 }
 
 export function scheduledRunPage(

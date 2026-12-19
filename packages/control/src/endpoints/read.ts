@@ -31,6 +31,7 @@ import {
 } from '../../../contracts/src/user-task.js';
 import type { DesktopSnapshot } from '../types.js';
 import { CredentialVault } from '../vault.js';
+import { fitTaskMessagePage } from '../task-message-page.js';
 export interface ReadPorts {
   client: Pick<KernelClient, 'request' | 'list' | 'info' | 'events'>;
   credentialSupport: boolean | undefined;
@@ -39,7 +40,7 @@ export interface ReadPorts {
   vault: CredentialVault;
   stopping: boolean;
   readDesktop: (input: DesktopReadInput) => Promise<DesktopReadResult>;
-  readAssistantPreview: (input: ReadAssistantPreview) => AssistantPreviewPage | null;
+  readAssistantPreview: (input: ReadAssistantPreview) => Promise<AssistantPreviewPage | null>;
   running: () => void;
   changed: () => void;
 }
@@ -91,7 +92,9 @@ async function handleRead(ports: ReadPorts, raw: unknown): Promise<unknown> {
   return ports.readDesktop(DesktopReadInputSchema.parse(raw));
 }
 async function handleUserTask(ports: ReadPorts, raw: unknown): Promise<unknown> {
-  return ports.client.request('control.userTask', GetUserTaskInputSchema.parse(raw));
+  const input = GetUserTaskInputSchema.parse(raw);
+  const task = await ports.client.request<UserTaskView | null>('control.userTask', input);
+  return fitTaskMessagePage(task, input.beforeSequence !== undefined);
 }
 async function handleForkUserTask(ports: ReadPorts, raw: unknown): Promise<unknown> {
   ports.running();

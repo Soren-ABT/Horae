@@ -12,12 +12,15 @@ import type { Store } from '../../storage/src/index.js';
 export const NET_GRANT_KIND = 'network-grant';
 export const NET_FETCH_KIND = 'net-fetch';
 
-export function networkCapabilities(current: readonly string[], domains: readonly string[]) {
+export function networkCapabilities(
+  current: readonly string[],
+  { domains, searchHost }: Pick<NetGrant, 'domains' | 'searchHost'>,
+) {
   return [
     ...new Set([
       ...current.filter((name) => name !== 'net.search'),
       'net.fetch',
-      ...(netHostAllowed(WEB_SEARCH_HOST, domains) ? ['net.search'] : []),
+      ...(searchHost || netHostAllowed(WEB_SEARCH_HOST, domains) ? ['net.search'] : []),
     ]),
   ];
 }
@@ -33,10 +36,12 @@ export function writeNetGrant(
   taskId: string,
   domains: readonly string[],
   authorizationVersion: number,
+  searchHost?: string,
 ): NetGrant {
   const grant: NetGrant = {
     taskId,
     domains: [...new Set(domains.map((domain) => domain.toLowerCase()))],
+    ...(searchHost ? { searchHost } : {}),
     authorizationVersion,
     state: 'ACTIVE',
     policyVersion: NET_POLICY_VERSION,

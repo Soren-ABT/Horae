@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { canonicalJson } from '../../contracts/src/index.js';
+import { canonicalJson } from '../../contracts/src/canonical-json.js';
 import {
   KNOWLEDGE_PROFILE,
   KNOWLEDGE_PROTOCOL,

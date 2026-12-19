@@ -155,6 +155,7 @@ export interface ProviderError {
   status: number | null;
 }
 export type ProviderEvent =
+  | { type: 'rate-limit-wait'; attempt: number; retryAt: number }
   | { type: 'native'; provider: ProviderKind; raw: unknown }
   | { type: 'text'; delta: string }
   | {
@@ -166,7 +167,7 @@ export type ProviderEvent =
       native: unknown;
     }
   | { type: 'usage'; usage: Usage }
-  | { type: 'error'; error: ProviderError }
+  | { type: 'error'; error: ProviderError; toolProtocolError?: true }
   | { type: 'finish'; reason: StopReason; nativeReason: string | null; usage: Usage | null };
 export type NativeTransport = (
   body: Record<string, unknown>,

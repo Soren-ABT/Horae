@@ -7,9 +7,15 @@ import { CompanionAuthority } from '../packages/kernel/src/companion-state.js';
 import type { CompanionView } from '../packages/contracts/src/companion.js';
 import { publicSessionHistory } from '../packages/kernel/src/session-public-history.js';
 import { readSessionMessages } from '../packages/kernel/src/session-message-page.js';
-import { readSessionInfo } from '../packages/kernel/src/session-read.js';
+import {
+  readSessionInfo,
+  readSessionRunResult,
+  readSessionRunEvents,
+} from '../packages/kernel/src/session-read.js';
+import { unexecutedToolMessage } from '../packages/kernel/src/text-tool-proposal.js';
+import { HistoricalToolOutcome } from '../packages/kernel/src/historical-tool-outcome.js';
 import { readSessionCheckpoints } from '../packages/kernel/src/session-rewind.js';
-import { branchFixture } from './helpers/backend-branches.js';
+import { branchFixture, proposal } from './helpers/backend-branches.js';
 
 const fixtures: ReturnType<typeof branchFixture>[] = [];
 afterEach(() => fixtures.splice(0).forEach((fixture) => fixture.close()));
@@ -34,6 +40,7 @@ function history() {
       ...options,
     } satisfies UserMessageRecord);
   return {
+    fixture,
     engine,
     store,
     message,
@@ -51,6 +58,225 @@ function history() {
       }),
   };
 }
+
+function frozenAssistantReply(wire: string) {
+  const h = history();
+  h.fixture.start();
+  const issued = h.fixture.issue();
+  h.fixture.settle(issued, proposal('candidate'));
+  const view = h.fixture.current();
+  const turn = view.turns.at(-1)!;
+  const message = view.messages.find((m) => m.turnId === turn.id)!;
+  const hash = h.artifacts.put(wire).hash;
+  const legacy = { ...view.run!, state: 'STOPPED', reason: 'DELIVERED' };
+  h.store.putRecord('user-run', legacy.id, legacy);
+  h.store.putRecord('user-turn', turn.id, {
+    ...turn,
+    proposalKind: null,
+    responseArtifactHash: hash,
+  });
+  const stored = h.store.getRecord<UserMessageRecord>('user-message', message.id)!;
+  h.store.putRecord('user-message', message.id, {
+    ...stored,
+    kind: 'answer',
+    artifactHash: hash,
+  });
+  return { h, turn, message, hash, legacy, stored };
+}
+
+const listMessage = '我先读取 kernel 头文件，确认计算逻辑。';
+const listWire = JSON.stringify({
+  ...proposal('tool', listMessage),
+  toolCall: { name: 'workspace.list', arguments: { limit: 10, cursor: 0 } },
+});
+const searchMessage = '我会先核对几篇经典论文的正式出处，然后撰写可直接编译的 LaTeX 综述。';
+const searchWire = JSON.stringify({
+  ...proposal('tool', searchMessage.replace('我会先', '我先')),
+  tool: { name: 'net.search', arguments: { query: 'LeNet AlexNet VGG ResNet', limit: 5 } },
+});
+
+it('does not copy the JSON mirror of a real native call into forks, archives or recall', () => {
+  const { h, turn, message, hash, stored } = frozenAssistantReply(listWire);
+  const recorded = { ...stored, kind: 'tool' as const, artifactHash: hash };
+  h.store.putRecord('user-message', message.id, recorded);
+  h.store.putRecord('user-turn', turn.id, { ...turn, proposalKind: 'tool' });
+  const model = h.store.getRecord<{ request: object }>('model-execution', turn.operationId)!;
+  h.store.putRecord('model-execution', turn.operationId, {
+    ...model,
+    request: { ...model.request, native: {} },
+  });
+  const completed = h.store.getRecord<object>('model-result', turn.operationId);
+  h.store.putRecord('model-result', turn.operationId, {
+    ...completed,
+    taskId: h.taskId,
+    nativeCompletionHash: h.artifacts.put(JSON.stringify({ calls: [{ id: 'actual' }] })).hash,
+    responseArtifactHash: hash,
+  });
+  const projection = new HistoricalToolOutcome(h.store, h.artifacts, h.taskId);
+  const visible = h.archive().transcript.messages.at(-1)?.text;
+  expect(visible).toBeTruthy();
+  expect(visible).not.toContain('arguments');
+  expect(h.fixture.current().messages.find((m) => m.id === message.id)).toMatchObject({
+    kind: 'tool',
+    excerpt: visible,
+    truncated: false,
+  });
+  const [recalled] = projection.context([recorded], h.artifacts);
+  expect(recalled?.kind).toBe('tool');
+  expect(h.artifacts.read(recalled!.artifactHash).toString()).toBe(visible);
+  expect(projection.message({ ...recorded, role: 'user' })).toBeUndefined();
+  h.fork();
+  expect(
+    readSessionMessages(h.store, h.artifacts, { taskId: 'forked' }).messages.at(-1)?.text,
+  ).toBe(visible);
+  expect(h.artifacts.read(hash).toString()).toBe(listWire);
+});
+
+it.each([
+  [
+    'fenced example with similar narration',
+    [searchMessage, '```json', searchWire, '```'].join('\n'),
+  ],
+  [
+    'nested example',
+    listWire + '以下是一个嵌套示例。' + JSON.stringify({ example: JSON.parse(searchWire) }),
+  ],
+  ['sample array', listWire + '也可保存为数组。' + JSON.stringify([JSON.parse(searchWire)])],
+])('retains a %s in the public transcript', (_shape, wire) => {
+  const { h, legacy } = frozenAssistantReply(wire);
+  const ref = { taskId: h.taskId, runId: legacy.id };
+  expect(readSessionRunResult(h.store, h.artifacts, ref)).toMatchObject({
+    run: { reason: 'DELIVERED' },
+    lastMessage: { text: wire },
+  });
+  expect(h.archive().transcript.messages.at(-1)?.text).toBe(wire);
+  expect(h.store.recordsForTask('user-tool-request', h.taskId)).toHaveLength(0);
+});
+
+it.each([
+  ['standalone envelope', '', listWire],
+  ['escaped tool kind', listMessage, listWire.replace('"tool"', '"\\u0074ool"')],
+  [
+    'tool with a conflicting kind',
+    listMessage,
+    listWire.replace('"kind":"tool"', '"kind":"tool","k\\u0069nd":"candidate"'),
+  ],
+  ['commentary and repeated envelope', listMessage, listWire],
+  ['near repetition before a search', searchMessage, searchWire],
+  ['pair of requests without opening prose', '', listWire + searchMessage + searchWire],
+  [
+    'pair of requests joined without line breaks',
+    listMessage,
+    listWire + searchMessage + searchWire,
+  ],
+  [
+    'pair of requests separated by prose',
+    listMessage,
+    [listWire, searchMessage, searchWire].join('\n\n'),
+  ],
+])(
+  'projects a frozen legacy %s consistently without dispatching or rewriting its receipts',
+  (_shape, prefix, body) => {
+    const wire = prefix ? prefix + '\n\n' + body : body;
+    const { h, turn, message, hash, legacy, stored } = frozenAssistantReply(wire);
+    const ref = { taskId: h.taskId, runId: legacy.id };
+    const outcome = { reason: 'MODEL_TOOL_PROTOCOL_ERROR', outcome: 'FAILED' };
+    expect(h.fixture.current().messages.find((m) => m.id === message.id)).toMatchObject({
+      kind: 'invalid',
+      excerpt: unexecutedToolMessage,
+    });
+    for (const lookup of [{ taskId: h.taskId }, { title: h.engine.view(h.taskId).task.title }])
+      expect(readSessionInfo(h.store, h.artifacts, lookup)?.run).toMatchObject(outcome);
+    expect(readSessionRunResult(h.store, h.artifacts, ref)).toMatchObject({
+      run: outcome,
+      lastMessage: { text: unexecutedToolMessage },
+    });
+    const page = readSessionRunEvents(h.store, h.artifacts, { ...ref, after: 0 });
+    expect(page.run).toMatchObject(outcome);
+    expect(page.events).toContainEqual(
+      expect.objectContaining({
+        type: 'message',
+        message: expect.objectContaining({ text: unexecutedToolMessage }),
+      }),
+    );
+    expect(
+      readSessionMessages(h.store, h.artifacts, { taskId: h.taskId }).messages.at(-1)?.text,
+    ).toBe(unexecutedToolMessage);
+    expect(h.archive().transcript.messages.at(-1)?.text).toBe(unexecutedToolMessage);
+    for (const query of ['workspace.list', 'net.search', 'AlexNet'])
+      expect(h.engine.queryUserMessages({ taskId: h.taskId, query }).items).toHaveLength(0);
+    expect(() =>
+      h.engine.openUserMessageSearchSource({
+        source: {
+          kind: 'MESSAGE',
+          taskId: h.taskId,
+          messageId: message.id,
+          sequence: stored.sequence,
+          artifactHash: hash,
+        },
+      }),
+    ).toThrow(expect.objectContaining({ code: 'MESSAGE_SEARCH_SOURCE_CHANGED' }));
+    const bundle = h.bundle();
+    expect(h.artifacts.read(bundle.messages.at(-1)!.artifactHash).toString()).toBe(
+      unexecutedToolMessage,
+    );
+    expect(bundle.executionSources[0]?.turns.at(-1)?.responseHash).toBe(hash);
+    const companion = new CompanionAuthority(
+      h.store,
+      h.artifacts,
+      (action) => h.store.transaction(action),
+      h.engine,
+    );
+    const { code } = companion.admin({ action: 'pair', taskId: h.taskId }) as { code: string };
+    const { token } = companion.device({ action: 'redeem', code }) as { token: string };
+    const paired = companion.device({ action: 'view', token, after: 0 }) as CompanionView;
+    expect(paired.messages.at(-1)?.text).toBe(unexecutedToolMessage);
+    h.fork();
+    expect(
+      readSessionMessages(h.store, h.artifacts, { taskId: 'forked' }).messages.at(-1)?.text,
+    ).toBe(unexecutedToolMessage);
+    expect(h.artifacts.read(hash).toString()).toBe(wire);
+    expect(h.store.getRecord('user-run', legacy.id)).toEqual(legacy);
+    expect(h.store.recordsForTask('user-tool-request', h.taskId)).toHaveLength(0);
+    const projection = () => new HistoricalToolOutcome(h.store, h.artifacts, h.taskId);
+    const answer = { ...stored, kind: 'answer' as const };
+    const ranges = { readRange: h.artifacts.readRange.bind(h.artifacts) };
+    expect(new HistoricalToolOutcome(h.store, ranges, h.taskId).message(answer)).toBe(
+      unexecutedToolMessage,
+    );
+    expect(projection().message({ ...answer, role: 'user' })).toBeUndefined();
+    expect(projection().message({ ...answer, operationId: 'another-operation' })).toBeUndefined();
+    h.store.putRecord('user-tool-request', 'elsewhere', {
+      id: 'elsewhere',
+      taskId: 'another-session',
+      sourceTurnId: turn.id,
+    });
+    expect(projection().message(answer)).toBe(unexecutedToolMessage);
+    const model = h.store.getRecord<{ request: object }>('model-execution', turn.operationId)!;
+    h.store.putRecord('model-execution', turn.operationId, {
+      ...model,
+      request: { ...model.request, native: {} },
+    });
+    expect(projection().message(answer)).toBe(prefix ? unexecutedToolMessage : undefined);
+    const completed = h.store.getRecord<object>('model-result', turn.operationId);
+    const nativeCompletionHash = h.artifacts.put(
+      JSON.stringify({ calls: [{ id: 'actual-call' }] }),
+    ).hash;
+    h.store.putRecord('model-result', turn.operationId, {
+      ...completed,
+      taskId: h.taskId,
+      nativeCompletionHash,
+    });
+    expect(projection().message(answer)).toBeUndefined();
+    h.store.putRecord('model-execution', turn.operationId, model);
+    h.store.putRecord('user-tool-request', 'actual', {
+      id: 'actual',
+      taskId: h.taskId,
+      sourceTurnId: turn.id,
+    });
+    expect(projection().message(answer)).toBeUndefined();
+  },
+);
 
 it('uses public source turns and physical message IDs for exports, forks and paired observers', () => {
   const h = history();
@@ -105,6 +331,65 @@ it('uses public source turns and physical message IDs for exports, forks and pai
   const view = companion.device({ action: 'view', token, after: 0 }) as CompanionView;
   expect.soft(view.messages.map((row) => row.id)).toEqual(ids);
   expect(view.messages.some((row) => row.text === 'private report scratchpad')).toBe(false);
+});
+
+it('replays knowledge, rejected and delegated calls with their actual outcome and run ownership', () => {
+  const h = history();
+  h.fixture.start();
+  const issued = h.fixture.issue();
+  const turn = issued.execution!.turnId!;
+  const runId = h.fixture.current().run!.id;
+  for (const [id, name] of [
+    ['read', 'knowledge.read'],
+    ['child-call', 'agent.delegate'],
+    ['bad', 'workspace.read'],
+  ]) {
+    h.store.putRecord('user-tool-request', id!, {
+      id,
+      taskId: h.taskId,
+      sourceTurnId: turn,
+      call: { name },
+    });
+  }
+  h.store.putRecord('subagent', 'child', {
+    id: 'child',
+    taskId: h.taskId,
+    toolRequestId: 'child-call',
+  });
+  h.store.putRecord('subagent', 'foreign', {
+    id: 'foreign',
+    taskId: 'other',
+    toolRequestId: 'child-call',
+  });
+  for (const [type, detail] of [
+    ['UserKnowledgeToolReleased', { requestId: 'read', name: 'knowledge.read' }],
+    ['UserKnowledgeToolSettled', { requestId: 'read', status: 'OK', current: false }],
+    ['UserToolDenied', { requestId: 'bad', reason: 'INVALID_REQUEST' }],
+    ['SubagentStarted', { subagentId: 'child', requestId: 'child-call' }],
+    ['SubagentSettled', { subagentId: 'foreign', state: 'SUCCEEDED' }],
+    ['SubagentSettled', { subagentId: 'child', state: 'CANCELLED' }],
+  ] as const)
+    h.store.appendEvent({ taskId: h.taskId, type, payload: { detail } });
+  const { events } = readSessionRunEvents(h.store, h.artifacts, {
+    taskId: h.taskId,
+    runId,
+    after: 0,
+  });
+  expect(
+    events.flatMap((event) =>
+      event.type === 'tool.started'
+        ? [[event.toolId, event.name]]
+        : event.type === 'tool.finished'
+          ? [[event.toolId, event.status]]
+          : [],
+    ),
+  ).toEqual([
+    ['read', 'knowledge.read'],
+    ['read', 'STALE'],
+    ['bad', 'DENIED'],
+    ['child-call', 'agent.delegate'],
+    ['child-call', 'CANCELLED'],
+  ]);
 });
 
 it('pages the goal and every UTF-8 byte of a long imported message across character boundaries', () => {
@@ -183,7 +468,7 @@ it.each(['task', 'user-root'] as const)(
       ...original,
       [kind === 'task' ? 'id' : 'taskId']: 'other',
     });
-    expect(readSessionInfo(h.store, { taskId: h.taskId })).toBeNull();
+    expect(readSessionInfo(h.store, h.artifacts, { taskId: h.taskId })).toBeNull();
     for (const read of [
       h.archive,
       h.bundle,

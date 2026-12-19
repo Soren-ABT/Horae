@@ -304,7 +304,7 @@ describe('durable submission control through the real actor and SDK with offline
     expect(s.fetch).toHaveBeenCalledTimes(2);
   });
 
-  it('keeps QUEUE save-only messages durable and does not grant a replacement model run', async () => {
+  it('dispatches reordered save-only messages at a boundary without granting another model run', async () => {
     const hold = gate();
     const s = await setup(async () => {
       await hold.promise;
@@ -324,6 +324,12 @@ describe('durable submission control through the real actor and SDK with offline
       'desktop.submitUserMessage',
       envelope(current, 'save-queue-b', 'QUEUE', 'Queued B'),
     );
+    await s.service.handle('desktop.editUserInboxQueue', {
+      taskId: current.view.task.id,
+      expectedOrder: ['save-queue-a', 'save-queue-b'],
+      action: { kind: 'REORDER', order: ['save-queue-b', 'save-queue-a'] },
+    });
+    expect(s.fetch).toHaveBeenCalledTimes(1);
     hold.release();
     await s.service.drain();
     const inbox = (await s.service.handle('desktop.userInbox', {
@@ -332,8 +338,10 @@ describe('durable submission control through the real actor and SDK with offline
     expect(inbox.items.filter((item) => item.status === 'APPLIED')).toHaveLength(3);
     expect(s.fetch).toHaveBeenCalledTimes(1);
     expect(
-      (await state(s)).messages.filter((message) => message.kind === 'supplement'),
-    ).toHaveLength(3);
+      (await state(s)).messages
+        .filter((message) => message.kind === 'supplement')
+        .map((message) => message.excerpt),
+    ).toEqual(['Initial', 'Queued B', 'Queued A']);
   });
 
   it('refreshes a lost QUEUED acknowledgement after the durable boundary already applied it', async () => {
@@ -491,6 +499,8 @@ describe('durable submission control through the real actor and SDK with offline
     hold.release();
     expect((await stopping).stopped).toBe(true);
     expect(s.fetch).not.toHaveBeenCalled();
-    expect((await state(s)).view.task.status).toBe('CANCELLED');
+    const stopped = await state(s);
+    expect(stopped.view.task.status).toBe('READY');
+    expect(stopped.run).toMatchObject({ state: 'STOPPED', reason: 'USER_INTERRUPTED' });
   });
 });

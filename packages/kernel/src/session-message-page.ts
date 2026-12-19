@@ -9,6 +9,7 @@ import type { ArtifactStore, Store } from '../../storage/src/index.js';
 import { requireUserSession } from './session-records.js';
 import { sessionMessageRows } from './session-public-history.js';
 
+import { HistoricalToolOutcome } from './historical-tool-outcome.js';
 const chunkBytes = 65536;
 const pageBytes = 512 * 1024;
 const positionSchema = z.strictObject({
@@ -70,6 +71,7 @@ export function readSessionMessages(
       first.artifactHash !== partial.hash)
   )
     throw new HoraeError('SESSION_HISTORY_CHANGED', 'The continued message has changed.');
+  const history = new HistoricalToolOutcome(store, artifacts, sessionId);
   const messages: SessionMessagePage['messages'] = [];
   let nextCursor: string | null = null;
   let responseBytes = 2048; // Envelope, commas and the longest valid continuation token.
@@ -80,10 +82,11 @@ export function readSessionMessages(
     const offset = i === 0 && partial ? partial.offset : 0;
     let source: { bytes: Buffer; size: number };
     try {
-      source =
-        row.sequence === 0 && goal
-          ? { bytes: goal.subarray(offset, offset + chunkBytes), size: goal.length }
-          : artifacts.readRange(row.artifactHash, offset, chunkBytes);
+      const replacement = history.message(row);
+      const inline = row.sequence === 0 ? goal : replacement ? Buffer.from(replacement) : undefined;
+      source = inline
+        ? { bytes: inline.subarray(offset, offset + chunkBytes), size: inline.length }
+        : artifacts.readRange(row.artifactHash, offset, chunkBytes);
     } catch (error) {
       if (error instanceof Error && error.message === 'INVALID_ARTIFACT_READ_OFFSET')
         throw new HoraeError('INVALID_SESSION_CURSOR', 'Invalid message byte offset.');

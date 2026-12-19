@@ -8,6 +8,8 @@ import { authenticatedRequest, type EndpointIdentity } from './pipe-auth.js';
 import { dataDirectoryHash, endpointPath } from './pipe-server.js';
 import { notifyChangeListeners } from './change-listeners.js';
 import { hasUnixControl, requestUnixControl } from './unix-control.js';
+import { requestPreviewFrame } from './preview-channel.js';
+import { ReadAssistantPreviewSchema } from '../../contracts/src/assistant-preview.js';
 
 const EndpointSchema = z.strictObject({
   protocolVersion: z.literal(1),
@@ -53,6 +55,8 @@ export class PipeDaemonClient {
   private polling = false;
   private cursor = -1;
   private closed = false;
+  private previewPort?: number;
+  private readonly previewAbort = new AbortController();
   private constructor(
     private readonly identity: EndpointIdentity,
     private readonly key: Buffer,
@@ -102,7 +106,10 @@ export class PipeDaemonClient {
         resolve(options.dataDir),
       );
       try {
-        await client.request('ping');
+        const ping = await client.request<{ assistantPreviewPort?: number }>('ping');
+        const port = ping.assistantPreviewPort;
+        if (typeof port === 'number' && Number.isInteger(port) && port > 0 && port <= 65535)
+          client.previewPort = port;
         return client;
       } catch (error) {
         key.fill(0);
@@ -149,14 +156,35 @@ export class PipeDaemonClient {
 
   async request<T>(method: string, params?: unknown, requestId?: string): Promise<T> {
     if (this.closed) throw new Error('DAEMON_CLIENT_CLOSED');
+    let transport = this.transport;
+    let deferred = true;
+    if (
+      method === 'desktop.readAssistantPreview' &&
+      params &&
+      typeof params === 'object' &&
+      'readerId' in params
+    ) {
+      const { readerId, release, waitMs, ...cursor } = ReadAssistantPreviewSchema.parse(params);
+      const port = this.previewPort;
+      if (port !== undefined) {
+        const signal = AbortSignal.any([this.previewAbort.signal, AbortSignal.timeout(12_000)]);
+        transport = (bytes) => requestPreviewFrame(port, bytes, signal);
+        deferred = false;
+      } else {
+        if (release) return null as T;
+        // Older daemons validate a strict request schema and do not support held reads.
+        if (waitMs) await delay(Math.min(120, waitMs));
+        params = cursor;
+      }
+    }
     const reply = authenticatedRequest<T>(
       this.key,
       this.identity,
-      this.transport,
+      transport,
       method,
       params,
       requestId,
-      { responseMode: 'poll-v1' },
+      deferred ? { responseMode: 'poll-v1' } : {},
     );
     this.pending.add(reply);
     try {
@@ -196,6 +224,7 @@ export class PipeDaemonClient {
 
   async close(): Promise<void> {
     this.closed = true;
+    this.previewAbort.abort();
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
     this.listeners.clear();

@@ -444,7 +444,8 @@ describe('durable execution actor authority', () => {
     return { jobId, ...output };
   }
   async function log(env: Env, jobId: string, offsetBytes = 0, maxBytes = 4096, id = randomUUID()) {
-    await modelResult(env, await modelTurn(env), {
+    const turn = await modelTurn(env);
+    await modelResult(env, turn, {
       name: 'workspace.log',
       arguments: { jobId, stream: 'stdout', offsetBytes, maxBytes },
     });
@@ -453,6 +454,7 @@ describe('durable execution actor authority', () => {
     expect(result.descriptor).toBeNull();
     return {
       ...result,
+      contextHash: turn.turn!.contextArtifactHash,
       body: JSON.parse(
         new ArtifactStore(env.dataDir).read(result.request!.resultArtifactHash!).toString('utf8'),
       ),
@@ -525,6 +527,9 @@ describe('durable execution actor authority', () => {
     const page = await log(env, jobId);
     expect(page.body.revisionHash).toBe(head);
     expect(page.body.payload.sourceWorkspaceRevisionHash).toBe(sourceRevision);
+    const context = await env.client.request<{ content: string }>('artifact.read', page.contextHash);
+    expect(context.content).toContain('verify-change');
+    expect(context.content).not.toContain('check-scope');
   });
   it('does not disclose another task or obsolete input scope, even if a previous summary was disclosed', async () => {
     const env = await executionSetup(6),
@@ -894,7 +899,7 @@ describe('durable execution actor authority', () => {
         artifactHash: '0'.repeat(64),
         decision: 'APPROVE',
       }),
-    ).rejects.toThrow('All execution containers');
+    ).rejects.toThrow('UNKNOWN_REQUEST');
     expect(
       (await env.client.request<{ unresolvedOperationIds: string[] }>('control.stopState'))
         .unresolvedOperationIds,
@@ -925,6 +930,13 @@ describe('durable execution actor authority', () => {
     });
     expect((await claim(env, j.jobs[0]!.id)).released).toBe(false);
     expect((await state(env)).toolRequests[0]!.resultStatus).toBe('ENVIRONMENT_UNAVAILABLE');
+    const turn = await modelTurn(env);
+    const context = await env.client.request<{ content: string }>(
+      'artifact.read',
+      turn.turn!.contextArtifactHash,
+    );
+    expect(context.content).toContain('check-blocked');
+    expect(context.content).not.toContain('check-scope');
   });
   it('holds unknown cleanup as unresolved and retries only cleanup', async () => {
     const env = await executionSetup(),

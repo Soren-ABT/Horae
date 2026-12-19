@@ -62,6 +62,18 @@ export function backgroundJobId(taskId: string, operationId: string): string {
   return 'job-' + digest({ taskId, operationId }).slice(0, 32);
 }
 
+// Keep a partial UTF-8 sequence for the next byte-addressed page. Invalid
+// binary output elsewhere still uses Node's normal replacement characters.
+function completePrefix(bytes: Buffer): number {
+  let at = bytes.length - 1;
+  while (at >= 0 && bytes.length - at <= 4 && (bytes[at]! & 0xc0) === 0x80) at--;
+  if (at < 0) return bytes.length;
+  const lead = bytes[at]!;
+  if (lead < 0xc2 || lead > 0xf4) return bytes.length;
+  const width = lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
+  return at + width > bytes.length ? at : bytes.length;
+}
+
 /**
  * Durable background job identity and settlement.
  *
@@ -113,14 +125,20 @@ export class JobAuthority {
   }
 
   /** Every job a task still owns, including the ones it inherits after a restart. */
-  pending(taskId?: string): BackgroundJobRecord[] {
+  pending(taskId?: string, uncertainAlive?: (pid: number) => boolean): BackgroundJobRecord[] {
     return this.store
       .listRecords<unknown>(BACKGROUND_JOB_KIND)
       .map((value) => BackgroundJobRecordSchema.parse(value))
       .filter(
         (record) =>
           (taskId === undefined || record.taskId === taskId) &&
-          (record.status === 'RUNNING' || record.status === 'STOPPING'),
+          (record.status === 'RUNNING' ||
+            record.status === 'STOPPING' ||
+            (record.status === 'UNKNOWN' &&
+              record.pid !== null &&
+              (record.reason === 'PROCESS_IDENTITY_UNVERIFIED' ||
+                record.reason?.startsWith('RUNNER_FAILED:')) &&
+              uncertainAlive?.(record.pid))),
       );
   }
 
@@ -162,15 +180,30 @@ export class JobAuthority {
    * belong to a process from an earlier attempt whose pid was never recorded, and
    * at-most-once dispatch means an unrecorded child is never started again.
    */
-  registerOnce(input: BackgroundJobAdmission): {
+  registerOnce(
+    input: BackgroundJobAdmission,
+    uncertainAlive?: (pid: number) => boolean,
+  ): {
     record: BackgroundJobRecord;
     created: boolean;
   } {
     return this.store.transaction(() => {
       const id = backgroundJobId(input.taskId, input.operationId);
       const existing = this.store.getRecord<unknown>(BACKGROUND_JOB_KIND, id);
-      if (existing) return { record: BackgroundJobRecordSchema.parse(existing), created: false };
-      const active = this.pending(input.taskId);
+      const argvHash = digest({ argv: input.argv, cwd: input.cwd });
+      if (existing) {
+        const record = BackgroundJobRecordSchema.parse(existing);
+        if (
+          record.taskId !== input.taskId ||
+          record.operationId !== input.operationId ||
+          record.argvHash !== argvHash ||
+          record.timeoutMs !== input.timeoutMs ||
+          record.maxOutputBytes !== input.maxOutputBytes
+        )
+          fail('BACKGROUND_JOB_CONFLICT', 'This operation already identifies a different job');
+        return { record, created: false };
+      }
+      const active = this.pending(input.taskId, uncertainAlive);
       if (active.length >= BACKGROUND_JOB_LIMITS.perTask)
         fail(
           'BACKGROUND_JOB_LIMIT',
@@ -189,7 +222,7 @@ export class JobAuthority {
         kind: 'host.exec',
         argv: [...input.argv],
         cwd: input.cwd,
-        argvHash: digest({ argv: input.argv, cwd: input.cwd }),
+        argvHash,
         pid: null,
         status: 'RUNNING',
         exitCode: null,
@@ -360,13 +393,14 @@ export class JobAuthority {
    * session-level rule is the same as the compaction lock: only proof advances
    * a state, and a missing settlement is never rendered as success.
    */
-  reconcile(input: { alive: (pid: number) => boolean }): {
+  reconcile(input: { alive: (pid: number) => boolean; owned?: (id: string) => boolean }): {
     adopted: BackgroundJobRecord[];
     orphaned: BackgroundJobRecord[];
   } {
     const adopted: BackgroundJobRecord[] = [];
     const orphaned: BackgroundJobRecord[] = [];
     for (const record of this.pending()) {
+      if (input.owned?.(record.id)) continue;
       if (record.pid !== null && input.alive(record.pid)) {
         adopted.push(this.adopt(record.id));
         continue;
@@ -429,9 +463,8 @@ export class JobAuthority {
    * Read one byte-addressed page of the log.
    *
    * Works before and after a restart because the log is the durable evidence;
-   * nothing here consults a live process. A trailing partial code point is
-   * decoded with replacement, and the byte offset, not the character count, is
-   * the cursor.
+   * nothing here consults a live process. Page boundaries leave an incomplete
+   * character for the next page. The cursor always counts consumed bytes.
    */
   tail(id: string, options: { offsetBytes?: number; maxBytes?: number } = {}): BackgroundJobTail {
     const record = this.get(id);
@@ -473,6 +506,13 @@ export class JobAuthority {
         content: '',
         integrity: 'MISSING_LOG',
       };
+    }
+    const more = offset + bytes.length < totalBytes;
+    if (more || record.status === 'RUNNING' || record.status === 'STOPPING') {
+      const end = completePrefix(bytes);
+      if (end === 0 && bytes.length && more)
+        fail('BACKGROUND_JOB_PAGE_TOO_SMALL', 'Use at least four bytes for a UTF-8 log page');
+      bytes = bytes.subarray(0, end);
     }
     const consumed = offset + bytes.length;
     return {

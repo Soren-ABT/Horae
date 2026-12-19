@@ -603,6 +603,44 @@ describe('current-root research source integrity', () => {
     expect(resolver.verifySource(source).status).toBe('PASS');
     expect(resolver.stats()).toEqual(stats);
   });
+  it('recomputes both group weightings from one full, registered source and preserves the read receipt', () => {
+    const f = fixture(
+      JSON.stringify({
+        version: 1,
+        kind: 'grouped-accuracy',
+        rows: [
+          { id: '-2dB', n: 100, baselineCorrect: 60, candidateCorrect: 70 },
+          { id: '6dB', n: 900, baselineCorrect: 846, candidateCorrect: 810 },
+        ],
+      }),
+    );
+    const { source } = f.read('PROJECT', 0, 16384);
+    const analysis: ResearchAnalysis = {
+      id: 'accuracy',
+      kind: 'grouped-accuracy-v1',
+      dataSourceId: source.id,
+      protocol: { metric: 'EQUAL_GROUP_ACCURACY', missing: 'REJECT' },
+      reported: { n: 2, baselineMean: 77, candidateMean: 80, meanDifference: 3 },
+    };
+    const result = f.resolver().verifyAnalysis(analysis, [source]);
+    expect(result).toMatchObject({
+      status: 'PASS',
+      checkerVersion: 'grouped-accuracy-v1/1',
+      recomputed: {
+        grouped: {
+          directionChanges: true,
+          samples: 1000,
+          equalGroup: { meanDifference: expect.closeTo(3) },
+          pooled: { meanDifference: expect.closeTo(-2.6) },
+        },
+      },
+    });
+    expect(result.scopeArtifactHashes).toContain(source.toolReceiptArtifactHash);
+    expect(
+      f.resolver().verifyAnalysis(analysis, [{ ...source, bytesLength: source.bytesLength - 1 }])
+        .status,
+    ).not.toBe('PASS');
+  });
   it('does not substitute a read page for an unread data file or leave a gap between read windows', () => {
     const f = fixture('x'.repeat(40000)),
       read = f.read('PROJECT', 0, 16384);

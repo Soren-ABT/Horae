@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { FrontierSchema } from '../../contracts/src/index.js';
+import { AgentMdManifestSchema } from '../../contracts/src/agent-md.js';
 import {
   ReasoningConsumerSchema,
   ReasoningTargetSchema,
@@ -10,6 +11,7 @@ import { clusterArtifactRetentionPolicy } from './retention-execution-cluster.js
 import { Hash, Id, Count, Text, result } from './retention-execution-types.js';
 import { reasoningEdges as edges } from './retention-reasoning-references.js';
 import * as S from './retention-reasoning-schemas.js';
+import { ReasoningHistoryWindowSchema } from './reasoning-history-window.js';
 
 const FullRef = S.ArtifactRef.extend({ content: Text });
 const HistoryBase = { stageId: Id, turnId: Id, artifactHash: Hash, epoch: Count, ordinal: Count };
@@ -57,7 +59,9 @@ const ExecutionContext = S.ExecutionMarker.extend({
   initialCandidate: FullRef.nullable(),
 });
 const UnitContext = z.strictObject({
+  singlePass: z.literal(true).optional(),
   localStageHistory: z.array(History).optional(),
+  localHistoryWindow: ReasoningHistoryWindowSchema.optional(),
   localStageRecallPages: z.array(RecallPage).optional(),
   execution: ExecutionContext.optional(),
   taskId: Id,
@@ -131,6 +135,15 @@ function unitContextReferences(value: z.infer<typeof UnitContext>) {
     ...value.userMessages.flatMap((message, index) =>
       edges(message.artifactHash, 'opaque', `userMessages[${index}].artifactHash`),
     ),
+    ...(value.localHistoryWindow?.inputs ?? []).flatMap((input, index) =>
+      edges(input.artifactHash, 'opaque', `localHistoryWindow.inputs[${index}].artifactHash`),
+    ),
+    ...(value.localHistoryWindow?.inputPages ?? []).flatMap((page, index) =>
+      edges(page.artifactHash, 'opaque', `localHistoryWindow.inputPages[${index}].artifactHash`),
+    ),
+    ...(value.localHistoryWindow?.stages ?? []).flatMap((stage, index) =>
+      edges(stage.artifactHash, 'model-output', `localHistoryWindow.stages[${index}].artifactHash`),
+    ),
     ...(value.localStageHistory ?? []).flatMap((stage, index) => [
       ...edges(stage.artifactHash, 'model-output', `localStageHistory[${index}].artifactHash`),
       ...edges(
@@ -152,6 +165,7 @@ function adviceReferences(value: z.infer<typeof AdviceContext>) {
 }
 const Packet = z.strictObject({
   version: z.literal(1),
+  agentMd: z.unknown().optional(),
   taskId: Id,
   consumer: ReasoningConsumerSchema,
   readOnly: z.literal(true),
@@ -173,6 +187,7 @@ export function reasoningContextRetentionPolicy(format: string, raw: unknown) {
       prompt: Text,
       manifest: z.strictObject({
         promptHash: Hash,
+        agentMd: AgentMdManifestSchema.optional(),
         consumer: ReasoningConsumerSchema,
         reasoning: UnitContext.optional(),
         reasoningAutoAdvisory: AdviceContext.nullable().optional(),
@@ -185,6 +200,9 @@ export function reasoningContextRetentionPolicy(format: string, raw: unknown) {
   return result(
     [
       ...task.edges,
+      ...(value.manifest.agentMd?.sources ?? []).flatMap((ref, i) =>
+        edges(ref.hash, 'opaque', `manifest.agentMd.sources[${i}].hash`),
+      ),
       ...(packet.reasoning ? unitContextReferences(packet.reasoning) : []),
       ...(packet.advisory ? adviceReferences(packet.advisory) : []),
       ...(value.manifest.reasoning ? unitContextReferences(value.manifest.reasoning) : []),

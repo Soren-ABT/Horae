@@ -1,4 +1,6 @@
 import { Sha256HexSchema as Hash } from './protocol-primitives.js';
+import { EvaluationManualSchema, type AgentMdComparisonSummary } from './evaluation-agent-md.js';
+import { DomainModeSchema } from './modes.js';
 import { z } from 'zod';
 import type { MemoryConditions, MemoryDetails, MemoryDependencies } from './context-memory.js';
 import type { ContextSourceRef } from './context-runtime.js';
@@ -269,6 +271,7 @@ export interface ChangeImpact {
 }
 
 export const EvaluationCaseSchema = z.strictObject({
+  agentMdMode: DomainModeSchema.optional(),
   armArchitectures: z.record(Hash, z.enum(['SINGLE', 'ULTRA'])).optional(),
   armResources: z.record(Hash, Hash).optional(),
   treatmentHash: Hash.optional(),
@@ -314,250 +317,252 @@ export const EvaluationCaseSchema = z.strictObject({
   checkpointHash: Hash.optional(),
   resourcesHash: Hash.optional(),
 });
-export const EvaluationPackSchema = z
-  .strictObject({
-    version: z.union([z.literal(1), z.literal(2), z.literal(3)]),
-    baselineRecipes: z
-      .array(
-        z.strictObject({
-          arm: z.enum([
+const EvaluationPackShape = z.strictObject({
+  version: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+  baselineRecipes: z
+    .array(
+      z.strictObject({
+        arm: z.enum([
+          'CURRENT',
+          'STRONG_SINGLE',
+          'INDEPENDENT_CANDIDATES',
+          'FIXED_ULTRA',
+          'CONDITIONAL_RULES',
+        ]),
+        policyHash: Hash,
+        architecture: z.enum(['SINGLE', 'ULTRA']),
+        resourcesHash: Hash,
+      }),
+    )
+    .length(5)
+    .optional(),
+  confirmationDesign: z
+    .strictObject({
+      phase: z.enum(['PILOT', 'CONFIRMATION']),
+      primaryMetric: z.literal('ACTUAL_DELIVERY_PASS_RATE'),
+      population: z.string().trim().min(1).max(2048),
+      independentUnit: z.string().trim().min(1).max(2048),
+      repetitions: z.number().int().min(1).max(100),
+      minimumImprovement: z.number().min(0).max(1),
+      method: z.literal('PAIRED_INDEPENDENT_GROUP_HOEFFDING_95_V3'),
+      buildHash: Hash,
+      requiredChecks: z.array(Id).min(1).max(64),
+      expectedDefaultsByArchitecture: z.strictObject({
+        SINGLE: Hash.optional(),
+        ULTRA: Hash.optional(),
+      }),
+    })
+    .optional(),
+  harnessComparison: z
+    .strictObject({
+      version: z.literal(1),
+      phase: z.enum(['PILOT', 'CONFIRMATION']),
+      axis: z.enum([
+        'AGENT_MD',
+        'ACTION_SELECTION',
+        'TOOL_SURFACE',
+        'CONTEXT_SELECTION',
+        'KNOWLEDGE_SHARING',
+        'PROCEDURE_TRANSFER',
+        'FILE_DEPENDENCIES',
+        'HISTORY',
+        'EFFORT',
+      ]),
+      hypothesisHash: Hash,
+      armBindings: z
+        .array(
+          z.strictObject({
+            arm: Id,
+            policyHash: Hash,
+            architecture: z.enum(['SINGLE', 'ULTRA']),
+            resourcesHash: Hash,
+            agentMd: EvaluationManualSchema.optional(),
+          }),
+        )
+        .min(2)
+        .max(16),
+      pilotReceiptHashes: z.array(Hash).max(1000),
+    })
+    .optional(),
+  delegation: z
+    .strictObject({
+      version: z.literal(1),
+      phase: z.enum(['PILOT', 'CONFIRMATION']),
+      comparisonArms: z
+        .array(
+          z.enum([
             'CURRENT',
             'STRONG_SINGLE',
             'INDEPENDENT_CANDIDATES',
             'FIXED_ULTRA',
             'CONDITIONAL_RULES',
           ]),
-          policyHash: Hash,
-          architecture: z.enum(['SINGLE', 'ULTRA']),
-          resourcesHash: Hash,
-        }),
-      )
-      .length(5)
-      .optional(),
-    confirmationDesign: z
-      .strictObject({
-        phase: z.enum(['PILOT', 'CONFIRMATION']),
-        primaryMetric: z.literal('ACTUAL_DELIVERY_PASS_RATE'),
-        population: z.string().trim().min(1).max(2048),
-        independentUnit: z.string().trim().min(1).max(2048),
-        repetitions: z.number().int().min(1).max(100),
-        minimumImprovement: z.number().min(0).max(1),
-        method: z.literal('PAIRED_INDEPENDENT_GROUP_HOEFFDING_95_V3'),
-        buildHash: Hash,
-        requiredChecks: z.array(Id).min(1).max(64),
-        expectedDefaultsByArchitecture: z.strictObject({
-          SINGLE: Hash.optional(),
-          ULTRA: Hash.optional(),
-        }),
-      })
-      .optional(),
-    harnessComparison: z
-      .strictObject({
-        version: z.literal(1),
-        phase: z.enum(['PILOT', 'CONFIRMATION']),
-        axis: z.enum([
-          'ACTION_SELECTION',
-          'TOOL_SURFACE',
-          'CONTEXT_SELECTION',
-          'KNOWLEDGE_SHARING',
-          'PROCEDURE_TRANSFER',
-          'FILE_DEPENDENCIES',
-          'HISTORY',
-          'EFFORT',
-        ]),
-        hypothesisHash: Hash,
-        armBindings: z
-          .array(
-            z.strictObject({
-              arm: Id,
-              policyHash: Hash,
-              architecture: z.enum(['SINGLE', 'ULTRA']),
-              resourcesHash: Hash,
-            }),
-          )
-          .min(2)
-          .max(16),
-        pilotReceiptHashes: z.array(Hash).max(1000),
-      })
-      .optional(),
-    delegation: z
-      .strictObject({
-        version: z.literal(1),
-        phase: z.enum(['PILOT', 'CONFIRMATION']),
-        comparisonArms: z
-          .array(
-            z.enum([
+        )
+        .length(5),
+      armBindings: z
+        .array(
+          z.strictObject({
+            arm: z.enum([
               'CURRENT',
               'STRONG_SINGLE',
               'INDEPENDENT_CANDIDATES',
               'FIXED_ULTRA',
               'CONDITIONAL_RULES',
             ]),
-          )
-          .length(5),
-        armBindings: z
-          .array(
-            z.strictObject({
-              arm: z.enum([
-                'CURRENT',
-                'STRONG_SINGLE',
-                'INDEPENDENT_CANDIDATES',
-                'FIXED_ULTRA',
-                'CONDITIONAL_RULES',
-              ]),
-              policyHash: Hash,
-              architecture: z.enum(['SINGLE', 'ULTRA']),
-              resourcesHash: Hash,
-            }),
-          )
-          .length(5),
-        perTaskCallBudget: z.number().int().positive(),
-        perTaskElapsedMs: z.number().int().positive(),
-        qualityRegressionTolerance: z.literal(0),
-        pilotReceiptHashes: z.array(Hash).max(1000),
-        previousCampaignRefs: z.array(Hash).max(32),
-      })
-      .optional(),
-    id: Id,
-    grader: z.literal('CANONICAL_JSON_EXACT_V1'),
-    resourcesHash: Hash,
-    purpose: z.enum(['MECHANISM', 'MODEL_QUALITY']),
-    cases: z.array(EvaluationCaseSchema).min(2).max(10000),
-    limits: z.strictObject({
-      calls: z.number().int().min(0),
-      elapsedMs: z.number().int().positive(),
-    }),
-    statistics: z
-      .strictObject({
-        method: z.literal('PAIRED_FAMILY_BOOTSTRAP_95_V2'),
-        seed: z.number().int().positive(),
-        samples: z.number().int().min(2000).max(20000),
-        repetitions: z.number().int().min(1).max(100),
-      })
-      .optional(),
-  })
-  .superRefine((v, c) => {
-    if (
-      v.baselineRecipes &&
-      (v.version !== 3 ||
-        new Set(v.baselineRecipes.map((a) => a.arm)).size !== 5 ||
-        new Set(v.baselineRecipes.map((a) => a.policyHash)).size !== 5)
-    )
-      c.addIssue({ code: 'custom', message: 'Freeze exactly five distinct v3 baseline recipes' });
-    if (v.harnessComparison) {
-      if (v.cases.some((c) => !c.initialStateHash))
-        c.addIssue({
-          code: 'custom',
-          message: 'Freeze the source-bound initial state of each harness comparison case',
-        });
-      if (
-        v.version < 2 ||
-        new Set(v.harnessComparison.armBindings.map((a) => `${a.policyHash}:${a.architecture}`))
-          .size !== v.harnessComparison.armBindings.length
-      )
-        c.addIssue({ code: 'custom', message: 'Freeze distinct v2 harness comparison recipes' });
-      if (
-        v.harnessComparison.phase === 'CONFIRMATION' &&
-        !v.harnessComparison.pilotReceiptHashes.length
-      )
-        c.addIssue({
-          code: 'custom',
-          message: 'Confirmation requires settled independent pilot evidence',
-        });
-    }
-    if (v.delegation) {
-      if (new Set(v.delegation.comparisonArms).size !== 5)
-        c.addIssue({ code: 'custom', message: 'Freeze all five distinct delegation baselines' });
-      if (
-        new Set(v.delegation.armBindings.map((a) => a.arm)).size !== 5 ||
-        new Set(v.delegation.armBindings.map((a) => a.policyHash)).size !== 5
-      )
-        c.addIssue({
-          code: 'custom',
-          message: 'Bind five distinct frozen policy recipes to the five arms',
-        });
-      if (
-        v.delegation.armBindings.some(
-          (a) =>
-            (a.arm === 'STRONG_SINGLE' && a.architecture !== 'SINGLE') ||
-            (a.arm === 'FIXED_ULTRA' && a.architecture !== 'ULTRA'),
+            policyHash: Hash,
+            architecture: z.enum(['SINGLE', 'ULTRA']),
+            resourcesHash: Hash,
+          }),
         )
-      )
-        c.addIssue({
-          code: 'custom',
-          message: 'Strong SINGLE and fixed ULTRA must use their respective architectures',
-        });
-      const capabilities = [
-        'ROOT_GOAL_SET',
-        'COMPOSITION_SEMANTICS',
-        'COMMON_SOURCE',
-        'TIGHT_COUPLING',
-        'ARCHITECTURE_SWITCH',
-        'EXPERIENCE_TRANSFER',
-        'INCUMBENT_RETENTION',
-      ];
-      if (
-        capabilities.some(
-          (capability) => !v.cases.some((x) => x.capability === capability && x.critical),
-        )
-      )
-        c.addIssue({
-          code: 'custom',
-          message: 'Include all seven critical delegation failure families',
-        });
-      if (
-        v.delegation.phase === 'CONFIRMATION' &&
-        (v.delegation.pilotReceiptHashes.length < 2 || v.version < 2)
-      )
-        c.addIssue({
-          code: 'custom',
-          message: 'Freeze confirmation statistics and sample counts after real pilot trials',
-        });
-    }
-    if (v.version === 2 && !v.statistics)
+        .length(5),
+      perTaskCallBudget: z.number().int().positive(),
+      perTaskElapsedMs: z.number().int().positive(),
+      qualityRegressionTolerance: z.literal(0),
+      pilotReceiptHashes: z.array(Hash).max(1000),
+      previousCampaignRefs: z.array(Hash).max(32),
+    })
+    .optional(),
+  id: Id,
+  grader: z.literal('CANONICAL_JSON_EXACT_V1'),
+  resourcesHash: Hash,
+  purpose: z.enum(['MECHANISM', 'MODEL_QUALITY']),
+  cases: z.array(EvaluationCaseSchema).min(2).max(10000),
+  limits: z.strictObject({
+    calls: z.number().int().min(0),
+    elapsedMs: z.number().int().positive(),
+  }),
+  statistics: z
+    .strictObject({
+      method: z.literal('PAIRED_FAMILY_BOOTSTRAP_95_V2'),
+      seed: z.number().int().positive(),
+      samples: z.number().int().min(2000).max(20000),
+      repetitions: z.number().int().min(1).max(100),
+    })
+    .optional(),
+});
+export const EvaluationPackSchema = EvaluationPackShape.superRefine((v, c) => {
+  if (
+    v.baselineRecipes &&
+    (v.version !== 3 ||
+      new Set(v.baselineRecipes.map((a) => a.arm)).size !== 5 ||
+      new Set(v.baselineRecipes.map((a) => a.policyHash)).size !== 5)
+  )
+    c.addIssue({ code: 'custom', message: 'Freeze exactly five distinct v3 baseline recipes' });
+  if (v.harnessComparison) {
+    checkManualArms(v, c);
+    if (v.cases.some((c) => !c.initialStateHash))
       c.addIssue({
         code: 'custom',
-        message: 'Freeze the statistical method and repetitions for v2 packs',
+        message: 'Freeze the source-bound initial state of each harness comparison case',
       });
-    if (v.version === 3) {
-      if (
-        !v.confirmationDesign ||
-        v.cases.some((x) => !x.independentGroupId || !x.initialStateHash || !x.graderSpecHash)
+    if (
+      v.version < 2 ||
+      new Set(v.harnessComparison.armBindings.map((a) => `${a.policyHash}:${a.architecture}`))
+        .size !== v.harnessComparison.armBindings.length
+    )
+      c.addIssue({ code: 'custom', message: 'Freeze distinct v2 harness comparison recipes' });
+    if (
+      v.harnessComparison.phase === 'CONFIRMATION' &&
+      !v.harnessComparison.pilotReceiptHashes.length
+    )
+      c.addIssue({
+        code: 'custom',
+        message: 'Confirmation requires settled independent pilot evidence',
+      });
+  }
+  if (v.delegation) {
+    if (new Set(v.delegation.comparisonArms).size !== 5)
+      c.addIssue({ code: 'custom', message: 'Freeze all five distinct delegation baselines' });
+    if (
+      new Set(v.delegation.armBindings.map((a) => a.arm)).size !== 5 ||
+      new Set(v.delegation.armBindings.map((a) => a.policyHash)).size !== 5
+    )
+      c.addIssue({
+        code: 'custom',
+        message: 'Bind five distinct frozen policy recipes to the five arms',
+      });
+    if (
+      v.delegation.armBindings.some(
+        (a) =>
+          (a.arm === 'STRONG_SINGLE' && a.architecture !== 'SINGLE') ||
+          (a.arm === 'FIXED_ULTRA' && a.architecture !== 'ULTRA'),
       )
-        c.addIssue({
-          code: 'custom',
-          message:
-            'v3 requires a confirmation design, independent groups, initial states and semantic graders',
-        });
-      const devGroups = new Set(
-        v.cases.filter((x) => x.split === 'DEVELOPMENT').map((x) => x.independentGroupId),
-      );
-      if (v.cases.some((x) => x.split === 'CONFIRMATION' && devGroups.has(x.independentGroupId)))
-        c.addIssue({
-          code: 'custom',
-          message: 'Independent source groups must not cross development and confirmation',
-        });
-      const architectures = v.delegation
-        ? v.delegation.armBindings.map((x) => x.architecture)
-        : v.cases.map((x) => x.architecture);
-      if (architectures.some((a) => !v.confirmationDesign?.expectedDefaultsByArchitecture[a]))
-        c.addIssue({
-          code: 'custom',
-          message: 'Freeze the expected default for every evaluated architecture',
-        });
-      if (v.statistics && v.statistics.repetitions !== v.confirmationDesign?.repetitions)
-        c.addIssue({
-          code: 'custom',
-          message: 'Descriptive and primary repetition counts must agree',
-        });
-    } else if (v.confirmationDesign)
-      c.addIssue({ code: 'custom', message: 'Confirmation designs require v3' });
-    if (new Set(v.cases.map((x) => x.id)).size !== v.cases.length)
-      c.addIssue({ code: 'custom', message: 'Duplicate case' });
-    const dev = new Set(v.cases.filter((x) => x.split === 'DEVELOPMENT').map((x) => x.family));
-    if (v.version < 3 && v.cases.some((x) => x.split === 'CONFIRMATION' && dev.has(x.family)))
-      c.addIssue({ code: 'custom', message: 'Task families must be split before search' });
-  });
+    )
+      c.addIssue({
+        code: 'custom',
+        message: 'Strong SINGLE and fixed ULTRA must use their respective architectures',
+      });
+    const capabilities = [
+      'ROOT_GOAL_SET',
+      'COMPOSITION_SEMANTICS',
+      'COMMON_SOURCE',
+      'TIGHT_COUPLING',
+      'ARCHITECTURE_SWITCH',
+      'EXPERIENCE_TRANSFER',
+      'INCUMBENT_RETENTION',
+    ];
+    if (
+      capabilities.some(
+        (capability) => !v.cases.some((x) => x.capability === capability && x.critical),
+      )
+    )
+      c.addIssue({
+        code: 'custom',
+        message: 'Include all seven critical delegation failure families',
+      });
+    if (
+      v.delegation.phase === 'CONFIRMATION' &&
+      (v.delegation.pilotReceiptHashes.length < 2 || v.version < 2)
+    )
+      c.addIssue({
+        code: 'custom',
+        message: 'Freeze confirmation statistics and sample counts after real pilot trials',
+      });
+  }
+  if (v.version === 2 && !v.statistics)
+    c.addIssue({
+      code: 'custom',
+      message: 'Freeze the statistical method and repetitions for v2 packs',
+    });
+  if (v.version === 3) {
+    if (
+      !v.confirmationDesign ||
+      v.cases.some((x) => !x.independentGroupId || !x.initialStateHash || !x.graderSpecHash)
+    )
+      c.addIssue({
+        code: 'custom',
+        message:
+          'v3 requires a confirmation design, independent groups, initial states and semantic graders',
+      });
+    const devGroups = new Set(
+      v.cases.filter((x) => x.split === 'DEVELOPMENT').map((x) => x.independentGroupId),
+    );
+    if (v.cases.some((x) => x.split === 'CONFIRMATION' && devGroups.has(x.independentGroupId)))
+      c.addIssue({
+        code: 'custom',
+        message: 'Independent source groups must not cross development and confirmation',
+      });
+    const architectures = v.delegation
+      ? v.delegation.armBindings.map((x) => x.architecture)
+      : v.cases.map((x) => x.architecture);
+    if (architectures.some((a) => !v.confirmationDesign?.expectedDefaultsByArchitecture[a]))
+      c.addIssue({
+        code: 'custom',
+        message: 'Freeze the expected default for every evaluated architecture',
+      });
+    if (v.statistics && v.statistics.repetitions !== v.confirmationDesign?.repetitions)
+      c.addIssue({
+        code: 'custom',
+        message: 'Descriptive and primary repetition counts must agree',
+      });
+  } else if (v.confirmationDesign)
+    c.addIssue({ code: 'custom', message: 'Confirmation designs require v3' });
+  if (new Set(v.cases.map((x) => x.id)).size !== v.cases.length)
+    c.addIssue({ code: 'custom', message: 'Duplicate case' });
+  const dev = new Set(v.cases.filter((x) => x.split === 'DEVELOPMENT').map((x) => x.family));
+  if (v.version < 3 && v.cases.some((x) => x.split === 'CONFIRMATION' && dev.has(x.family)))
+    c.addIssue({ code: 'custom', message: 'Task families must be split before search' });
+});
 export type EvaluationPack = z.infer<typeof EvaluationPackSchema>;
 export const EvaluationCostSchema = z.strictObject({
   modelCalls: z.number().int().nonnegative(),
@@ -583,6 +588,7 @@ export interface EvaluationOutcome {
   cost: EvaluationCost;
 }
 export interface EvaluationReport {
+  agentMdComparison?: AgentMdComparisonSummary;
   prefixPreparationCost?: EvaluationCost;
   version?: 3;
   confirmationDesign?: NonNullable<EvaluationPack['confirmationDesign']>;
@@ -691,4 +697,44 @@ export interface RuntimeLearningView {
     omitted: Array<{ id: string; reason: string }>;
   };
   trace: Array<{ sequence: number; type: string; payload: unknown }>;
+}
+
+function checkManualArms(v: z.infer<typeof EvaluationPackShape>, c: z.RefinementCtx) {
+  if (!v.harnessComparison) return;
+  const { axis, armBindings } = v.harnessComparison;
+  if (axis === 'AGENT_MD') {
+    const invalid =
+      v.version !== 3 ||
+      v.purpose !== 'MODEL_QUALITY' ||
+      v.harnessComparison.phase !== v.confirmationDesign?.phase ||
+      !!v.delegation ||
+      !!v.baselineRecipes ||
+      armBindings.some((a) => !a.agentMd) ||
+      v.cases.some((item) => {
+        const arms = armBindings.filter((a) => a.architecture === item.architecture);
+        const resources = arms.map((a) => item.armResources?.[a.policyHash] ?? a.resourcesHash);
+        return (
+          !item.agentMdMode ||
+          arms.length < 2 ||
+          new Set(arms.map((a) => a.arm)).size !== arms.length ||
+          new Set(resources).size !== 1 ||
+          resources[0] !== (item.resourcesHash ?? v.resourcesHash) ||
+          arms.some(
+            (a) =>
+              (item.armArchitectures?.[a.policyHash] ?? item.architecture) !== item.architecture,
+          ) ||
+          new Set(arms.map((a) => a.agentMd?.map((r) => r.hash).join('/'))).size !== arms.length
+        );
+      });
+    if (invalid)
+      c.addIssue({
+        code: 'custom',
+        message: 'Compare distinct AgentMD originals in matched v3 model trials',
+      });
+  } else if (armBindings.some((a) => a.agentMd)) {
+    c.addIssue({
+      code: 'custom',
+      message: 'AgentMD overrides require the AGENT_MD comparison axis',
+    });
+  }
 }

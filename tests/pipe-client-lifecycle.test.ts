@@ -104,3 +104,30 @@ it('isolates observers and releases its last poll timer permanently on close', a
     await client.close();
   }
 });
+
+it('uses an older daemon cursor schema when signed discovery has no preview channel', async () => {
+  const { client, requests } = await connect(async (method) =>
+    method === 'ping' ? { eventCursor: 1 } : null,
+  );
+  const reader = {
+    taskId: 'task',
+    runId: 'run',
+    operationId: 'operation',
+    afterSequence: 7,
+    readerId: randomUUID(),
+  };
+  try {
+    await client.request('desktop.readAssistantPreview', { ...reader, waitMs: 1 });
+    await client.request('desktop.readAssistantPreview', { ...reader, release: true });
+    const previews = requests.filter((frame) => frame.method === 'desktop.readAssistantPreview');
+    expect(previews).toHaveLength(1);
+    expect(previews[0]?.params).toEqual({
+      taskId: 'task',
+      runId: 'run',
+      operationId: 'operation',
+      afterSequence: 7,
+    });
+  } finally {
+    await client.close();
+  }
+});

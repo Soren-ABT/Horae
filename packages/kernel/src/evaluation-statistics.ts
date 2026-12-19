@@ -26,3 +26,21 @@ export function familyInterval(
     upper95: means[Math.ceil(means.length * 0.975) - 1]!,
   };
 }
+
+export function trialCoverage(
+  outcomes: import('../../contracts/src/runtime-learning.js').EvaluationOutcome[],
+  terminalCount: number,
+  pending: number,
+) {
+  return {
+    planned: outcomes.length,
+    started: outcomes.filter((o) => !!o.trialId).length,
+    terminal: terminalCount,
+    graded: outcomes.filter((o) => !!o.gradeHash).length,
+    pending,
+    infrastructureFailed: outcomes.filter((o) => o.status === 'HARNESS_ERROR').length,
+    passed: outcomes.filter((o) => o.status === 'PASS').length,
+    successLower: outcomes.filter((o) => o.status === 'PASS').length / outcomes.length,
+    successUpper: (outcomes.filter((o) => o.status === 'PASS').length + pending) / outcomes.length,
+  };
+}

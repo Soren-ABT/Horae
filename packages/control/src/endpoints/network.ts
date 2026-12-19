@@ -4,7 +4,18 @@ import { GetNetworkInputSchema } from '../../../contracts/src/net.js';
 import type { Identity } from '../endpoint-types.js';
 import { manageExtensions } from '../extension-management.js';
 import { SkillCommandSchema } from '../../../contracts/src/skills.js';
+import { AgentMdCommandSchema } from '../../../contracts/src/agent-md.js';
+import { ContextSummaryQuery, GlobalMemoryCommandSchema } from '../../../contracts/src/global-memory.js';
 import { ExperienceReviewQuerySchema } from '../../../contracts/src/reviews.js';
+import {
+  PaperCardsQuery,
+  PaperHeadersQuery,
+  SavePaperSchema,
+  PaperSelectionSchema,
+} from '../../../contracts/src/paper-search.js';
+import { z } from 'zod';
+import { callScholarlyMcp } from '../scholarly-mcp.js';
+import type { McpTaskGrant } from '../../../contracts/src/mcp-registry.js';
 import {
   McpGrantChangeSchema,
   McpServerRefSchema,
@@ -32,6 +43,64 @@ async function handleEnableUserNetwork(
   return ports.network.changeGrant(method, raw, identity!);
 }
 export const NetworkEndpoints = {
+  'desktop.globalMemory': (ports: NetworkPorts, raw: unknown) =>
+    ports.client.request('memory.global', GlobalMemoryCommandSchema.parse(raw)),
+  'desktop.contextSummary': (ports: NetworkPorts, raw: unknown) =>
+    ports.client.request('context.summary', ContextSummaryQuery.parse(raw)),
+  'desktop.agentMd': (ports: NetworkPorts, raw: unknown) => ports.client.request('agentmd.manage',AgentMdCommandSchema.parse(raw)),
+  'desktop.paperCards': (ports: NetworkPorts, raw: unknown) =>
+    ports.client.request('papers.cards', PaperCardsQuery.parse(raw)),
+  'desktop.paperCardHeaders': (ports: NetworkPorts, raw: unknown) =>
+    ports.client.request('papers.headers', PaperHeadersQuery.parse(raw)),
+  'desktop.savePaper': (ports: NetworkPorts, raw: unknown) =>
+    ports.network.papers.save(SavePaperSchema.parse(raw)),
+  'desktop.checkPaper': async (ports: NetworkPorts, raw: unknown) => {
+    const { taskId, searchId, ordinal } = PaperSelectionSchema.parse(raw);
+    const authorize = async () => {
+      const [server, grants] = await Promise.all([
+        ports.network.mcp.read('arxiv'),
+        ports.client.request<McpTaskGrant[]>('mcp.taskGrants', { taskId }),
+      ]);
+      if (
+        server.status !== 'READY' ||
+        server.config.transport !== 'builtin' ||
+        !server.catalog ||
+        !grants.some(
+          (g) =>
+            g.serverId === 'arxiv' &&
+            g.status === 'ACTIVE' &&
+            g.catalogHash === server.catalog!.catalogHash &&
+            g.serverRevision === server.revision &&
+            g.allowedTools.includes('check_paper'),
+        )
+      )
+        throw new Error('请在本对话的 MCP 授权中启用 arXiv 的 check_paper。');
+      return server;
+    };
+    const server = await authorize(),
+      signal = AbortSignal.timeout(server.config.timeoutMs);
+    const result = await callScholarlyMcp(
+      server.config,
+      {
+        tool: 'check_paper',
+        catalogHash: server.catalog!.catalogHash,
+        arguments: { searchId, ordinal },
+      },
+      signal,
+      () =>
+        ports.network.papers.check({ taskId, searchId, ordinal }, signal, async () => {
+          await authorize();
+        }),
+    );
+    if (result.status !== 'SUCCEEDED') throw new Error(result.text);
+    return JSON.parse(result.text);
+  },
+  'desktop.attachPaperPdf': (ports: NetworkPorts, raw: unknown) => {
+    const { path, ...selection } = SavePaperSchema.extend({
+      path: z.string().min(1).max(32768),
+    }).parse(raw);
+    return ports.network.papers.save(selection, path);
+  },
   'desktop.stageVideo': (ports: NetworkPorts, raw: unknown) => ports.network.stageVideo(raw),
   'desktop.stageVideoPart': (ports: NetworkPorts, raw: unknown) => ports.network.videos.part(raw),
   'desktop.manageExtensions': (ports: NetworkPorts, raw: unknown) =>

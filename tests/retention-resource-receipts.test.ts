@@ -39,6 +39,13 @@ describe('exact resource and attachment mutation receipt values', () => {
     for (const value of values)
       expect(resourceReceiptValueRetentionPolicy(value)).toEqual({ edges: [], blockers: [] });
     const snapshot = resources.snapshot(f.taskId)!;
+    const view = f.engine.view(f.taskId);
+    const embedded = resourceReceiptValueRetentionPolicy({ view, snapshot })!;
+    expect(embedded.edges.some((edge) => edge.hash === snapshot.artifactHash)).toBe(true);
+    const fork = resourceReceiptValueRetentionPolicy({ view, snapshot: null })!;
+    expect(fork.edges).toEqual(
+      embedded.edges.filter((edge) => edge.path !== 'snapshot.artifactHash'),
+    );
     expect(resourceReceiptValueRetentionPolicy(snapshot)?.edges).toEqual([
       { hash: snapshot.artifactHash, format: 'task-resource-snapshot', path: 'artifactHash' },
     ]);

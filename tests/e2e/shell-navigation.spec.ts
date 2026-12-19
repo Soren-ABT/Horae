@@ -661,6 +661,20 @@ test('desktop shell persists Codex navigation, project roots, resource roles and
     await expect(options.getByRole('radio', { name: '深色', exact: true })).toBeChecked();
     await page.keyboard.press('ArrowLeft');
     await expect(light).toBeChecked();
+    await test.step('keep the settings footer icon fixed when changing the interface font', async () => {
+      const font = page.getByRole('combobox', { name: '界面字体', exact: true });
+      const gear = page.getByRole('button', { name: '退出设置', exact: true });
+      const icon = gear.locator('svg');
+      await expect(icon).toBeVisible();
+      const bounds = await icon.boundingBox();
+      for (const family of ['source-han', 'claude', 'theme']) {
+        await font.selectOption(family);
+        await expect(page.locator('html')).toHaveAttribute('data-interface-font', family);
+        await expect(gear).toHaveText('');
+        expect(await icon.boundingBox()).toEqual(bounds);
+        expect(await gear.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+      }
+    });
     const interfaceSize = page.getByRole('spinbutton', { name: '界面字号' });
     await expect(interfaceSize).toBeHidden();
     await page.locator('.st-appearance-advanced summary').click();

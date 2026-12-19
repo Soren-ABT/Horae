@@ -66,12 +66,13 @@
         if (!el?.isConnected) throw Error('元素引用已失效');
         if (el.matches(secret + ',input[type=file],a[download]'))
           throw Error('此操作请在原标签手动完成');
-        el.scrollIntoView({ block: 'center' });
-        el.focus();
         if (action === 'click') {
-          el.click();
+          const result = horaeClickTarget(el, null, true);
+          if (result !== true) throw Error(result || '元素引用已失效');
           return true;
         }
+        el.scrollIntoView({ block: 'center' });
+        el.focus();
         if (!(
           el instanceof HTMLInputElement ||
           el instanceof HTMLTextAreaElement ||

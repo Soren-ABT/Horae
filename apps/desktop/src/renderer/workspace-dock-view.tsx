@@ -1,5 +1,10 @@
+import { locale, t } from './i18n.js';
 import { Activity, useMemo, useState } from 'react';
 import { DocumentReader } from './document-reader.js';
+import { DocumentWorkbench } from './document-preview.js';
+import { LatexWorkbench } from './latex-workbench.js';
+import { RevisionLatex } from './revision-latex.js';
+import { PaperDock, PaperResultsProvider } from './paper-results.js';
 import { ChangeReview } from './features/chat/change-card.js';
 import { ChatContent, DockPanel } from './features/chat/chat-ui.js';
 import { shouldSubmitOnEnter } from './features/settings/preferences.js';
@@ -14,6 +19,7 @@ import {
   TerminalPanel,
 } from './features/chat/side-panel.js';
 import { FileWorkbench } from './features/workbench/file-workbench.js';
+import { RevisionChanges } from './features/workbench/changes-workbench.js';
 import { ChangesPanel } from './features/workbench/changes-panel.js';
 import { WorkbenchProvider } from './features/workbench/project-directory-view.js';
 import { messageSearchTarget } from './message-navigation.js';
@@ -23,6 +29,7 @@ import { RuntimeLearning } from './runtime-learning.js';
 import { TaskAgents } from './task-agents.js';
 import { TaskOverview, type TaskPanel } from './task-overview.js';
 import type { UserWorkspaceController } from './user-workspace.js';
+import { EditQuestionSettings } from './workspace-access.js';
 import { UserWorkingCopy } from './working-copy.js';
 import type { BranchWorkspaceNavigation } from './workspace-branch.js';
 import { WorkspaceConversation } from './workspace-composer-view.js';
@@ -43,6 +50,7 @@ import { RecentFiles } from './workspace-recent-files-view.js';
 import { RunHistoryPanel } from './workspace-run-history-view.js';
 import { ArtifactDialog } from './workspace.js';
 type WorkspaceDockProps = {
+  permission: UserWorkspaceController['permission'];
   openDeliveredAnswer: UserWorkspaceController['openDeliveredAnswer'];
   sourceRequest: SourceRequest | null;
   recentFiles: UserWorkspaceController['recentFiles'];
@@ -89,8 +97,6 @@ type WorkspaceDockProps = {
   openCandidate: UserWorkspaceController['openCandidate'];
   handoffOpen: UserWorkspaceController['handoffOpen'];
   setHandoffOpen: UserWorkspaceController['setHandoffOpen'];
-  collaborationOpen: UserWorkspaceController['collaborationOpen'];
-  setCollaborationOpen: UserWorkspaceController['setCollaborationOpen'];
   resources: UserWorkspaceController['resources'];
   onTaskResources: UserWorkspaceController['onTaskResources'];
   ultra: UserWorkspaceController['ultra'];
@@ -112,6 +118,7 @@ type WorkspaceDockProps = {
   runEvents: UserWorkspaceController['runEvents'];
 };
 const fullWidthTools = new Set<WorkspaceToolTab>([
+  'latex',
   'launcher',
   'changes',
   'explorer',
@@ -124,7 +131,8 @@ const fullWidthTools = new Set<WorkspaceToolTab>([
 
 export function WorkspaceDock(props: WorkspaceDockProps) {
   const { view, run, publicArtifact, resources } = props;
-  const tabs = useMemo(() => describeWorkspaceTabs(props.openedTabs), [props.openedTabs]);
+  const language = locale();
+  const tabs = useMemo(() => describeWorkspaceTabs(props.openedTabs), [props.openedTabs, language]);
   const active = tabs.find((item) => item.tab === props.panel);
   return (
     <DockPanel
@@ -132,7 +140,7 @@ export function WorkspaceDock(props: WorkspaceDockProps) {
       flush={
         props.panel !== null && (typeof props.panel === 'object' || fullWidthTools.has(props.panel))
       }
-      title={active?.title ?? '工作面板'}
+      title={active?.title ?? t('工作面板')}
       visible={props.panel !== null}
       onClose={props.hideWorkspace}
       tabs={tabs}
@@ -145,7 +153,9 @@ export function WorkspaceDock(props: WorkspaceDockProps) {
       onNewTab={() => props.showWorkspaceTab('launcher')}
       conversation={{
         title: props.conversationTitle ?? view.task.title,
-        status: run ? runStates[run.state] : (statusLabels[view.task.status] ?? view.task.status),
+        status: t(
+          run ? runStates[run.state] : (statusLabels[view.task.status] ?? view.task.status),
+        ),
       }}
       onConversation={props.hideWorkspace}
     >
@@ -159,20 +169,20 @@ export function WorkspaceDock(props: WorkspaceDockProps) {
               artifactHash: publicArtifact.hash,
               fileName: `artifact-${publicArtifact.hash.slice(0, 8)}${publicArtifact.format === 'markdown' ? '.md' : '.txt'}`,
             }}
-            path={publicArtifact.sourceText === undefined ? '保存的原件' : '候选结果'}
+            path={publicArtifact.sourceText === undefined ? t('保存的原件') : t('候选结果')}
             text={publicArtifact.content}
             {...(publicArtifact.sourceText === undefined
               ? {}
               : { sourceText: publicArtifact.sourceText })}
             format={publicArtifact.format ?? 'text'}
             metadata={[
-              { label: '原件 SHA-256', value: publicArtifact.hash },
-              { label: '原件大小', value: `${publicArtifact.size.toLocaleString()} bytes` },
+              { label: t('原件 SHA-256'), value: publicArtifact.hash },
+              { label: t('原件大小'), value: `${publicArtifact.size.toLocaleString()} bytes` },
               ...(publicArtifact.sourceText === undefined
                 ? []
-                : [{ label: '阅读内容', value: '候选内容的阅读展示；原文保留完整任务协议' }]),
+                : [{ label: t('阅读内容'), value: t('候选内容的阅读展示；原文保留完整任务协议') }]),
               ...(publicArtifact.reviewHash
-                ? [{ label: '对应定向审阅 SHA-256', value: publicArtifact.reviewHash }]
+                ? [{ label: t('对应定向审阅 SHA-256'), value: publicArtifact.reviewHash }]
                 : []),
             ]}
           />
@@ -184,6 +194,7 @@ export function WorkspaceDock(props: WorkspaceDockProps) {
         <Activity mode={props.panel === 'files' ? 'visible' : 'hidden'}>
           <>
             <UserProject task={props.task} busy={props.busy} perform={props.perform} />
+            <EditQuestionSettings {...props} />
             <UserWorkingCopy task={props.task} busy={props.busy} perform={props.perform} />
             <ChangeReview task={props.task} busy={props.busy} perform={props.perform} />
             <ProjectToolHistory task={props.task} busy={props.busy} perform={props.perform} />
@@ -228,6 +239,7 @@ export function WorkspaceDock(props: WorkspaceDockProps) {
   );
 }
 type WorkspaceDockSlotProps = {
+  permission: UserWorkspaceController['permission'];
   openDeliveredAnswer: UserWorkspaceController['openDeliveredAnswer'];
   sourceRequest: SourceRequest | null;
   recentFiles: UserWorkspaceController['recentFiles'];
@@ -274,8 +286,6 @@ type WorkspaceDockSlotProps = {
   openCandidate: UserWorkspaceController['openCandidate'];
   handoffOpen: UserWorkspaceController['handoffOpen'];
   setHandoffOpen: UserWorkspaceController['setHandoffOpen'];
-  collaborationOpen: UserWorkspaceController['collaborationOpen'];
-  setCollaborationOpen: UserWorkspaceController['setCollaborationOpen'];
   resources: UserWorkspaceController['resources'];
   onTaskResources: UserWorkspaceController['onTaskResources'];
   ultra: UserWorkspaceController['ultra'];
@@ -320,18 +330,18 @@ export function MessageSourceDialog(props: MessageSourceDialogProps) {
           }}
           path={
             messageRead.view.source.kind === 'ROOT_GOAL'
-              ? '根目标'
-              : `消息 #${messageRead.view.source.sequence}`
+              ? t('根目标')
+              : t('消息 #{number}', { number: messageRead.view.source.sequence })
           }
           title={
             messageRead.view.source.kind === 'ROOT_GOAL'
-              ? '根目标'
-              : `消息 #${messageRead.view.source.sequence}`
+              ? t('根目标')
+              : t('消息 #{number}', { number: messageRead.view.source.sequence })
           }
           hashLabel={
-            messageRead.view.source.kind === 'ROOT_GOAL' ? '目标文本 SHA-256' : '原件 SHA-256'
+            messageRead.view.source.kind === 'ROOT_GOAL' ? t('目标文本 SHA-256') : t('原件 SHA-256')
           }
-          sizeLabel={messageRead.view.source.kind === 'ROOT_GOAL' ? '文本大小' : '原件大小'}
+          sizeLabel={messageRead.view.source.kind === 'ROOT_GOAL' ? t('文本大小') : t('原件大小')}
           selection={{
             start: messageRead.hit.matchStart,
             end: messageRead.hit.matchEnd,
@@ -342,28 +352,28 @@ export function MessageSourceDialog(props: MessageSourceDialogProps) {
           }
           metadata={[
             {
-              label: '来源',
+              label: t('来源'),
               value:
                 messageRead.view.source.kind === 'ROOT_GOAL'
-                  ? '根目标只读投影；未创建消息或原件。'
-                  : '当前任务已登记公开正文',
+                  ? t('根目标只读投影；未创建消息或原件。')
+                  : t('当前任务已登记公开正文'),
             },
-            { label: '任务 ID', value: view.task.id },
+            { label: t('任务 ID'), value: view.task.id },
             ...(messageRead.view.source.kind === 'MESSAGE'
               ? [
-                  { label: '消息 ID', value: messageRead.view.source.messageId },
-                  { label: '消息序号', value: String(messageRead.view.source.sequence) },
+                  { label: t('消息 ID'), value: messageRead.view.source.messageId },
+                  { label: t('消息序号'), value: String(messageRead.view.source.sequence) },
                 ]
               : []),
             {
-              label: '搜索开始时版本',
-              value: messageRead.hit.historicalAtStart ? '历史正文' : '当时有效正文',
+              label: t('搜索开始时版本'),
+              value: messageRead.hit.historicalAtStart ? t('历史正文') : t('当时有效正文'),
             },
             {
-              label: '当前版本',
-              value: messageRead.view.historical ? '历史正文' : '当前正文',
+              label: t('当前版本'),
+              value: messageRead.view.historical ? t('历史正文') : t('当前正文'),
             },
-            { label: '阅读用途', value: '搜索原文不会取得候选审阅或任务验收资格。' },
+            { label: t('阅读用途'), value: t('搜索原文不会取得候选审阅或任务验收资格。') },
           ]}
           onClose={() => props.setMessageRead(null)}
         />
@@ -412,11 +422,11 @@ type WorkspaceViewProps = {
   pageError: UserWorkspaceController['pageError'];
   reasoning: UserWorkspaceController['reasoning'];
   openPanel: UserWorkspaceController['openPanel'];
-  review: UserWorkspaceController['review'];
   currentCandidate: UserWorkspaceController['currentCandidate'];
   openCandidate: UserWorkspaceController['openCandidate'];
   candidate: UserWorkspaceController['candidate'];
   pendingApproval: UserWorkspaceController['pendingApproval'];
+  awaitingApproval: UserWorkspaceController['awaitingApproval'];
   approvals: UserWorkspaceController['approvals'];
   decideApproval: UserWorkspaceController['decideApproval'];
   openResources: UserWorkspaceController['openResources'];
@@ -436,11 +446,9 @@ type WorkspaceViewProps = {
   requestComposerSubmit: UserWorkspaceController['requestComposerSubmit'];
   connections: UserWorkspaceController['connections'];
   taskResources: UserWorkspaceController['taskResources'];
-  collaborationModel: UserWorkspaceController['collaborationModel'];
   clusterStrategy: UserWorkspaceController['clusterStrategy'];
   ultra: UserWorkspaceController['ultra'];
   permission: UserWorkspaceController['permission'];
-  openCollaboration: UserWorkspaceController['openCollaboration'];
   setHandoffOpen: UserWorkspaceController['setHandoffOpen'];
   reasoningPolicy: UserWorkspaceController['reasoningPolicy'];
   reasoningBlocked: UserWorkspaceController['reasoningBlocked'];
@@ -456,7 +464,7 @@ type WorkspaceViewProps = {
   messageTooLarge: UserWorkspaceController['messageTooLarge'];
   submissionError: UserWorkspaceController['submissionError'];
   queuedMessages: UserWorkspaceController['queuedMessages'];
-  connectionIssue: UserWorkspaceController['connectionIssue'];
+  connectionNotice: UserWorkspaceController['connectionNotice'];
   openedTabs: UserWorkspaceController['openedTabs'];
   closeWorkspaceTab: UserWorkspaceController['closeWorkspaceTab'];
   conversationTitle: UserWorkspaceController['conversationTitle'];
@@ -472,8 +480,6 @@ type WorkspaceViewProps = {
   setResearchAck: UserWorkspaceController['setResearchAck'];
   researchAcknowledgment: UserWorkspaceController['researchAcknowledgment'];
   handoffOpen: UserWorkspaceController['handoffOpen'];
-  collaborationOpen: UserWorkspaceController['collaborationOpen'];
-  setCollaborationOpen: UserWorkspaceController['setCollaborationOpen'];
   resources: UserWorkspaceController['resources'];
   onTaskResources: UserWorkspaceController['onTaskResources'];
   steps: UserWorkspaceController['steps'];
@@ -494,49 +500,65 @@ type WorkspaceViewProps = {
 export function WorkspaceView(props: WorkspaceViewProps) {
   const [sourceRequest, setSourceRequest] = useState<SourceRequest | null>(null);
   return (
-    <div
-      className={
-        'chat-workspace' +
-        (props.panel ? ' has-dock' : '') +
-        (!props.panel && props.summaryVisible ? ' has-summary' : '')
+    <PaperResultsProvider
+      key={props.view.task.id}
+      taskId={props.view.task.id}
+      turnIds={props.page.paperSearchTurnIds ?? []}
+      selected={
+        typeof props.panel === 'object' && props.panel && 'searchId' in props.panel
+          ? props.panel.searchId
+          : null
+      }
+      open={(card) =>
+        props.showWorkspaceTab({ searchId: card.id, title: card.source + ' · ' + card.query })
       }
     >
-      <TaskOverview
-        host={props.headerToolsHost}
-        workspaceOpen={props.panel !== null}
-        openedTabs={props.openedTabs}
-        selected={props.lastWorkspaceTab}
-        onSelect={props.showWorkspaceTab}
-        summaryOpen={!props.panel && props.summaryVisible}
-        onSummary={() => {
-          if (props.panel) {
-            props.hideWorkspace();
-            props.setSummaryVisible(true);
-          } else props.setSummaryVisible((value) => !value);
-        }}
-        onWorkspace={() =>
-          props.panel
-            ? props.hideWorkspace()
-            : props.showWorkspaceTab(props.lastWorkspaceTab ?? 'launcher')
+      <div
+        className={
+          'chat-workspace' +
+          (props.panel ? ' has-dock' : '') +
+          (!props.panel && props.summaryVisible ? ' has-summary' : '')
         }
-      />
-      {!props.panel && (
-        <SideSummaryCard
+      >
+        <TaskOverview
           task={props.task}
-          onAddSource={props.openResources}
-          onSource={(id) => {
-            setSourceRequest({ id, consume: () => setSourceRequest(null) });
-            props.showWorkspaceTab('sources');
+          awaitingApproval={props.awaitingApproval}
+          host={props.headerToolsHost}
+          workspaceOpen={props.panel !== null}
+          openedTabs={props.openedTabs}
+          selected={props.lastWorkspaceTab}
+          onSelect={props.showWorkspaceTab}
+          summaryOpen={!props.panel && props.summaryVisible}
+          onSummary={() => {
+            if (props.panel) {
+              props.hideWorkspace();
+              props.setSummaryVisible(true);
+            } else props.setSummaryVisible((value) => !value);
           }}
-          expanded={props.summaryVisible}
-          onHide={() => props.setSummaryVisible(false)}
-          onOpen={(tab) => props.showWorkspaceTab(tab)}
+          onWorkspace={() =>
+            props.panel
+              ? props.hideWorkspace()
+              : props.showWorkspaceTab(props.lastWorkspaceTab ?? 'launcher')
+          }
         />
-      )}
-      <WorkspaceConversation {...props} />
-      {<WorkspaceDockSlot {...props} sourceRequest={sourceRequest} />}
-      {<MessageSourceDialog {...props} />}
-    </div>
+        {!props.panel && (
+          <SideSummaryCard
+            task={props.task}
+            onAddSource={props.openResources}
+            onSource={(id) => {
+              setSourceRequest({ id, consume: () => setSourceRequest(null) });
+              props.showWorkspaceTab('sources');
+            }}
+            expanded={props.summaryVisible}
+            onHide={() => props.setSummaryVisible(false)}
+            onOpen={(tab) => props.showWorkspaceTab(tab)}
+          />
+        )}
+        <WorkspaceConversation {...props} />
+        {<WorkspaceDockSlot {...props} sourceRequest={sourceRequest} />}
+        {<MessageSourceDialog {...props} />}
+      </div>
+    </PaperResultsProvider>
   );
 }
 
@@ -561,13 +583,44 @@ type WorkspaceToolPanelsProps = Pick<
   | 'steps'
   | 'view'
 >;
+function WorkspaceLatex({
+  task,
+  active,
+}: {
+  task: WorkspaceToolPanelsProps['view']['task'];
+  active: boolean;
+}) {
+  return <LatexWorkbench identity={task.id} workMode={task.mode} active={active} />;
+}
+
 function WorkspaceToolPanels(props: WorkspaceToolPanelsProps) {
   const { view } = props;
   const readScope = workspaceTaskReadKey(view.task);
   return (
     <WorkbenchProvider workspace={props.task.workspace} authority={readScope}>
       {props.openedTabs.map((tab) =>
-        typeof tab === 'string' ? null : 'pageId' in tab ? (
+        typeof tab === 'string' ? null : 'changes' in tab ? (
+          <div key={workspaceTabId(tab)} hidden={props.panel !== tab} style={{ height: '100%' }}>
+            <RevisionChanges
+              revision={tab.changes}
+              leading={
+                <button
+                  type="button"
+                  className="bench-scope bench-pill"
+                  title={t('打开工作区版本历史')}
+                  onClick={() => props.showWorkspaceTab('changes')}
+                >
+                  {t('本轮修改 · 版本 {version}', { version: tab.changes.sequence })}
+                </button>
+              }
+              onOpenFile={props.openWorkbenchFile}
+            />
+          </div>
+        ) : 'searchId' in tab ? (
+          <div key={workspaceTabId(tab)} hidden={props.panel !== tab} style={{ height: '100%' }}>
+            <PaperDock id={tab.searchId} />
+          </div>
+        ) : 'pageId' in tab ? (
           <SideLauncher
             recent={<RecentFiles files={props.recentFiles} onOpen={props.openWorkbenchFile} />}
             key={tab.pageId}
@@ -578,6 +631,14 @@ function WorkspaceToolPanels(props: WorkspaceToolPanelsProps) {
             onNewPage={() => props.showWorkspaceTab('launcher')}
             onTool={(tool) => props.showWorkspaceTab(tool)}
             onLegacy={(tool) => props.openPanel(tool as TaskPanel)}
+          />
+        ) : /\.tex$/i.test(tab.path) ? (
+          <RevisionLatex
+            key={readScope + workspaceTabId(tab)}
+            file={tab}
+            taskId={view.task.id}
+            workMode={view.task.mode}
+            hidden={props.panel !== tab}
           />
         ) : (
           <FileWorkbench
@@ -596,6 +657,16 @@ function WorkspaceToolPanels(props: WorkspaceToolPanelsProps) {
               : {})}
           />
         ),
+      )}
+      {props.openedTabs.includes('documents') && (
+        <div hidden={props.panel !== 'documents'} style={{ height: '100%' }}>
+          <DocumentWorkbench active={props.panel === 'documents'} />
+        </div>
+      )}
+      {props.openedTabs.includes('latex') && (
+        <div hidden={props.panel !== 'latex'} style={{ height: '100%' }}>
+          <WorkspaceLatex key={view.task.id} task={view.task} active={props.panel === 'latex'} />
+        </div>
       )}
       {props.openedTabs.includes('changes') && (
         <ChangesPanel

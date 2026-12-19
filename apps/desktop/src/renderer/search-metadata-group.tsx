@@ -1,6 +1,7 @@
+import { t } from './i18n.js';
 import type { ReactNode } from 'react';
 import {
-  labels,
+  categoryLabel,
   type Group,
   type Category,
   type MetadataDomain,
@@ -42,20 +43,24 @@ export function SearchMetadataGroup({
   )
     return null;
   return (
-    <section className="search-result-group" aria-label={`${labels[domain]}搜索结果`} key={domain}>
+    <section
+      className="search-result-group"
+      aria-label={t('{label}搜索结果', { label: categoryLabel(domain) })}
+      key={domain}
+    >
       <header>
-        <h2>{labels[domain]}</h2>
+        <h2>{categoryLabel(domain)}</h2>
         {(group.error || group.loading || (noScope && fileScopeStatus === 'loading')) && (
-          <span className="search-group-count">{group.error ? '未完成' : '查询中…'}</span>
+          <span className="search-group-count">{group.error ? t('未完成') : t('查询中…')}</span>
         )}
       </header>
       {noScope ? (
         fileScopeStatus === 'error' ? (
           <div className="search-group-error" role="alert">
-            <p>{props.fileScopeMessage ?? '项目文件范围读取失败，请重试。'}</p>
+            <p>{props.fileScopeMessage ?? t('项目文件范围读取失败，请重试。')}</p>
             {props.onRetryFileScope && (
               <button type="button" onClick={props.onRetryFileScope}>
-                重新读取文件范围
+                {t('重新读取文件范围')}
               </button>
             )}
           </div>
@@ -63,19 +68,19 @@ export function SearchMetadataGroup({
           <p className="search-group-note" role="status">
             {props.fileScopeMessage ??
               (fileScopeStatus === 'loading'
-                ? '正在核对当前项目快照…'
-                : '先选择已导入项目，或打开绑定项目快照的任务。')}
+                ? t('正在核对当前项目快照…')
+                : t('先选择已导入项目，或打开绑定项目快照的任务。'))}
           </p>
         )
       ) : group.error ? (
         <div className="search-group-error" role="alert">
           <p>{group.error}</p>
           <button type="button" onClick={() => onLoad()}>
-            重新搜索{labels[domain]}
+            {t('重新搜索{label}', { label: categoryLabel(domain) })}
           </button>
           {domain === 'files' && props.onRetryFileScope && (
             <button type="button" onClick={props.onRetryFileScope}>
-              重新读取文件范围
+              {t('重新读取文件范围')}
             </button>
           )}
         </div>
@@ -84,21 +89,23 @@ export function SearchMetadataGroup({
           {group.items.map(renderRow)}
           {group.loading && (
             <p className="search-group-note" role="status">
-              正在查询{labels[domain]}…
+              {t('正在查询{label}…', { label: categoryLabel(domain) })}
             </p>
           )}
           {!group.loading && group.total === 0 && (
-            <p className="search-group-note">没有匹配的{labels[domain]}</p>
+            <p className="search-group-note">
+              {t('没有匹配的{label}', { label: categoryLabel(domain) })}
+            </p>
           )}
           {group.nextCursor && (
             <div className="search-group-more">
-              <span>仍有匹配未载入</span>
+              <span>{t('仍有匹配未载入')}</span>
               <button
                 type="button"
                 disabled={group.loading}
                 onClick={() => onLoad(group.nextCursor!)}
               >
-                载入更多{labels[domain]}
+                {t('载入更多{label}', { label: categoryLabel(domain) })}
               </button>
             </div>
           )}

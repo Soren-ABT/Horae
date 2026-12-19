@@ -48,6 +48,7 @@ import {
 } from './context-job-reads.js';
 import { cancelAdmittedOperation } from './operation-yield.js';
 import { ContextSourceDirectory } from './context-source-directory.js';
+import { recallStagePages, stageHistory } from './stage-recall.js';
 export { terminal };
 export const keyOf = (c: ContextConsumerRef) =>
   `${c.taskId}:${c.runId}:${c.scopeId ?? 'root'}:${c.scopeEpoch}`;
@@ -261,9 +262,30 @@ export class ContextManagementState {
       if (selected.kind === 'SOURCE') directory.source(selected.blockId);
   }
   sourceDirectory(task: Task, job: ContextJob, current?: ContextBlock[]) {
+    let stages: ReturnType<typeof stageHistory> | undefined;
     return new ContextSourceDirectory(
       job,
-      (block) => this.authorizeSource(task, job, block),
+      (block) => {
+        if (block.kind === 'stage' && !job.consumer.scopeId) {
+          // Recheck previously issued directories and pinned proposal dependencies.
+          // The manager must have the same grant as ordinary stage recall.
+          recallStagePages(
+            this.store,
+            this.artifacts,
+            task,
+            [
+              {
+                stageId: block.blockId.slice('stage:'.length),
+                expectedArtifactHash: block.artifactHash,
+                offsetBytes: 0,
+                maxBytes: 4,
+              },
+            ],
+            (stages ??= stageHistory(this.store, task)),
+          );
+        }
+        this.authorizeSource(task, job, block);
+      },
       current,
     );
   }

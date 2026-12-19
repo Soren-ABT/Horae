@@ -3,7 +3,7 @@ import { seedHistoricalTask } from '../helpers/desktop-resources.js';
 import { test, expect, _electron as electron, type ElectronApplication } from '@playwright/test';
 import { createRequire } from 'node:module';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, unlinkSync, existsSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync, unlinkSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { KernelClient } from '../../dist/packages/kernel/src/index.js';
@@ -233,8 +233,8 @@ test('native message search scans frozen public bodies, opens exact full origina
       }) as Promise<TaskView>;
     const createdA = await create('Message search A', rootGoal),
       createdB = await create('Message search B', 'B_ONLY_GOAL_NEEDLE');
-    const taskId = createdA.task.id,
-      otherTaskId = createdB.task.id;
+    const taskId = createdA.task.id;
+    expect(createdB.task.id).not.toBe(taskId);
     const versioned = (await service!.handle('desktop.appendUserMessage', {
       taskId,
       expectedRevision: createdA.task.revision,
@@ -315,7 +315,8 @@ test('native message search scans frozen public bodies, opens exact full origina
     expect(deep.text.length).toBeLessThanOrEqual(32768);
     expect(Buffer.byteLength(deep.text)).toBeLessThanOrEqual(65536);
     await openService();
-    // Finalize the review fixture after startup compatibility recovery, before the read baseline.
+    // Explicit selection retains an artifact for the search fixture. It does
+    // not reopen the delivered run or grant review authority.
     const reopened = (await service!.handle('desktop.userTask', { taskId })) as UserTaskView;
     await service!.handle('desktop.selectCandidate', {
       taskId,
@@ -325,12 +326,22 @@ test('native message search scans frozen public bodies, opens exact full origina
       reason: 'Explicit offline fixture selection for candidate-source search.',
     });
     const baseline = (await service!.handle('desktop.userTask', { taskId })) as UserTaskView;
-    expect(baseline.state.candidate).not.toBeNull();
-    expect(baseline.allowedActions.review).toBe(true);
-    await service!.handle('desktop.initializeModelResources');
+    expect(baseline.state.candidate).toMatchObject({
+      turnId: retained.turnId,
+      artifactHash: retained.artifactHash,
+    });
+    expect(baseline.run).toMatchObject({
+      id: delivered.run!.id,
+      state: 'STOPPED',
+      reason: 'DELIVERED',
+    });
+    expect(baseline.allowedActions).toMatchObject({ review: false, start: true });
+    expect(baseline.reviews).toEqual(delivered.reviews);
+    expect(baseline.view.budget).toEqual(reopened.view.budget);
+    await service!.handle('desktop.initializeModelResources', {});
     let stableAuthority = authority();
     const identity = {
-      protocolVersion: 1,
+      protocolVersion: 1 as const,
       instanceId: randomUUID(),
       dataDirHash: dataDirectoryHash(dataDir),
       ownerEpoch: (await kernel!.info()).ownerEpoch,
@@ -385,7 +396,7 @@ test('native message search scans frozen public bodies, opens exact full origina
       }),
     );
     // Complete the one-time compatibility migration before the UI read-only baseline.
-    await service!.handle('desktop.initializeModelResources');
+    await service!.handle('desktop.initializeModelResources', {});
     application = await electron.launch({
       executablePath: require('electron') as string,
       args: [resolve('apps/desktop')],
@@ -619,8 +630,10 @@ test('native message search scans frozen public bodies, opens exact full origina
     await expect(page.locator('.search-message-target')).toHaveCount(0);
     await expect(draft).toHaveValue('Task A unsent draft; never submit from search.');
     await draft.fill('');
-    await expect(page.getByRole('button', { name: '继续改进', exact: true })).toBeEnabled();
-    await expect(page.getByRole('button', { name: '确认完成此版本', exact: true })).toBeDisabled();
+    const continueTask = page.getByRole('button', { name: '继续任务', exact: true });
+    const accept = page.getByRole('button', { name: '确认完成此版本', exact: true });
+    await expect(continueTask).toBeEnabled();
+    await expect(accept).toHaveCount(0);
     await searchMessages('ASSISTANT_ONLY_RESULT');
     await scanToEnd();
     await group.locator('[data-search-result]').click();
@@ -636,7 +649,13 @@ test('native message search scans frozen public bodies, opens exact full origina
       assistantText,
     );
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('button', { name: '确认完成此版本', exact: true })).toBeDisabled();
+    await expect(assistantReader).toHaveCount(0);
+    await expect(continueTask).toBeEnabled();
+    await expect(accept).toHaveCount(0);
+    const afterRead = (await service!.handle('desktop.userTask', { taskId })) as UserTaskView;
+    expect(afterRead.allowedActions.review).toBe(false);
+    expect(afterRead.reviews).toEqual(baseline.reviews);
+    expect(afterRead.state.candidate).toEqual(baseline.state.candidate);
     await page.getByRole('button', { name: '回到最新消息', exact: true }).click();
     await draft.fill('Task A unsent draft; never submit from search.');
     expect(authority()).toEqual(stableAuthority);

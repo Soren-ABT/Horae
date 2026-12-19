@@ -1,9 +1,11 @@
+import { observeCondition } from './observe.js';
 const source = /\bEdg\//.test(navigator.userAgent) ? 'edge' : 'chrome';
 let port;
 let profile;
 let name;
 let connecting;
 const shares = new Map();
+const capabilities = ['observe', 'guardedClick'];
 async function connect() {
   if (port) return port;
   if (connecting) return connecting;
@@ -24,7 +26,7 @@ async function connect() {
     native.onMessage.addListener((message) => {
       if (message.type === 'request') void execute(message, native);
     });
-    native.postMessage({ type: 'hello', source, profile, name });
+    native.postMessage({ type: 'hello', source, profile, name, capabilities });
     return native;
   })();
   try {
@@ -49,15 +51,22 @@ async function info(tab) {
 async function run(s, action, args) {
   if (shares.get(s.tab) !== s) throw Error('共享已撤销');
   const target = { tabId: s.tab };
-  await chrome.scripting.executeScript({ target, files: ['page.js'] });
+  await chrome.scripting.executeScript({ target, files: ['click-target.js', 'page.js'] });
   const [result] = await chrome.scripting.executeScript({
     target,
-    func: (action, origin, args) => globalThis.horaePage(action, origin, args),
+    func: async (action, origin, args) => {
+      try {
+        return { value: await globalThis.horaePage(action, origin, args) };
+      } catch (error) {
+        return { failure: error instanceof Error ? error.message : String(error) };
+      }
+    },
     args: [action, s.origin, args],
   });
   if (result.error) throw Error(result.error.message || '网页操作失败');
-  if (result.result === undefined) throw Error('网页或引用已失效');
-  return result.result;
+  if (result.result?.failure) throw Error(result.result.failure);
+  if (result.result?.value === undefined) throw Error('网页或引用已失效');
+  return result.result.value;
 }
 async function snapshotPage(s, page, command) {
   const snap = await run(s, command, { document: page.document });
@@ -167,6 +176,14 @@ async function execute(m, native) {
       value = new URL(cmd.url).href === page.url ? page : await navigate(s, cmd.url);
     } else if (cmd.command === 'info') {
       value = page;
+    } else if (cmd.command === 'observe') {
+      const [sample] = await chrome.scripting.executeScript({
+        target: { tabId: s.tab },
+        func: observeCondition,
+        args: [s.origin, cmd.condition],
+      });
+      if (!sample?.result) throw Error('无法观察共享页面');
+      value = sample.result;
     } else if (cmd.command === 'batch') {
       value = await batch(s, page, cmd.actions);
     } else if (cmd.command === 'site') {
@@ -223,7 +240,7 @@ chrome.runtime.onMessage.addListener((m, _sender, reply) => {
     if (m.action === 'rename' && m.name.trim()) {
       name = m.name.trim().slice(0, 80);
       await chrome.storage.local.set({ name });
-      port.postMessage({ type: 'hello', source, profile, name });
+      port.postMessage({ type: 'hello', source, profile, name, capabilities });
     }
     if (m.action === 'share') {
       const p = await info(m.tab);

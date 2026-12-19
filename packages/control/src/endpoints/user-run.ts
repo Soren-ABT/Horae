@@ -6,11 +6,8 @@ import { ApplyTaskPlanInputSchema, type TaskPlan } from '../../../contracts/src/
 import {
   AppendUserMessageInputSchema,
   MigrateUserTaskInputSchema,
-  ConfigureUserCollaborationInputSchema,
-  DisableUserCollaborationInputSchema,
   PauseUserTaskInputSchema,
   ResumeUserTaskInputSchema,
-  ReviewUserTaskInputSchema,
   StartUserTaskInputSchema,
   type UserTaskView,
 } from '../../../contracts/src/user-task.js';
@@ -35,28 +32,13 @@ export interface UserRunPorts {
 }
 async function handleMigrateUserTask(
   ports: UserRunPorts,
-  method:
-    | 'desktop.migrateUserTask'
-    | 'desktop.configureUserCollaboration'
-    | 'desktop.disableUserCollaboration',
   raw: unknown,
   identity: Identity | undefined,
 ): Promise<unknown> {
-  const input =
-    method === 'desktop.migrateUserTask'
-      ? MigrateUserTaskInputSchema.parse(raw)
-      : method === 'desktop.configureUserCollaboration'
-        ? ConfigureUserCollaborationInputSchema.parse(raw)
-        : DisableUserCollaborationInputSchema.parse(raw);
+  const input = MigrateUserTaskInputSchema.parse(raw);
   if (ports.jobs.has(input.taskId)) throw new Error('TASK_EXECUTOR_ACTIVE');
   try {
-    const kind =
-      method === 'desktop.migrateUserTask'
-        ? 'control.userMigrate'
-        : method === 'desktop.configureUserCollaboration'
-          ? 'control.userCollaborationConfigure'
-          : 'control.userCollaborationDisable';
-    const result = await ports.client.request<Applied<TaskView>>(kind, {
+    const result = await ports.client.request<Applied<TaskView>>('control.userMigrate', {
       ...identity!,
       input,
     });
@@ -123,29 +105,23 @@ async function handleStartUserTask(
 }
 async function handleAppendUserMessage(
   ports: UserRunPorts,
-  method: 'desktop.appendUserMessage' | 'desktop.pauseUserTask' | 'desktop.reviewUserTask',
+  method: 'desktop.appendUserMessage' | 'desktop.pauseUserTask',
   raw: unknown,
   identity: Identity | undefined,
 ): Promise<unknown> {
   const input =
     method === 'desktop.appendUserMessage'
       ? AppendUserMessageInputSchema.parse(raw)
-      : method === 'desktop.pauseUserTask'
-        ? PauseUserTaskInputSchema.parse(raw)
-        : ReviewUserTaskInputSchema.parse(raw);
+      : PauseUserTaskInputSchema.parse(raw);
   try {
     const result = await ports.client.request<Applied<TaskView>>(
       method === 'desktop.appendUserMessage'
         ? 'control.userAppend'
-        : method === 'desktop.pauseUserTask'
-          ? 'control.userPause'
-          : 'control.userReview',
+        : 'control.userPause',
       { ...identity!, input },
     );
     if (method === 'desktop.appendUserMessage')
       ports.abortCommitted('desktop.reviseTask', result.result);
-    if (method === 'desktop.reviewUserTask' && result.applied)
-      ports.scheduleMemoryMaintenance(result.result);
     ports.changed();
     return result.result;
   } catch (error) {
@@ -206,17 +182,7 @@ export const UserRunEndpoints = {
     return result;
   },
   'desktop.migrateUserTask': (ports: UserRunPorts, raw: unknown, identity: Identity | undefined) =>
-    handleMigrateUserTask(ports, 'desktop.migrateUserTask', raw, identity),
-  'desktop.configureUserCollaboration': (
-    ports: UserRunPorts,
-    raw: unknown,
-    identity: Identity | undefined,
-  ) => handleMigrateUserTask(ports, 'desktop.configureUserCollaboration', raw, identity),
-  'desktop.disableUserCollaboration': (
-    ports: UserRunPorts,
-    raw: unknown,
-    identity: Identity | undefined,
-  ) => handleMigrateUserTask(ports, 'desktop.disableUserCollaboration', raw, identity),
+    handleMigrateUserTask(ports, raw, identity),
   'desktop.startUserTask': (ports: UserRunPorts, raw: unknown, identity: Identity | undefined) =>
     handleStartUserTask(ports, 'desktop.startUserTask', raw, identity),
   'desktop.resumeUserTask': (ports: UserRunPorts, raw: unknown, identity: Identity | undefined) =>
@@ -228,7 +194,5 @@ export const UserRunEndpoints = {
   ) => handleAppendUserMessage(ports, 'desktop.appendUserMessage', raw, identity),
   'desktop.pauseUserTask': (ports: UserRunPorts, raw: unknown, identity: Identity | undefined) =>
     handleAppendUserMessage(ports, 'desktop.pauseUserTask', raw, identity),
-  'desktop.reviewUserTask': (ports: UserRunPorts, raw: unknown, identity: Identity | undefined) =>
-    handleAppendUserMessage(ports, 'desktop.reviewUserTask', raw, identity),
   'desktop.reconcileUserTask': handleReconcileUserTask,
 };

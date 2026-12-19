@@ -1,168 +1,49 @@
-import { Fragment, useId, useLayoutEffect, useState } from 'react';
+import { SummaryReaderHost } from './features/chat/summary-reader-host.js';
+import { t } from './i18n.js';
+import { stopReasons } from './workspace-presentation.js';
+import { Fragment, type ReactNode } from 'react';
+import { WorkspaceAccessPrompt } from './workspace-access.js';
 import { ApprovalCard } from './approval-ui.js';
 import { AttachmentHistory } from './attachments-ui.js';
 import {
   useAssistantAnswerPreview,
+  ToolPreparation,
+  RateLimitWait,
   keyedTranscriptEntries,
+  transcriptEntryKey,
   type TranscriptEntry,
 } from './features/chat/assistant-preview.js';
 import { CoordinationStatus } from './coordination-status.js';
 import { ActivityInline } from './features/chat/activity-inline.js';
-import { TranscriptChanges } from './features/chat/change-inline.js';
+import { activityNote } from './features/chat/activity-format.js';
+import { TranscriptChanges, useTranscriptChanges } from './features/chat/change-inline.js';
 import { ChatContent } from './features/chat/chat-ui.js';
 import { ReplyRunActivity } from './features/chat/reply-run-activity.js';
 import { ReasoningRequestActivity } from './features/chat/reasoning-request-activity.js';
 import { readyDialogueReport, settlingDialogueCall } from './reasoning-sidebar-model.js';
 import { ToolActivity } from './features/chat/tool-activity.js';
+import { PaperTurnResults, usePaperTurnIds } from './paper-results.js';
+import {
+  ActivityBurst,
+  ActivityNarration,
+  activityBursts,
+} from './features/chat/activity-burst.js';
 import { useTranscriptFollow } from './features/chat/use-transcript-follow.js';
+import { TranscriptOutline } from './features/chat/transcript-outline.js';
+import { presentReadSequences } from './features/chat/read-sequence.js';
+import {
+  TranscriptFailure,
+  isRecoveryNotice,
+  repeatedFailures,
+} from './features/chat/transcript-failure.js';
 import { StoredMessageContent } from './features/chat/stored-message-content.js';
+import { SummaryDisclosure } from './features/chat/summary-disclosure.js';
 import { Icon } from './icons.js';
 import { AdvisoryDisclosure } from './reasoning-policy-ui.js';
 import { isPendingManualQuestion, ReasoningStatus } from './reasoning-ui.js';
 import type { UserWorkspaceController } from './user-workspace.js';
 import { locatedTranscriptMessage, type ReportAnswerOrigin } from './message-navigation.js';
-import { copyWorkspaceMessage, speakWorkspaceMessage } from './workspace-message-actions.js';
-import { usePopupMenu } from './ui/popup-menu.js';
-type MessageActionsProps = {
-  item: UserWorkspaceController['page']['messages'][number];
-  lastAssistantId: UserWorkspaceController['lastAssistantId'];
-  onForkMessage: (sequence: number) => void;
-  helpful: UserWorkspaceController['helpful'];
-  toggleHelpful: UserWorkspaceController['toggleHelpful'];
-  speakMessage: UserWorkspaceController['speakMessage'];
-  openPublic: UserWorkspaceController['openPublic'];
-  turnTiming: UserWorkspaceController['turnTiming'];
-};
-export function MessageActions(props: MessageActionsProps) {
-  const [open, setOpen] = useState(false);
-  const menuId = useId();
-  const menu = usePopupMenu(open, () => setOpen(false));
-  useLayoutEffect(() => {
-    if (!open) return;
-    const trigger = menu.trigger.current;
-    const panel = menu.root.current?.querySelector<HTMLElement>('[role="menu"]');
-    const scroll = trigger?.closest('.chat-scroll');
-    if (!trigger || !panel || !scroll) return;
-    const place = () => {
-      const button = trigger.getBoundingClientRect();
-      const area = scroll.getBoundingClientRect();
-      const above = button.top - area.top;
-      const below = area.bottom - button.bottom;
-      const opensBelow = above < panel.scrollHeight + 6 && below > above;
-      panel.dataset.placement = opensBelow ? 'below' : 'above';
-      panel.style.maxHeight = Math.max(0, (opensBelow ? below : above) - 4) + 'px';
-    };
-    place();
-    const resize = new ResizeObserver(place);
-    resize.observe(scroll);
-    scroll.addEventListener('scroll', place, { passive: true });
-    return () => {
-      resize.disconnect();
-      scroll.removeEventListener('scroll', place);
-    };
-  }, [open, menu.trigger, menu.root]);
-  const copy = () => copyWorkspaceMessage(props.item);
-  const speak = () => speakWorkspaceMessage(props.item, props.speakMessage);
-  const choose = (action: () => void) => {
-    menu.dismiss();
-    action();
-  };
-  const timing = props.item.turnId ? props.turnTiming.get(props.item.turnId) : undefined;
-  const helpful = !!props.helpful[props.item.artifactHash];
-  return (
-    <footer
-      className="chat-message-actions"
-      data-latest-answer={props.item.id === props.lastAssistantId || undefined}
-    >
-      <span
-        className="chat-message-source"
-        title={'输入 v' + props.item.inputVersion + ' / 契约 v' + props.item.contractVersion}
-      >
-        {props.item.modelSource?.model ?? (props.item.role === 'user' ? '本地用户' : '先前助手')}
-        {props.item.historical ? ' · 历史版本' : ''}
-      </span>
-      <button
-        type="button"
-        className="icon-button chat-message-action"
-        aria-label="复制消息"
-        title="复制消息"
-        onClick={copy}
-      >
-        <Icon name="copy" size={15} />
-      </button>
-      <div className="message-more" ref={menu.root}>
-        <button
-          ref={menu.trigger}
-          type="button"
-          aria-haspopup="menu"
-          aria-expanded={open}
-          aria-controls={open ? menuId : undefined}
-          aria-label="更多消息操作"
-          title="更多消息操作"
-          onClick={() => setOpen(!open)}
-          onKeyDown={(event) => {
-            if (!open && event.key === 'ArrowDown') {
-              event.preventDefault();
-              event.stopPropagation();
-              setOpen(true);
-            }
-          }}
-        >
-          ···
-        </button>
-        {open && (
-          <div
-            id={menuId}
-            role="menu"
-            aria-label="消息操作"
-            aria-describedby={timing ? menuId + '-time' : undefined}
-            onKeyDown={(event) => {
-              if (event.key === 'Tab') menu.dismiss();
-              else menu.onMenuKeyDown(event);
-            }}
-          >
-            {timing && (
-              <span id={menuId + '-time'} className="chat-message-time">
-                {timing.clock}
-                {props.item.role === 'assistant' && ' · 用时 ' + timing.duration}
-              </span>
-            )}
-            <button role="menuitem" type="button" onClick={() => choose(copy)}>
-              复制
-            </button>
-            <button
-              role="menuitem"
-              type="button"
-              onClick={() => choose(() => props.openPublic(props.item.artifactHash))}
-            >
-              查看原件
-            </button>
-            <button role="menuitem" type="button" onClick={() => choose(speak)}>
-              朗读
-            </button>
-            <button
-              role="menuitemcheckbox"
-              type="button"
-              aria-checked={helpful}
-              onClick={() => choose(() => props.toggleHelpful(props.item.artifactHash))}
-            >
-              标记为有帮助
-            </button>
-            {!props.item.internal && !props.item.reasoningWorkUnitId && (
-              <button
-                role="menuitem"
-                type="button"
-                onClick={() => choose(() => props.onForkMessage(props.item.sequence))}
-              >
-                从此消息分叉
-              </button>
-            )}
-          </div>
-        )}
-      </div>
-    </footer>
-  );
-}
+import { MessageActions, type MessageActionsProps } from './workspace-message-toolbar.js';
 type TranscriptMessageProps = {
   onReturnToReport: (origin: ReportAnswerOrigin) => void;
   onForkMessage: MessageActionsProps['onForkMessage'];
@@ -199,7 +80,9 @@ export function TranscriptMessage(props: TranscriptMessageProps) {
         (item?.role === 'user' ? 'from-user' : 'from-assistant') +
         (highlighted ? ' search-message-target' : '')
       }
-      aria-label={!item ? '回复预览' : undefined}
+      aria-label={!('id' in entry) ? (entry.text ? t('回复预览') : t('思考预览')) : undefined}
+      data-streaming={!item || undefined}
+      data-stage={item?.kind === 'progress' || undefined}
       data-report-answer={!!reportAnswer || undefined}
       data-message-id={item?.id}
       data-message-sequence={item?.sequence}
@@ -210,23 +93,16 @@ export function TranscriptMessage(props: TranscriptMessageProps) {
         <button
           type="button"
           className="report-answer-caption"
-          aria-label="报告对应的答复，返回对应报告"
-          title="返回对应报告"
+          aria-label={t('报告对应的答复，返回对应报告')}
+          title={t('返回对应报告')}
           onClick={() => props.onReturnToReport(reportAnswer)}
         >
           <Icon name="link" size={14} />
-          报告对应的答复
+          {t('报告对应的答复')}
         </button>
       )}
       {group && <ActivityInline group={group} task={props.task} />}
-      {item?.directDialogueReply && (
-        <div className="direct-dialogue-source">
-          <Icon name="reasoning" size={14} />
-          主模型直接作答 · 本次未发起双助手核对
-        </div>
-      )}
       <StoredMessageContent message={entry} />
-      {item && item.id === props.lastAssistantId && <TranscriptChanges {...props} />}
       {item && <MessageActions {...props} item={item} />}
       {item && (
         <AttachmentHistory
@@ -248,7 +124,9 @@ export function TranscriptMessage(props: TranscriptMessageProps) {
 type TranscriptMessagesProps = {
   reasoning: UserWorkspaceController['reasoning'];
   openPanel: UserWorkspaceController['openPanel'];
-  preview: ReturnType<typeof useAssistantAnswerPreview>;
+  preview?: ReturnType<typeof useAssistantAnswerPreview>;
+  live?: TranscriptContentProps;
+  liveActivity?: ReactNode;
   onForkMessage: MessageActionsProps['onForkMessage'];
   page: UserWorkspaceController['page'];
   openPublic: UserWorkspaceController['openPublic'];
@@ -302,11 +180,62 @@ function ReportRequestBeforeAnswer({
     >
       <span className="transcript-report-link">
         <Icon name="reasoning" size={14} />
-        深入推理 · 查看报告
+        {t('深入推理 · 查看报告')}
         <Icon name="chevron" size={12} />
       </span>
       {question && <span className="transcript-report-question">{question}</span>}
+      {request.numericUnconfirmed && (
+        <span className="transcript-report-reason" role="status">
+          {t('答复与推理报告的数值是否一致，尚未确认。')}
+        </span>
+      )}
     </button>
+  );
+}
+
+function hiddenRequest(entry: MessageActionsProps['item']) {
+  return (
+    entry.role === 'user' &&
+    (entry.internal || entry.excerpt.startsWith('The user explicitly rejected candidate artifact'))
+  );
+}
+
+function TranscriptTool({
+  entry,
+  bursts,
+  props,
+}: {
+  entry: MessageActionsProps['item'];
+  bursts: ReturnType<typeof activityBursts>;
+  props: TranscriptMessagesProps;
+}) {
+  const parts = bursts.runs.get(entry.id);
+  const common = {
+    task: props.task,
+    hash: entry.artifactHash,
+    proposalHash: proposalForMessage(entry, props.page),
+  };
+  return (
+    <>
+      <ActivityNarration text={bursts.narration.get(entry.id)} />
+      {parts?.length ? (
+        <ActivityBurst parts={parts} {...common} />
+      ) : (
+        <PaperTurnResults
+          turnId={entry.turnId ?? ''}
+          fallback={
+            <ToolActivity
+              {...common}
+              group={props.messageActivities.get(entry.id)}
+              kind={entry.kind}
+              excerpt={
+                entry.internal || (entry.kind === 'tool' && !entry.truncated) ? '' : entry.excerpt
+              }
+            />
+          }
+        />
+      )}
+    </>
   );
 }
 
@@ -315,86 +244,165 @@ export function TranscriptMessages(props: TranscriptMessagesProps) {
     props.reasoning.select(origin.reportWorkUnitId, origin);
     props.openPanel('reasoning');
   };
-  const entries: TranscriptEntry[] = props.preview
-    ? [...props.page.messages, props.preview]
-    : props.page.messages;
-  return (
-    <>
-      {keyedTranscriptEntries(entries).map(({ entry, key }, index) => {
-        if ('id' in entry) {
-          if (
-            entry.role === 'user' &&
-            (entry.internal ||
-              entry.excerpt.startsWith('The user explicitly rejected candidate artifact'))
-          )
-            return null;
-          if (entry.kind === 'invalid') return null;
-          if (entry.role === 'assistant' && entry.kind === 'request_reasoning' && !entry.internal) {
-            return (
-              <ReasoningRequestActivity
-                key={key}
-                item={entry}
-                highlighted={locatedTranscriptMessage(entry, props.searchJump?.source)}
-                openOriginal={() => props.openPublic(entry.artifactHash)}
-                openUnit={(id) => {
-                  props.reasoning.select(id);
-                  props.openPanel('reasoning');
-                }}
-              />
-            );
-          }
-          if (entry.kind === 'tool' || entry.kind === 'recall' || entry.kind === 'cluster')
-            return (
-              <ToolActivity
-                key={entry.id}
-                task={props.task}
-                group={props.messageActivities.get(entry.id)}
-                hash={entry.artifactHash}
-                proposalHash={
-                  props.page.turns.find((turn) => turn.id === entry.turnId)?.responseArtifactHash ??
-                  props.page.view.operations.find((op) => op.id === entry.operationId)
-                    ?.artifactHash ??
-                  null
-                }
-                kind={entry.kind}
-                excerpt={entry.excerpt}
-                onOriginal={entry.internal ? undefined : () => props.openPublic(entry.artifactHash)}
-              />
-            );
-          if (entry.internal) return null;
-        }
-        const previous = entries[index - 1];
-        const previousQuestion =
-          previous &&
-          'id' in previous &&
-          previous.role === 'user' &&
-          !previous.internal &&
-          !previous.truncated
-            ? previous.excerpt
-            : index === 0 && props.page.messagePage.atStart
-              ? props.task.root.goal
-              : undefined;
+  const entries = props.page.messages;
+  const changes = useTranscriptChanges(props.task, entries, props.messageActivities);
+  const bursts = activityBursts(entries, props.messageActivities, usePaperTurnIds(), changes);
+  const failures = repeatedFailures(entries, props.searchJump?.source);
+  const rows = keyedTranscriptEntries(entries).map(({ entry, key }, index) => {
+    if ('id' in entry) {
+      if (bursts.inside.has(entry.id)) return null;
+      if (hiddenRequest(entry)) return null;
+      if (entry.kind === 'invalid') {
+        return (
+          <TranscriptFailure
+            key={key}
+            message={entry}
+            count={failures.get(entry.id)}
+            highlighted={locatedTranscriptMessage(entry, props.searchJump?.source)}
+          />
+        );
+      }
+      if (entry.role === 'assistant' && entry.kind === 'request_reasoning' && !entry.internal) {
+        return (
+          <ReasoningRequestActivity
+            key={key}
+            item={entry}
+            highlighted={locatedTranscriptMessage(entry, props.searchJump?.source)}
+            openOriginal={() => props.openPublic(entry.artifactHash)}
+            openUnit={(id) => {
+              props.reasoning.select(id);
+              props.openPanel('reasoning');
+            }}
+          />
+        );
+      }
+      if (
+        entry.role === 'assistant' &&
+        entry.kind === 'progress' &&
+        entry.excerpt === 'Continuing the provider session.' &&
+        !entry.reasoningSummary &&
+        !entry.reportRequest &&
+        !props.messageActivities.has(entry.id) &&
+        !locatedTranscriptMessage(entry, props.searchJump?.source)
+      )
+        return null;
+      if (
+        entry.role === 'assistant' &&
+        entry.kind === 'progress' &&
+        !entry.internal &&
+        entry.excerpt.startsWith('Native tool batch rejected:') &&
+        !locatedTranscriptMessage(entry, props.searchJump?.source)
+      )
         return (
           <Fragment key={key}>
-            {'id' in entry && entry.reportRequest && (
-              <ReportRequestBeforeAnswer
-                item={entry}
-                previousQuestion={previousQuestion}
-                openReport={returnToReport}
+            {entry.reasoningSummary && (
+              <SummaryDisclosure
+                text={entry.reasoningSummary}
+                operationId={entry.operationId}
+                truncated={entry.reasoningSummaryTruncated}
               />
             )}
-            <TranscriptMessage
-              key="message"
-              {...props}
-              entry={entry}
-              onReturnToReport={returnToReport}
+            <ToolActivity
+              task={props.task}
+              hash={entry.artifactHash}
+              proposalHash={null}
+              kind="progress"
+              excerpt={entry.excerpt}
             />
           </Fragment>
         );
-      })}
-      {props.page.messagePage.latest && !props.lastAssistantId && <TranscriptChanges {...props} />}
-    </>
+      if (entry.kind === 'tool' || entry.kind === 'recall' || entry.kind === 'cluster')
+        return <TranscriptTool key={key} entry={entry} bursts={bursts} props={props} />;
+      if (entry.internal) return null;
+    }
+    const previous = entries[index - 1];
+    const previousQuestion =
+      previous &&
+      'id' in previous &&
+      previous.role === 'user' &&
+      !previous.internal &&
+      !previous.truncated
+        ? previous.excerpt
+        : index === 0 && props.page.messagePage.atStart
+          ? props.task.root.goal
+          : undefined;
+    return (
+      <Fragment key={key}>
+        {'id' in entry && entry.reportRequest && (
+          <ReportRequestBeforeAnswer
+            item={entry}
+            previousQuestion={previousQuestion}
+            openReport={returnToReport}
+          />
+        )}
+        <TranscriptMessage
+          key="message"
+          {...props}
+          entry={entry}
+          onReturnToReport={returnToReport}
+        />
+      </Fragment>
+    );
+  });
+  const changeRows = new Map<string, ReactNode[]>();
+  for (const [key, sets] of changes ?? []) {
+    changeRows.set(
+      key,
+      sets.map((set) => <TranscriptChanges key={'change-' + set.rowId} {...props} set={set} />),
+    );
+  }
+  const history = presentReadSequences(entries, rows, bursts, changeRows);
+  return <TranscriptStream {...props} history={history} onReturnToReport={returnToReport} />;
+}
+
+function proposalForMessage(
+  entry: MessageActionsProps['item'],
+  page: TranscriptMessagesProps['page'],
+) {
+  return (
+    page.turns.find((turn) => turn.id === entry.turnId)?.responseArtifactHash ??
+    page.view.operations.find((op) => op.id === entry.operationId)?.artifactHash ??
+    null
   );
+}
+
+/** Only this component subscribes to deltas. The history elements are reused between
+ * paints, and the preview and its saved version stay siblings with the same key. */
+function TranscriptStream(
+  props: TranscriptMessagesProps & {
+    history: ReactNode[];
+    onReturnToReport: TranscriptMessageProps['onReturnToReport'];
+  },
+) {
+  const { page, task, live } = props;
+  const current = useAssistantAnswerPreview(
+    task,
+    page.messagePage.latest && !props.cancelled ? live?.run : null,
+    page.messages,
+  );
+  const preview = props.preview ?? current;
+  const rows = props.history.slice();
+  if (preview?.text || preview?.reasoningSummary) {
+    rows.push(
+      <Fragment key={transcriptEntryKey(preview)}>
+        <TranscriptMessage key="message" {...props} entry={preview} />
+      </Fragment>,
+    );
+  }
+  rows.push(
+    <Fragment key="reply-activity">
+      {preview?.rateLimitWait ? (
+        <RateLimitWait {...preview.rateLimitWait} />
+      ) : preview?.preparingTools ? (
+        <ToolPreparation count={preview.preparingTools} />
+      ) : preview?.reasoningSummary && !preview.text ? null : live ? (
+        <TranscriptReply {...live} streaming={!!preview?.text} />
+      ) : (
+        props.liveActivity
+      )}
+    </Fragment>,
+  );
+  return <>{rows}</>;
 }
 
 type TranscriptContentProps = {
@@ -426,10 +434,10 @@ type TranscriptContentProps = {
   pageError: UserWorkspaceController['pageError'];
   reasoning: UserWorkspaceController['reasoning'];
   openPanel: UserWorkspaceController['openPanel'];
-  review: UserWorkspaceController['review'];
   currentCandidate: UserWorkspaceController['currentCandidate'];
   openCandidate: UserWorkspaceController['openCandidate'];
   candidate: UserWorkspaceController['candidate'];
+  permission: UserWorkspaceController['permission'];
   pendingApproval: UserWorkspaceController['pendingApproval'];
   approvals: UserWorkspaceController['approvals'];
   decideApproval: UserWorkspaceController['decideApproval'];
@@ -450,7 +458,7 @@ export function TranscriptReply(
     | 'approvals'
     | 'reasoningOwnsWork'
     | 'reasoning'
-    | 'openPanel'
+    | 'messageActivities'
   > & { streaming: boolean },
 ) {
   const { page, task, run, cancelled } = props;
@@ -464,14 +472,22 @@ export function TranscriptReply(
     (turn) => turn.status === 'ADMITTED' || turn.status === 'DISPATCHED',
   );
   const awaitingModel = pendingTurns.length > 0;
+  const last = page.messages.at(-1);
+  const continuing =
+    last?.role === 'assistant' &&
+    !last.historical &&
+    (isRecoveryNotice(last) || last.kind === 'answer') &&
+    rootTurns.some((turn) => turn.id === last.turnId);
   const phase =
     run?.state === 'PAUSING'
       ? 'stopping'
       : task.runtime?.contextManagement?.active
         ? 'context'
-        : awaitingModel
-          ? 'waiting'
-          : 'working';
+        : continuing
+          ? 'continuing'
+          : awaitingModel
+            ? 'waiting'
+            : 'working';
   const showProgress =
     props.active &&
     !cancelled &&
@@ -482,7 +498,22 @@ export function TranscriptReply(
       !liveRun ||
       props.reasoning.current?.unit.sourceRunId !== liveRun.id ||
       !settlingDialogueCall(props.reasoning.current));
-  if (!showProgress || !page.messagePage.latest) return null;
+  if (!page.messagePage.latest || cancelled) return null;
+  if (
+    task.view.task.stopReason === 'EXECUTOR_ERROR' &&
+    !page.messages.some(
+      (m) =>
+        m.kind === 'invalid' &&
+        !isRecoveryNotice(m) &&
+        task.turns.some((t) => t.runId === run?.id && t.id === m.turnId),
+    )
+  )
+    return (
+      <p className="composer-feedback" role="status">
+        {t(stopReasons.EXECUTOR_ERROR!)}
+      </p>
+    );
+  if (!showProgress) return null;
   const turn = rootTurns.at(-1);
   if (
     phase === 'waiting' &&
@@ -499,11 +530,30 @@ export function TranscriptReply(
     )
   )
     return null;
-  const answering = props.streaming && (phase === 'waiting' || phase === 'working');
+  const answering =
+    props.streaming && (phase === 'waiting' || phase === 'working' || phase === 'continuing');
+  const recentTool = page.messages.findLast(
+    (message) =>
+      message.kind === 'tool' &&
+      rootTurns.some((item) => item.id === message.turnId) &&
+      props.messageActivities.has(message.id),
+  );
+  const group = recentTool ? props.messageActivities.get(recentTool.id) : undefined;
+  if (
+    !answering &&
+    phase === 'working' &&
+    recentTool === page.messages.at(-1) &&
+    group?.entries.some(
+      (entry) => entry.status === 'RUNNING' && entry.pendingState === 'DISPATCHED',
+    )
+  )
+    return null;
   return (
     <ReplyRunActivity
       phase={answering ? 'answering' : phase}
-      onOpen={() => props.openPanel('run')}
+      group={group}
+      note={recentTool && !recentTool.internal ? activityNote(recentTool.excerpt) : null}
+      task={task}
     />
   );
 }
@@ -572,34 +622,34 @@ export function CurrentReasoningStatus({
 }
 
 export function TranscriptContent(props: TranscriptContentProps) {
-  const { view, candidate, pendingApproval } = props;
+  const { view, pendingApproval } = props;
   const target = props.searchJump?.source;
   const atLocatedAnswer =
     props.searchJump?.reportWorkUnitId &&
     target?.kind === 'MESSAGE' &&
     !props.page.hasMore &&
     props.page.messages.at(-1)?.id === target.messageId;
-  const preview = useAssistantAnswerPreview(
-    props.task,
-    props.page.messagePage.latest && !props.cancelled ? props.run : null,
-    props.page.messages,
-  );
+  const goToPage = (cursor: Parameters<typeof props.setCursor>[0]) => {
+    props.followLatest.current = cursor === 'latest';
+    props.setSearchJump(null);
+    props.setMessageRead(null);
+    props.setCursor(cursor);
+    const viewport = props.scroll.current;
+    if (viewport) {
+      viewport.scrollTop = cursor === 'latest' ? viewport.scrollHeight : 0;
+      viewport.focus({ preventScroll: true });
+    }
+  };
   return (
     <div className="chat-column">
       {props.page.messagePage.hasEarlier && (
         <button
           type="button"
           className="load-earlier"
-          onClick={() => {
-            props.followLatest.current = false;
-            props.setSearchJump(null);
-            props.setMessageRead(null);
-            props.setCursor({ beforeSequence: props.page.messages[0]!.sequence });
-            if (props.scroll.current) props.scroll.current.scrollTop = 0;
-          }}
+          onClick={() => goToPage({ beforeSequence: props.page.messages[0]!.sequence })}
         >
-          上 20 条消息
-          <Icon name="chevron" size={12} />
+          <Icon name="arrow-up" size={14} />
+          {t('更早的消息')}
         </button>
       )}
       {props.page.messagePage.atStart && (
@@ -625,27 +675,29 @@ export function TranscriptContent(props: TranscriptContentProps) {
           />
         </article>
       )}
-      <TranscriptMessages {...props} preview={preview} />
-      <TranscriptReply {...props} streaming={!!preview} />
+      <TranscriptMessages {...props} live={props} />
       {props.pageError && (
         <p className="model-reason" role="alert">
           {props.pageError}
         </p>
       )}
       {(!props.page.messagePage.latest || props.searchJump) && (
-        <button
-          type="button"
-          className="load-latest"
-          onClick={() => {
-            props.followLatest.current = true;
-            props.setSearchJump(null);
-            props.setMessageRead(null);
-            props.setCursor('latest');
-            props.scroll.current?.focus({ preventScroll: true });
-          }}
-        >
-          {atLocatedAnswer ? '结束定位' : '回到最新消息'}
-        </button>
+        <div className="history-actions">
+          {props.page.hasMore && (
+            <button
+              type="button"
+              className="load-latest"
+              onClick={() => goToPage(props.page.nextSequence)}
+            >
+              {t('较新的消息')}
+              <Icon name="chevron" size={12} />
+            </button>
+          )}
+          <button type="button" className="load-latest" onClick={() => goToPage('latest')}>
+            <Icon name="arrow-down" size={14} />
+            {atLocatedAnswer ? t('结束定位') : t('回到最新消息')}
+          </button>
+        </div>
       )}
       <CoordinationStatus task={props.task} openArtifact={(hash) => void props.openPublic(hash)} />
       <AdvisoryDisclosure
@@ -657,54 +709,23 @@ export function TranscriptContent(props: TranscriptContentProps) {
         onArtifact={(hash) => void props.openPublic(hash)}
       />
       <CurrentReasoningStatus {...props} />
-      {props.review && props.currentCandidate && candidate && (
-        <section className="chat-review-decision" aria-label="候选结果决定">
-          <div>
-            <strong>当前候选等待你的决定</strong>
-            <small>
-              {props.review.workspaceReviewRequired
-                ? '请先在「文件与修改」中批准当前工作副本，再确认完成。'
-                : '审阅原件后，可确认完成或继续改进。'}
-            </small>
-          </div>
-          <button
-            type="button"
-            className="primary-button"
-            disabled={!props.review.canApprove}
-            onClick={props.review.onApprove}
-          >
-            确认完成此版本
-          </button>
-          <button
-            type="button"
-            className="text-button"
-            disabled={!props.review.canReject}
-            onClick={props.review.onReject}
-          >
-            继续改进
-          </button>
-          <button
-            type="button"
-            className="text-button"
-            onClick={props.openCandidate}
-            disabled={props.isPending(`candidate-artifact:${candidate.artifactHash}`)}
-          >
-            查看候选
-          </button>
-        </section>
+      {!pendingApproval && props.page.messagePage.latest && !props.searchJump && (
+        <WorkspaceAccessPrompt {...props} />
       )}
       {pendingApproval && (
         <ApprovalCard
+          key={pendingApproval.id}
           request={pendingApproval}
+          task={props.task}
           pending={props.approvals.view?.pendingCount ?? 1}
           busy={props.isPending('approval-' + pendingApproval.id)}
-          onDecision={(decision) => props.decideApproval(pendingApproval, decision)}
+          onDecision={(decision, reason) => props.decideApproval(pendingApproval, decision, reason)}
           onDetails={props.openResources}
         />
       )}
       {!pendingApproval && !!props.approvals.view?.pendingCount && (
         <button className="text-button" onClick={props.openResources}>
-          有 {props.approvals.view.pendingCount} 项操作等待批准
+          {t('有 {count} 项操作等待批准', { count: props.approvals.view.pendingCount })}
         </button>
       )}
     </div>
@@ -740,10 +761,10 @@ type TranscriptScrollProps = {
   pageError: UserWorkspaceController['pageError'];
   reasoning: UserWorkspaceController['reasoning'];
   openPanel: UserWorkspaceController['openPanel'];
-  review: UserWorkspaceController['review'];
   currentCandidate: UserWorkspaceController['currentCandidate'];
   openCandidate: UserWorkspaceController['openCandidate'];
   candidate: UserWorkspaceController['candidate'];
+  permission: UserWorkspaceController['permission'];
   pendingApproval: UserWorkspaceController['pendingApproval'];
   approvals: UserWorkspaceController['approvals'];
   decideApproval: UserWorkspaceController['decideApproval'];
@@ -760,14 +781,17 @@ export function TranscriptScroll(props: TranscriptScrollProps) {
     props.page.messagePage.latest && !props.searchJump,
   );
   return (
-    <div
-      className="chat-scroll"
-      ref={props.scroll}
-      role="region"
-      aria-label="主对话消息"
-      tabIndex={0}
-    >
-      <TranscriptContent {...props} />
-    </div>
+    <SummaryReaderHost key={props.view.task.id}>
+      <div
+        className="chat-scroll"
+        ref={props.scroll}
+        role="region"
+        aria-label={t('主对话消息')}
+        tabIndex={0}
+      >
+        <TranscriptContent {...props} />
+      </div>
+      <TranscriptOutline key={props.view.task.id} view={props.scroll} />
+    </SummaryReaderHost>
   );
 }

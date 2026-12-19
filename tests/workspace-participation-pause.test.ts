@@ -52,7 +52,7 @@ function activate(props: ReturnType<typeof fixture>) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('ordinary AUTO participation pause in the workspace', () => {
-  it('explains the missing answer in both surfaces and resumes this run only on activation', () => {
+  it('shows the historic pause in details and resumes only on activation', () => {
     const props = fixture();
     const resumeUserTask = vi.fn();
     vi.stubGlobal('window', { horae: { resumeUserTask } });
@@ -61,12 +61,11 @@ describe('ordinary AUTO participation pause in the workspace', () => {
       createElement(RunDetails, props as unknown as ComponentProps<typeof RunDetails>),
     );
     for (const surface of [html, details]) {
-      expect(surface).toContain('没有对应的讨论记录');
-      expect(surface).toContain('本轮已暂停，尚未发布答复');
+      expect(surface).not.toContain('本轮已暂停，尚未发布答复');
       expect(surface).not.toContain(reason);
     }
-    expect(html).toContain('role="status"');
-    expect(html).toContain('点击输入框右下角的箭头可恢复任务');
+    expect(details).toContain('旧版会话曾暂停');
+    expect(html).not.toContain('role="status"');
     expect(html).toContain('aria-label="恢复任务" title="恢复任务"');
     expect(resumeUserTask).not.toHaveBeenCalled();
     activate(props);
@@ -78,16 +77,16 @@ describe('ordinary AUTO participation pause in the workspace', () => {
     const props = fixture();
     props.message = '补充一句说明';
     props.submissionLabel = '保存为任务消息';
-    expect(composer(props)).toContain('点击输入框右下角的箭头可保存为任务消息');
+    expect(composer(props)).toContain('aria-label="保存为任务消息"');
     expect(composer(props)).not.toContain('恢复任务');
     activate(props);
     expect(props.submitMessage).toHaveBeenCalledExactlyOnceWith(identity);
   });
 
-  it('keeps the reason visible when the button is disabled and clears the notice after resume', () => {
+  it('honors the disabled state without surfacing a retired review gate', () => {
     const props = fixture();
     props.sendDisabled = true;
-    expect(composer(props)).toContain('本轮已暂停');
+    expect(composer(props)).not.toContain('本轮已暂停');
     expect(composer(props)).toContain('disabled=""');
     expect(composer(props)).not.toContain('点击输入框右下角的箭头');
     props.run.state = 'ACTIVE';

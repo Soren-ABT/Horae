@@ -4,7 +4,12 @@ import {
   type NetworkDependencies,
 } from '../packages/control/src/network-coordinator.js';
 import { NetOperationAuthority } from '../packages/kernel/src/net-operations.js';
-import { branchFixture } from './helpers/backend-branches.js';
+import { searchExaWeb } from '../packages/control/src/exa-web-search.js';
+import { searchPublicWeb } from '../packages/kernel/src/net-search.js';
+import { allowedWebSearch, WebSearchAuthority } from '../packages/kernel/src/web-search-state.js';
+import { executeReleasedWebSearch } from '../packages/kernel/src/web-search-runner.js';
+import type { KernelClient } from '../packages/kernel/src/index.js';
+import { branchFixture, proposal } from './helpers/backend-branches.js';
 
 const fixtures: ReturnType<typeof branchFixture>[] = [];
 afterEach(() => {
@@ -50,6 +55,155 @@ function deferred<T>() {
   return { promise, resolve };
 }
 const response = () => new Response('offline body', { headers: { 'content-type': 'text/plain' } });
+
+describe('search connections', () => {
+  it('releases and records credential-free Exa search for non-DeepSeek models', async () => {
+    const f = branchFixture();
+    fixtures.push(f);
+    const opened = f.engine.userCreate('offline-exa', f.input, false, true);
+    expect(opened.task.allowedCapabilities).toContain('net.search');
+    expect(opened.task.allowedCapabilities).not.toContain('net.fetch');
+    expect(allowedWebSearch(f.store, opened.task)).toMatchObject({
+      provider: 'exa',
+      credentialRef: null,
+    });
+    const authorized = f.engine.userEnableNetwork({
+      taskId: opened.task.id,
+      expectedRevision: opened.task.revision,
+      domains: ['public.example.test'],
+    });
+    expect(authorized.grant).toMatchObject({
+      domains: ['public.example.test'],
+      searchHost: 'mcp.exa.ai',
+    });
+    expect(allowedWebSearch(f.store, f.engine.view(opened.task.id).task)?.provider).toBe('exa');
+    const taskId = opened.task.id;
+    const query = 'public release notes';
+    f.start(taskId);
+    f.settle(f.issue(taskId), {
+      ...proposal('tool', 'Find the upstream release notes.'),
+      tool: { name: 'net.search', arguments: { query, limit: 1 } },
+    });
+    const issued = f.release(taskId);
+    const descriptor = issued.descriptor;
+    if (!descriptor || !('webSearch' in descriptor)) throw new Error('Expected a search release');
+    const authority = new WebSearchAuthority(f.store, f.owner, (id) => f.engine.view(id).task);
+    const client = {
+      request(method: string, raw: unknown) {
+        if (method === 'network.searchLease') return Promise.resolve(authority.lease(raw));
+        if (method === 'user.toolResult') return Promise.resolve(f.engine.userToolResult(raw));
+        throw new Error('Unexpected worker method ' + method);
+      },
+      putArtifact: async (value: string) => f.artifacts.put(value),
+    } as unknown as KernelClient;
+    await executeReleasedWebSearch(client, issued, descriptor, {
+      webSearch: {
+        credential: async () => {
+          throw new Error('Public search used a credential');
+        },
+        searchExa: async (input) => ({
+          provider: 'exa',
+          query: input.query,
+          fetchedAt: new Date().toISOString(),
+          results: [
+            { title: 'Official release', url: 'https://example.org/releases', snippet: '' },
+          ],
+          truncated: false,
+        }),
+      },
+    });
+    expect(f.current(taskId).toolRequests).toMatchObject([
+      { state: 'SUCCEEDED', call: { name: 'net.search', arguments: { query } } },
+    ]);
+  });
+
+  it('uses the stored official DeepSeek connection and sends only the bounded query', async () => {
+    const f = branchFixture();
+    fixtures.push(f);
+    const saved = f.store.getRecord('connection', 'model');
+    f.store.putRecord('connection', 'model', { ...saved, baseUrl: 'https://api.deepseek.com/v1' });
+    const { task } = f.engine.userCreate('offline-deepseek', f.input, false, 'deepseek');
+    expect(allowedWebSearch(f.store, task)).toMatchObject({
+      provider: 'deepseek',
+      profileRevision: 1,
+    });
+    const fetcher: typeof fetch = async (url, init) => {
+      expect(String(url)).toBe('https://api.deepseek.com/v1/tools/search');
+      expect(new Headers(init?.headers).get('authorization')).toBe('Bearer local-test-credential');
+      expect(init?.redirect).toBe('error');
+      expect(JSON.parse(String(init?.body))).toEqual({
+        query: '研究动态',
+        count: 2,
+        need_content: false,
+      });
+      return Response.json({
+        results: [{ title: '研究动态', url: 'https://example.org/', snippet: '摘要' }],
+      });
+    };
+    await expect(
+      searchPublicWeb({ query: '研究动态', limit: 2 }, 'local-test-credential', {
+        provider: 'deepseek',
+        fetch: fetcher,
+      }),
+    ).resolves.toMatchObject({
+      provider: 'deepseek',
+      results: [{ url: 'https://example.org/', snippet: '摘要' }],
+    });
+  });
+
+  it('calls the public MCP without a credential and projects returned sources', async () => {
+    const methods: string[] = [];
+    const fetcher: typeof fetch = async (url, init) => {
+      expect(String(url)).toBe('https://mcp.exa.ai/mcp?tools=web_search_exa');
+      expect(new Headers(init?.headers).has('authorization')).toBe(false);
+      const request = JSON.parse(String(init?.body));
+      methods.push(request.method);
+      if (request.method === 'notifications/initialized')
+        return new Response(null, { status: 202 });
+      const result =
+        request.method === 'initialize'
+          ? {
+              protocolVersion: '2025-11-25',
+              capabilities: { tools: {} },
+              serverInfo: { name: 'offline', version: '1' },
+            }
+          : {
+              content: [{ type: 'text', text: 'Fixture' }],
+              structuredContent: {
+                results: [
+                  {
+                    title: 'Search result',
+                    url: 'https://example.org/paper',
+                    highlights: ['Public excerpt'],
+                  },
+                  { title: 'Invalid result', url: 'file:///local.txt' },
+                ],
+              },
+            };
+      if (request.method === 'tools/call') {
+        expect(request.params).toEqual({
+          name: 'web_search_exa',
+          arguments: { query: 'the latest research', numResults: 2 },
+        });
+      }
+      return Response.json({ jsonrpc: '2.0', id: request.id, result });
+    };
+    await expect(
+      searchExaWeb({ query: 'the latest research', limit: 2 }, undefined, fetcher),
+    ).resolves.toMatchObject({
+      provider: 'exa',
+      results: [{ url: 'https://example.org/paper', snippet: 'Public excerpt' }],
+    });
+    expect(methods).toEqual(['initialize', 'notifications/initialized', 'tools/call']);
+    await expect(
+      searchExaWeb(
+        { query: 'rate limit fixture' },
+        undefined,
+        async () => new Response(null, { status: 429 }),
+      ),
+    ).rejects.toMatchObject({ code: 'NET_SEARCH_RATE_LIMIT' });
+  });
+});
 
 describe('supervised external network work', () => {
   it('joins concurrent callers and replays the receipt without another HTTP request', async () => {

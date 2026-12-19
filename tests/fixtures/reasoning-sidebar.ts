@@ -204,7 +204,6 @@ export function reasoningSidebarFixture(state: SidebarFixtureState): UserReasoni
       pause: state === 'active',
       resume: false,
       cancel: !returned,
-      check: false,
       handoff: false,
       adopt: false,
     },

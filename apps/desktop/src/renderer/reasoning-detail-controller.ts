@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { useEffect, useRef, useState } from 'react';
 import type { UserReasoningView } from '../../../../packages/contracts/src/reasoning-assist.js';
 import { ReasoningReportInputSchema } from '../../../../packages/contracts/src/reasoning-assist.js';
@@ -20,9 +21,6 @@ export function useReasoningDetails({ data, busy, onMutate, onArtifact }: Reason
   const { unit, allowedActions } = data;
   const isAuto = unit.origin === 'AUTO';
   const [reason, setReason] = useState('');
-  const [status, setStatus] = useState<'PASS' | 'FAIL' | 'INCONCLUSIVE' | 'HARNESS_ERROR'>(
-    'INCONCLUSIVE',
-  );
   const [decision, setDecision] = useState<'INCLUDE' | 'RETAIN' | 'REJECT' | 'DEFER'>('DEFER');
   const [read, setRead] = useState<{
     epoch: number;
@@ -73,20 +71,23 @@ export function useReasoningDetails({ data, busy, onMutate, onArtifact }: Reason
     setReading(true);
     setReadError('');
     try {
-      const next = await readReasoningCandidate(unit.candidate, unit.epoch, (hash) =>
-        window.horae.getArtifact(hash),
+      const next = await readReasoningCandidate(
+        unit.candidate,
+        unit.epoch,
+        (hash) => window.horae.getArtifact(hash),
+        unit.singlePass,
       );
       if (!previewScope.current.current(token)) return;
       setRead(next);
     } catch (e) {
       if (previewScope.current.current(token))
-        setReadError(e instanceof Error ? e.message : '推理原件读取失败。');
+        setReadError(e instanceof Error ? e.message : t('推理原件读取失败。'));
     } finally {
       if (previewScope.current.current(token)) setReading(false);
     }
   };
   const currentHandoffs = data.handoffs.filter((item) => item.freshness === 'CURRENT');
-  const commands = createReasoningDetailCommands(data, status, decision, reason, onMutate);
+  const commands = createReasoningDetailCommands(data, decision, reason, onMutate);
   return {
     ...answerState,
     ...commands,
@@ -102,8 +103,6 @@ export function useReasoningDetails({ data, busy, onMutate, onArtifact }: Reason
     complete,
     read,
     isAuto,
-    status,
-    setStatus,
     reason,
     setReason,
     data,

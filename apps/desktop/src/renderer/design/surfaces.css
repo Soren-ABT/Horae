@@ -1,0 +1,191 @@
+/* Superellipses meet straight edges smoothly. Keep Prism's faceted shapes,
+   selection circles and switches intact. Plain border radii are the fallback. */
+@supports (corner-shape: superellipse(1.65)) {
+  :root:not([data-appearance='prism'])
+    :where(
+      .chat-composer,
+      .side-chat-composer,
+      .chat-message.from-user,
+      .side-chat-entry.from-user,
+      .code-block,
+      .approval-card,
+      .question-card,
+      .composer-popover,
+      .workspace-tab-picker,
+      .search-palette,
+      .rail-more > div,
+      [role='dialog'],
+      [role='menu'],
+      dialog,
+      .hp-dialog
+    ) {
+    corner-shape: var(--curve-sheet);
+  }
+  :root:not([data-appearance='prism'])
+    :where(
+      .app-rail > button,
+      .rail-more > summary,
+      .conversation-row,
+      .project-row,
+      .settings-navigation button,
+      .library-sidebar-row,
+      .sidebar-action,
+      .side-tool,
+      .side-address,
+      .side-tool-search,
+      .library-search,
+      .library-document,
+      .flow-head,
+      .live-activity-trigger,
+      .dock-tab,
+      .question-option,
+      .text-button,
+      .primary-button,
+      .hp-button,
+      .icon-button,
+      .message-expand,
+      [role='menuitem'],
+      [role='menuitemcheckbox'],
+      [role='menuitemradio'],
+      [role='option'],
+      .composer-popover button,
+      .scheduled-button,
+      .scheduled-card
+    ) {
+    corner-shape: var(--curve-control);
+  }
+}
+.chat-composer-dock .chat-composer {
+  border-radius: var(--radius-composer);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 4%);
+}
+.chat-composer-dock .chat-composer:focus-within {
+  border-color: color-mix(in srgb, var(--text-secondary) 38%, var(--line));
+}
+.dock-panel-body > .activity-stream {
+  border-top: 0;
+  padding: 0 0 var(--space-5);
+  border-bottom: 1px solid var(--line);
+}
+.dock-panel-body .activity-stream-head h3,
+.dock-panel-body .run-details-head h3 {
+  color: var(--text);
+  font-size: var(--text-lg);
+  font-weight: 600;
+  margin: 0;
+}
+.dock-panel-body .activity-stream-head span,
+.dock-panel-body .run-details-head .text-button,
+.run-state-line span {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.run-details-head,
+.run-state-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.run-state-line strong {
+  font-weight: 500;
+}
+.dock-panel-body .run-details {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: var(--space-5);
+  margin-bottom: var(--space-4);
+  gap: var(--space-2);
+  overflow-wrap: anywhere;
+  font-size: var(--text-base);
+}
+.dock-panel-body .run-details > label {
+  margin-top: var(--space-2);
+  font-size: inherit;
+}
+.dock-panel-body .run-details :is(input, select) {
+  border-color: var(--line-strong);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  background: var(--surface);
+}
+.dock-panel-body .run-details > details,
+.dock-panel-body .run-details .form-note,
+.dock-panel-body
+  :is(.project-facts, .project-identity, .plan-facts, .working-copy-history, .compact-facts dt) {
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+.dock-panel-body > details.panel-section {
+  padding: 0;
+  margin: 0;
+}
+.dock-panel-body > details.panel-section[open] {
+  padding-bottom: var(--space-4);
+  overflow-wrap: anywhere;
+}
+.dock-panel-body > details.panel-section > summary {
+  padding-block: 13px;
+  color: var(--text);
+  font-size: var(--text-base);
+  font-weight: 500;
+}
+.dock-panel-body > details.panel-section > summary:hover,
+.run-details summary:hover,
+.run-details-head button.text-button:hover {
+  color: var(--accent-strong);
+}
+.chat-column .approval-card,
+.dock-panel-body .approval-card {
+  color: var(--text);
+  background: var(--surface);
+  border-color: var(--line-strong);
+  border-radius: var(--radius-sheet);
+  padding: 16px clamp(14px, 3%, 24px);
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.approval-card .approval-card-heading strong {
+  font-size: var(--chat-text-size);
+  font-weight: 600;
+}
+.approval-card .approval-card-heading small,
+.approval-card > small {
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+.approval-card pre {
+  white-space: pre-wrap;
+  overflow: auto;
+  color: var(--text);
+  background: var(--surface-soft);
+  border-radius: var(--radius-md);
+  font: var(--chat-code-size)/1.55 var(--font-mono);
+  padding: 12px 14px;
+}
+.approval-card footer {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding-top: 6px;
+}
+.approval-card .approval-feedback textarea {
+  color: var(--text);
+  background: var(--surface-soft);
+  border-color: var(--line);
+}
+.dock-panel-body .question-card .question-option {
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+  border-radius: var(--radius-md);
+  border-color: var(--line);
+}
+.dock-panel-body .question-card .question-option:hover {
+  background: var(--surface-soft);
+}
+.dock-panel-body .question-card .question-option[aria-pressed='true'] {
+  border-color: var(--accent-strong);
+  background: var(--accent-soft);
+}

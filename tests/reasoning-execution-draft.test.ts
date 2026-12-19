@@ -1,4 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { ResourceReasoningEditor } from '../apps/desktop/src/renderer/resource-reasoning-editor.js';
+import type { TaskResourceSnapshot } from '../packages/contracts/src/model-resources.js';
 import type { z } from 'zod';
 import type { CollaborationModelInputSchema } from '../packages/contracts/src/collaboration.js';
 import {
@@ -9,6 +13,8 @@ import {
   readPendingReasoning,
   savePendingReasoning,
   reasoningRequestHash,
+  workspaceReasoningExecution,
+  completedReasoningSelection,
   type ReasoningExecutionDraft,
 } from '../apps/desktop/src/renderer/reasoning-draft.js';
 
@@ -73,7 +79,113 @@ const storage = () => {
   };
 };
 describe('explicit local reasoning execution selection', () => {
-  it('keeps partially selected roles across reload without replacing the missing critic with a default', () => {
+  it('previews both models, warns for matching model names and changes the call estimate for one solver', () => {
+    const render = (models: string[], single = false) => {
+      const snapshot = {
+        pools: [
+          {
+            role: 'REASONING',
+            strategy: 'FIXED',
+            defaultModelEntryId: 'entry-0',
+            members: models.map((model, i) => ({
+              modelEntryId: 'entry-' + i,
+              label: 'Endpoint ' + i,
+              slot: { modelBinding: { model } },
+            })),
+          },
+        ],
+      } as TaskResourceSnapshot;
+      return renderToStaticMarkup(
+        createElement(ResourceReasoningEditor, {
+          snapshot,
+          selection: {
+            ...readReasoningDraft('task', 8, storage).value,
+            ...(single ? { poolExecution: { kind: 'SINGLE' as const } } : {}),
+          },
+          disabled: false,
+          onChange: () => {},
+          rounds: 3,
+        }),
+      );
+    };
+    const pair = render(['Alpha', 'alpha', 'Beta']);
+    expect(pair).toContain('自动 · Alpha');
+    expect(pair).toContain('自动 · Beta');
+    expect(pair).toContain('最多 3 轮');
+    expect(pair).toContain('至少预留 6 次调用');
+    expect(pair).not.toContain('使用同一模型');
+    expect(render(['Alpha', 'alpha'])).toContain('使用同一模型');
+    const single = render(['Alpha'], true);
+    expect(single).toContain('至少预留 2 次调用');
+    expect(single).not.toContain('助手 B 的模型');
+  });
+  it('keeps two seats by default and sends a frozen, bounded single solver only on request', () => {
+    const local = storage();
+    const selection = readReasoningDraft('task', 8, () => local).value;
+    expect(workspaceReasoningExecution(selection, 6, 32)).toEqual({
+      maxCalls: 32,
+      execution: { kind: 'BILATERAL_DIALOGUE', maxDiscussionRounds: 6 },
+    });
+    const chosen = {
+      ...selection,
+      enabled: true,
+      poolExecution: { kind: 'SINGLE' as const },
+      modelEntryId: 'solver',
+    };
+    expect(saveReasoningDraft('task', chosen, () => local)).toBe('');
+    const single = workspaceReasoningExecution(
+      readReasoningDraft('task', 8, () => local).value,
+      6,
+      40,
+    );
+    expect(single).toEqual({
+      execution: { kind: 'SINGLE', returnToConsumer: true },
+      maxCalls: 1,
+      modelEntryId: 'solver',
+    });
+    const pending = {
+      ...single,
+      taskId: 'task',
+      workUnitId: 'unit',
+      expectedRevision: 2,
+      expectedRunId: null,
+      expectedOwnerEpoch: 1,
+      question: 'Which premise?',
+      target: selection.target,
+      runPolicy: { maxSteps: 2 },
+    };
+    expect(savePendingReasoning(pending, () => local)).toBe('');
+    expect(readPendingReasoning('task', () => local).value).toEqual(pending);
+    expect(completedReasoningSelection(pending, 8)).toMatchObject({
+      enabled: false,
+      poolExecution: { kind: 'SINGLE' },
+      modelEntryId: 'solver',
+    });
+    expect(
+      workspaceReasoningExecution(
+        {
+          ...selection,
+          poolExecution: {
+            kind: 'BILATERAL_DIALOGUE',
+            purpose: 'EXPLORE',
+            aModelEntryId: 'alpha',
+            bModelEntryId: 'beta',
+          },
+        },
+        2,
+        12,
+      ),
+    ).toEqual({
+      maxCalls: 12,
+      execution: {
+        kind: 'BILATERAL_DIALOGUE',
+        maxDiscussionRounds: 2,
+        a: { modelEntryId: 'alpha' },
+        b: { modelEntryId: 'beta' },
+      },
+    });
+  });
+  it('restores the saved solver from an incomplete legacy draft', () => {
     const local = storage(),
       draft = {
         enabled: true,
@@ -84,29 +196,19 @@ describe('explicit local reasoning execution selection', () => {
       };
     expect(saveReasoningDraft('task', draft, () => local)).toBe('');
     const loaded = readReasoningDraft('task', 1, () => local).value;
-    expect(loaded.execution).toEqual(draft.execution);
-    expect(resolveReasoningExecution(loaded.execution)).toBeNull();
-    expect(reasoningMinimumCalls(loaded.execution)).toBe(5);
+    expect(loaded.execution).toEqual({ kind: 'SINGLE', model: solver });
+    expect(resolveReasoningExecution(loaded.execution)).toEqual({ kind: 'SINGLE', model: solver });
+    expect(reasoningMinimumCalls(loaded.execution)).toBe(1);
   });
-  it('derives the bounded stage plan from the selected models without a second confirmation or duplicate goal', () => {
-    const execution = resolveReasoningExecution(review)!;
-    expect(execution).toMatchObject({
-      kind: 'SEQUENTIAL_REVIEW',
-      solver,
-      critic,
-      synthesis,
-      rounds: 2,
-    });
-    if (execution.kind !== 'SEQUENTIAL_REVIEW') throw new Error('Missing explicit review plan');
-    expect(execution.reason).toContain('显式选择 2 轮');
-    expect(execution.reason).toContain('critic@v1');
-    expect(execution).not.toHaveProperty('confirmed');
-    expect(reasoningMinimumCalls({ ...review, rounds: 4 })).toBe(9);
-    expect(resolveReasoningExecution({ ...review, synthesis: { reuse: 'SOLVER' } })).toMatchObject({
-      synthesis: { reuse: 'SOLVER' },
+  it('uses the same single solver for every legacy round count and synthesis choice', () => {
+    expect(resolveReasoningExecution(review)).toEqual({ kind: 'SINGLE', model: solver });
+    expect(reasoningMinimumCalls({ ...review, rounds: 4 })).toBe(1);
+    expect(resolveReasoningExecution({ ...review, synthesis: { reuse: 'SOLVER' } })).toEqual({
+      kind: 'SINGLE',
+      model: solver,
     });
   });
-  it('freezes all prices, connections and rounds in the original pending identity despite later draft edits', async () => {
+  it('binds the pending identity to the selected solver and ignores retired reviewer edits', async () => {
     const local = storage(),
       execution = resolveReasoningExecution(review)!;
     const pending = {
@@ -135,7 +237,7 @@ describe('explicit local reasoning execution selection', () => {
       ...review,
       critic: { ...critic, connectionRevision: 2 },
     })!;
-    expect(await reasoningRequestHash({ ...pending, execution: changed })).not.toBe(
+    expect(await reasoningRequestHash({ ...pending, execution: changed })).toBe(
       await reasoningRequestHash(pending),
     );
   });

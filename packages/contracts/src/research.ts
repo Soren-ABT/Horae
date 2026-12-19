@@ -90,14 +90,9 @@ export const ResearchSourceSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 export type ResearchSource = z.infer<typeof ResearchSourceSchema>;
-export const ResearchAnalysisSchema = z.strictObject({
+const Analysis = z.strictObject({
   id: Id,
-  kind: z.literal('paired-metrics-v1'),
   dataSourceId: Id,
-  protocol: z.strictObject({
-    metric: z.literal('MEAN_PAIRED_DIFFERENCE'),
-    missing: z.literal('REJECT'),
-  }),
   reported: z.strictObject({
     n: z.number().int().min(1).max(1024),
     baselineMean: z.number().finite(),
@@ -105,7 +100,40 @@ export const ResearchAnalysisSchema = z.strictObject({
     meanDifference: z.number().finite(),
   }),
 });
+export const AccuracyAggregation = z.enum(['EQUAL_GROUP_ACCURACY', 'POOLED_ACCURACY']);
+export const ResearchAnalysisSchema = z.discriminatedUnion('kind', [
+  Analysis.extend({
+    kind: z.literal('paired-metrics-v1'),
+    protocol: z.strictObject({
+      metric: z.literal('MEAN_PAIRED_DIFFERENCE'),
+      missing: z.literal('REJECT'),
+    }),
+  }),
+  Analysis.extend({
+    kind: z.literal('grouped-accuracy-v1'),
+    protocol: z.strictObject({
+      metric: AccuracyAggregation,
+      missing: z.literal('REJECT'),
+    }),
+  }),
+]);
 export type ResearchAnalysis = z.infer<typeof ResearchAnalysisSchema>;
+/** These are the submitter's labels. Matching strings cannot verify study design. */
+const Condition = z.string().trim().min(1).max(256).optional();
+export const ResearchConditionsSchema = z.strictObject({
+  dataset: Condition,
+  split: Condition,
+  metric: Condition,
+  aggregation: Condition,
+  unit: Condition,
+  budget: Condition,
+});
+export const ResearchComparisonSchema = z.strictObject({
+  baseline: ResearchConditionsSchema,
+  candidate: ResearchConditionsSchema,
+  direction: z.enum(['HIGHER', 'LOWER', 'TIED']).optional(),
+});
+export type ResearchCondition = keyof z.infer<typeof ResearchConditionsSchema>;
 export const ResearchDraftSchema = z
   .strictObject({
     title: z.string().trim().min(1).max(256),
@@ -117,6 +145,8 @@ export const ResearchDraftSchema = z
           text: Text,
           type: z.enum(['LITERATURE', 'HYPOTHESIS', 'DATA_OBSERVATION', 'DERIVATION']),
           scope: z.string().trim().min(1).max(4096),
+          comparison: ResearchComparisonSchema.optional(),
+          qualifiedConclusion: z.string().trim().min(1).max(2048).optional(),
           assumptions: z.array(z.string().trim().min(1).max(2048)).max(16),
           dependsOn: z.array(Id).max(RESEARCH_LIMITS.claims),
           required: z.boolean(),
@@ -291,11 +321,19 @@ export const CheckUserResearchInputSchema = z.strictObject({
   expectedPolicyRevision: Revision,
   dossier: ResearchDossierRefSchema,
 });
+export const ResearchSectionSchema = z.enum([
+  'summary',
+  'claims',
+  'sources',
+  'analyses',
+  'links',
+  'unresolved',
+  'checks',
+  'assessments',
+]);
 export const ReadUserResearchInputSchema = z.strictObject({
   taskId: Id,
-  section: z
-    .enum(['summary', 'claims', 'sources', 'analyses', 'links', 'unresolved', 'checks'])
-    .default('summary'),
+  section: ResearchSectionSchema.default('summary'),
   offset: Count.default(0),
   limit: z.number().int().min(1).max(RESEARCH_LIMITS.readItems).default(8),
 });
@@ -364,6 +402,26 @@ export interface ResearchDossier extends ResearchDossierRef, ResearchVersions {
   candidateAssociation: { turnId: string; artifactHash: string } | null;
   createdAt: string;
 }
+const AccuracyValues = z.strictObject({
+  baselineMean: z.number().finite().min(0).max(100),
+  candidateMean: z.number().finite().min(0).max(100),
+  meanDifference: z.number().finite().min(-100).max(100),
+});
+export const ResearchRecomputationSchema = z.strictObject({
+  n: z.number().int().min(1).max(1024),
+  baselineMean: z.number().finite(),
+  candidateMean: z.number().finite(),
+  meanDifference: z.number().finite(),
+  grouped: z
+    .strictObject({
+      metric: AccuracyAggregation,
+      samples: Count.min(1),
+      equalGroup: AccuracyValues,
+      pooled: AccuracyValues,
+      directionChanges: z.boolean(),
+    })
+    .optional(),
+});
 export interface ResearchVerification {
   status: z.infer<typeof CheckStatusSchema>;
   reason: string;
@@ -378,7 +436,7 @@ export interface ResearchVerification {
     text?: string;
     pdf?: z.infer<typeof ResearchPdfObservationSchema>;
   };
-  recomputed?: { n: number; baselineMean: number; candidateMean: number; meanDifference: number };
+  recomputed?: z.infer<typeof ResearchRecomputationSchema>;
 }
 /** One resolver per check/revalidation: source and data verification share a bounded read cache. */
 export interface ResearchCheckResolver {
@@ -391,7 +449,10 @@ export interface ResearchCheckItem extends Omit<ResearchVerification, 'observed'
   targetKind: 'SOURCE' | 'ANALYSIS' | 'CLAIM' | 'OBLIGATION';
   targetId: string;
   coverage:
-    'SOURCE_BYTES_AND_REGISTRATION' | 'COMPUTATION_CONSISTENCY' | 'REQUIRED_EVIDENCE_PRESENT';
+    | 'SOURCE_BYTES_AND_REGISTRATION'
+    | 'COMPUTATION_CONSISTENCY'
+    | 'REQUIRED_EVIDENCE_PRESENT'
+    | 'DECLARED_DIRECTION';
   observed?: Omit<NonNullable<ResearchVerification['observed']>, 'text'>;
 }
 export interface ResearchCheck extends ResearchVersions {
@@ -421,11 +482,41 @@ export interface ResearchDeliveryReceipt extends ResearchVersions {
   acknowledgedHypothesisIds: string[];
   assurance: 'human-reviewed-delivery-with-limited-check-coverage';
 }
+export const ClaimReviewSummarySchema = z.strictObject({
+  total: Count.max(RESEARCH_LIMITS.claims),
+  checked: z.boolean(),
+  conflicts: Count.max(RESEARCH_LIMITS.claims),
+  limited: Count.max(RESEARCH_LIMITS.claims),
+  unassessed: Count.max(RESEARCH_LIMITS.claims),
+  pendingIds: z.array(Id).max(8),
+});
+export type ClaimReviewSummary = z.infer<typeof ClaimReviewSummarySchema>;
+/** Derived from one exact dossier and its bounded receipts, never accepted from a draft. */
+export interface ResearchClaimAssessment {
+  claimId: string;
+  revision: number;
+  dossierSubmittedBy: ResearchProvenance['kind'];
+  status: 'HYPOTHESIS' | 'UNASSESSED' | 'CONFLICT' | 'LIMITED' | 'DECLARED_SUPPORT';
+  declared: { supports: number; contradicts: number; limits: number };
+  program: {
+    evidence: 'NOT_CHECKED' | 'INCOMPLETE' | 'PASSED_SCOPE';
+    comparability: 'NOT_SUPPLIED' | 'LABELS_MATCH' | 'DIFFERENT' | 'UNKNOWN';
+    differences: ResearchCondition[];
+    missing: ResearchCondition[];
+    direction: 'NOT_CHECKED' | 'MATCH' | 'MISMATCH';
+    aggregationReversal: boolean;
+    dependencyLimited: boolean;
+  };
+  semanticEntailment: 'NOT_CHECKED';
+  qualifiedConclusion?: string;
+}
 export interface UserResearchView {
   policy: ResearchPolicy | null;
   dossier: ResearchDossier | null;
   draft: ResearchDraft | null;
   check: ResearchCheck | null;
+  claimReview?: ClaimReviewSummary;
+  assessments?: ResearchClaimAssessment[];
   /** Final review independently revalidates every evidence dependency. */
   deliveryCandidate: { turnId: string; artifactHash: string } | null;
   freshness: 'NONE' | 'CURRENT' | 'STALE' | 'UNAVAILABLE';

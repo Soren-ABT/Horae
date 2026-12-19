@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { useState } from 'react';
 import type { UserTaskView } from '../../../../packages/contracts/src/user-task.js';
 import type {
@@ -9,45 +10,27 @@ import type {
   ModelResourceCatalog,
   TaskResourceSnapshot,
 } from '../../../../packages/contracts/src/model-resources.js';
-import { collaborationPhaseLabels, modes } from './presentation.js';
+import { modes } from './presentation.js';
 
-export function ResourceReviewStatus({
-  task,
-  onArtifact,
-}: {
-  task: UserTaskView;
-  onArtifact: (hash: string) => void;
-}) {
-  const plan = task.collaboration;
-  if (!plan) return null;
-  return (
-    <section className="task-collaboration" aria-label="额外审阅">
-      <div className="collaboration-status">
-        <strong>额外审阅 · {collaborationPhaseLabels[plan.state.phase]}</strong>
-        <p>
-          {plan.primary.modelBinding.model} → {plan.reviewer.modelBinding.model}
-        </p>
-        {plan.primary.modelBinding.model === plan.reviewer.modelBinding.model && (
-          <small>同模型复核</small>
-        )}
-      </div>
-      <details>
-        <summary>执行 → 审阅 → 修订</summary>
-        <div className="collaboration-history">
-          {plan.recentStages.map((stage) => (
-            <button
-              type="button"
-              key={stage.id}
-              onClick={() => onArtifact(stage.stageArtifactHash)}
-            >
-              <span>{collaborationPhaseLabels[stage.phase]}</span>
-              <small>第 {stage.round} 轮 · 原件 ↗</small>
-            </button>
-          ))}
-        </div>
-      </details>
-    </section>
-  );
+export function requestModeSwitch(
+  task: UserTaskView,
+  target: 'SINGLE' | 'ULTRA',
+  modelEntryId: string,
+) {
+  return window.horae.controlTaskArchitecture({
+    commandId: crypto.randomUUID(),
+    runtime: {
+      taskId: task.view.task.id,
+      architecture: task.runtime!.binding.architecture,
+      implementationVersion: task.runtime!.binding.implementationVersion,
+      generation: task.runtime!.binding.generation,
+    },
+    expectedTaskRevision: task.view.task.revision,
+    expectedBindingRevision: task.runtime!.binding.revision,
+    action: 'switch_architecture',
+    target,
+    modelEntryId,
+  });
 }
 
 export function ResourceTaskHandoff({
@@ -82,53 +65,28 @@ export function ResourceTaskHandoff({
       (snapshot.preferences.strategy === 'ULTRA' ? 'COMMANDER' : snapshot.preferences.executorPool),
   );
   return (
-    <section className="task-handoff" aria-label="任务模型交接">
+    <section className="task-handoff" aria-label={t('任务模型交接')}>
       {task.runtime && (
-        <div className="handoff-body" aria-label="切换执行方式">
+        <div className="handoff-body" aria-label={t('切换执行方式')}>
           <strong>
-            当前：{task.runtime.binding.architecture === 'ULTRA' ? 'Ultra' : '单执行者'}
+            {t('当前：{mode}', {
+              mode: task.runtime.binding.architecture === 'ULTRA' ? 'Ultra' : t('单执行者'),
+            })}
           </strong>
           {switching ? (
             <>
-              <p role="status">
-                {transition.state === 'BLOCKED'
-                  ? '等待处理未确认的调用或模型状态'
-                  : '正在等待当前动作完成'}
-                ，随后切换为 {transition.target === 'ULTRA' ? 'Ultra' : '单执行者'}。
-              </p>
-              <button
-                type="button"
-                disabled={!!busy}
-                onClick={() =>
-                  void perform('cancel-architecture-switch', () =>
-                    window.horae.controlTaskArchitecture({
-                      commandId: crypto.randomUUID(),
-                      runtime: {
-                        taskId: task.view.task.id,
-                        architecture: task.runtime!.binding.architecture,
-                        implementationVersion: task.runtime!.binding.implementationVersion,
-                        generation: task.runtime!.binding.generation,
-                      },
-                      expectedTaskRevision: task.view.task.revision,
-                      expectedBindingRevision: task.runtime!.binding.revision,
-                      action: 'cancel_architecture_switch',
-                    }),
-                  )
-                }
-              >
-                取消切换
-              </button>
+              <PendingSwitch task={task} transition={transition} busy={busy} perform={perform} />
             </>
           ) : (
             <>
               <label>
-                切换后的{target === 'ULTRA' ? '指挥者' : '执行者'}
+                {t('切换后的{role}', { role: target === 'ULTRA' ? t('指挥者') : t('执行者') })}
                 <select
-                  aria-label="切换后的模型"
+                  aria-label={t('切换后的模型')}
                   value={switchModel}
                   onChange={(e) => setSwitchModel(e.target.value)}
                 >
-                  <option value="">选择本任务已授权模型</option>
+                  <option value="">{t('选择本任务已授权模型')}</option>
                   {switchPool?.members.map((m) => (
                     <option key={m.modelEntryId} value={m.modelEntryId}>
                       {m.label}
@@ -145,27 +103,16 @@ export function ResourceTaskHandoff({
                 }
                 onClick={() =>
                   void perform('switch-architecture', async () => {
-                    await window.horae.controlTaskArchitecture({
-                      commandId: crypto.randomUUID(),
-                      runtime: {
-                        taskId: task.view.task.id,
-                        architecture: task.runtime!.binding.architecture,
-                        implementationVersion: task.runtime!.binding.implementationVersion,
-                        generation: task.runtime!.binding.generation,
-                      },
-                      expectedTaskRevision: task.view.task.revision,
-                      expectedBindingRevision: task.runtime!.binding.revision,
-                      action: 'switch_architecture',
-                      target,
-                      modelEntryId: switchModel,
-                    });
+                    await requestModeSwitch(task, target, switchModel);
                     setSwitchModel('');
                   })
                 }
               >
-                切换为{target === 'ULTRA' ? ' Ultra' : '单执行者'}
+                {target === 'ULTRA'
+                  ? t('切换为 Ultra')
+                  : t('切换为{mode}', { mode: t('单执行者') })}
               </button>
-              <small>当前动作完成后切换，保留会话、成果和剩余额度。</small>
+              <small>{t('当前动作完成后切换，保留会话、成果和剩余额度。')}</small>
             </>
           )}
           {transition?.handoffHash && (
@@ -174,7 +121,7 @@ export function ResourceTaskHandoff({
               className="text-button"
               onClick={() => onArtifact(transition.handoffHash!)}
             >
-              查看交接记录 ↗
+              {t('查看交接记录 ↗')}
             </button>
           )}
         </div>
@@ -185,12 +132,14 @@ export function ResourceTaskHandoff({
             {task.handoff.from.modelBinding.model} → {task.handoff.to.modelBinding.model}
           </span>
           <button type="button" onClick={() => onArtifact(task.handoff!.artifactHash)}>
-            交接记录 ↗
+            {t('交接记录 ↗')}
           </button>
         </div>
       )}
       <details>
-        <summary>{snapshot.preferences.strategy === 'ULTRA' ? '更换指挥者' : '更换执行者'}</summary>
+        <summary>
+          {snapshot.preferences.strategy === 'ULTRA' ? t('更换指挥者') : t('更换执行者')}
+        </summary>
         <form
           className="handoff-body"
           onSubmit={(event) => {
@@ -210,27 +159,27 @@ export function ResourceTaskHandoff({
           }}
         >
           <label>
-            工作领域
+            {t('工作领域')}
             <select
-              aria-label="接续工作领域"
+              aria-label={t('接续工作领域')}
               value={mode}
               onChange={(e) => setMode(e.target.value as typeof mode)}
             >
               {modes.map((item) => (
                 <option value={item.id} key={item.id}>
-                  {item.title}
+                  {item.title} · {t(item.description)}
                 </option>
               ))}
             </select>
           </label>
           <label>
-            接续模型
+            {t('接续模型')}
             <select
-              aria-label="接续模型"
+              aria-label={t('接续模型')}
               value={modelId}
               onChange={(e) => setModelId(e.target.value)}
             >
-              <option value="">选择本任务已授权模型</option>
+              <option value="">{t('选择本任务已授权模型')}</option>
               {pool?.members.map((member) => (
                 <option key={member.modelEntryId} value={member.modelEntryId}>
                   {member.label} · {member.slot.modelBinding.model}
@@ -239,7 +188,7 @@ export function ResourceTaskHandoff({
             </select>
           </label>
           <label>
-            交接原因
+            {t('交接原因')}
             <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={2048} />
           </label>
           <label className="inline-check">
@@ -248,16 +197,18 @@ export function ResourceTaskHandoff({
               checked={confirmed}
               onChange={(e) => setConfirmed(e.target.checked)}
             />
-            允许接续模型读取本任务历史和获准资料。
+            {t('允许接续模型读取本任务历史和获准资料。')}
           </label>
-          <p className="form-note">先暂停并收束未决工作。交接保留历史，完成后由你继续推进。</p>
+          <p className="form-note">
+            {t('先暂停并收束未决工作。交接保留历史，完成后由你继续推进。')}
+          </p>
           <button
             className="primary-button"
             disabled={
               !!busy || !task.allowedActions.migrate || !modelId || !reason.trim() || !confirmed
             }
           >
-            保存交接
+            {t('保存交接')}
           </button>
         </form>
       </details>
@@ -297,7 +248,7 @@ export function ResourceScopeHandoff({
     scope.state === 'RUNNING';
   return (
     <details>
-      <summary>交接执行模型</summary>
+      <summary>{t('交接执行模型')}</summary>
       <form
         className="resource-form"
         onSubmit={(event) => {
@@ -323,9 +274,9 @@ export function ResourceScopeHandoff({
         }}
       >
         <label>
-          接续角色
+          {t('接续角色')}
           <select
-            aria-label="工作包接续角色"
+            aria-label={t('工作包接续角色')}
             value={roleId}
             onChange={(e) => {
               setRoleId(e.target.value);
@@ -342,13 +293,13 @@ export function ResourceScopeHandoff({
           </select>
         </label>
         <label>
-          接续模型
+          {t('接续模型')}
           <select
-            aria-label="工作包接续模型"
+            aria-label={t('工作包接续模型')}
             value={modelId}
             onChange={(e) => setModelId(e.target.value)}
           >
-            <option value="">选择已授权模型</option>
+            <option value="">{t('选择已授权模型')}</option>
             {pool?.members.map((m) => {
               const model = catalog?.models.find((x) => x.id === m.modelEntryId),
                 api = catalog?.connections.find((x) => x.id === m.apiConnectionId);
@@ -357,16 +308,16 @@ export function ResourceScopeHandoff({
               return (
                 <option key={m.modelEntryId} value={m.modelEntryId} disabled={unavailable}>
                   {m.label} · {m.slot.modelBinding.model}
-                  {unavailable ? ' · 不可用' : ''}
+                  {unavailable ? t(' · 不可用') : ''}
                 </option>
               );
             })}
           </select>
         </label>
         <label>
-          交接摘要
+          {t('交接摘要')}
           <textarea
-            aria-label="工作包交接摘要"
+            aria-label={t('工作包交接摘要')}
             value={summary}
             maxLength={8192}
             rows={2}
@@ -374,7 +325,10 @@ export function ResourceScopeHandoff({
           />
         </label>
         <small>
-          保留 {scope.packet.facts.length} 条事实、{obligations.length} 条未完成要求和获准产物。
+          {t('保留 {facts} 条事实、{open} 条未完成要求和获准产物。', {
+            facts: scope.packet.facts.length,
+            open: obligations.length,
+          })}
         </small>
         <label className="inline-check">
           <input
@@ -382,9 +336,9 @@ export function ResourceScopeHandoff({
             checked={confirmed}
             onChange={(e) => setConfirmed(e.target.checked)}
           />
-          允许接续模型读取此工作包及交接信息。
+          {t('允许接续模型读取此工作包及交接信息。')}
         </label>
-        {pending && <p className="form-note">先中断并核对未决调用，再交接。</p>}
+        {pending && <p className="form-note">{t('先中断并核对未决调用，再交接。')}</p>}
         <button
           className="primary-button"
           disabled={
@@ -396,9 +350,57 @@ export function ResourceScopeHandoff({
             !confirmed
           }
         >
-          交接工作包
+          {t('交接工作包')}
         </button>
       </form>
     </details>
+  );
+}
+
+function PendingSwitch({
+  task,
+  transition,
+  busy,
+  perform,
+}: {
+  task: UserTaskView;
+  transition: NonNullable<NonNullable<UserTaskView['runtime']>['architectureSwitch']>;
+  busy: string;
+  perform: (label: string, job: () => Promise<unknown>) => Promise<void>;
+}) {
+  return (
+    <>
+      <p role="status">
+        {t('{status}，随后切换为 {mode}。', {
+          status:
+            transition.state === 'BLOCKED'
+              ? t('等待处理未确认的调用或模型状态')
+              : t('正在等待当前动作完成'),
+          mode: transition.target === 'ULTRA' ? 'Ultra' : t('单执行者'),
+        })}
+      </p>
+      <button
+        type="button"
+        disabled={!!busy}
+        onClick={() =>
+          void perform('cancel-architecture-switch', () =>
+            window.horae.controlTaskArchitecture({
+              commandId: crypto.randomUUID(),
+              runtime: {
+                taskId: task.view.task.id,
+                architecture: task.runtime!.binding.architecture,
+                implementationVersion: task.runtime!.binding.implementationVersion,
+                generation: task.runtime!.binding.generation,
+              },
+              expectedTaskRevision: task.view.task.revision,
+              expectedBindingRevision: task.runtime!.binding.revision,
+              action: 'cancel_architecture_switch',
+            }),
+          )
+        }
+      >
+        {t('取消切换')}
+      </button>
+    </>
   );
 }

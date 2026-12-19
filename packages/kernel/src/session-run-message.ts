@@ -3,6 +3,7 @@ import type { UserMessageRecord, UserRunRecord } from '../../contracts/src/user-
 import type { ArtifactStore, Store } from '../../storage/src/index.js';
 import { PUBLIC_MESSAGE } from '../../storage/src/task-read-indexes.js';
 import { reportWorkSqlKinds, withoutReportWorkUnitSql } from './report-work-message.js';
+import type { HistoricalToolOutcome } from './historical-tool-outcome.js';
 import { sessionMessageExcerpt } from './session-public-history.js';
 
 const publicRunMessage = `
@@ -21,6 +22,7 @@ const publicRunMessage = `
 export function runMessage(
   store: Pick<Store, 'db'>,
   artifacts: Pick<ArtifactStore, 'readRange'>,
+  history: HistoricalToolOutcome,
   run: UserRunRecord,
   maxBytes: number,
   event?: Record<string, unknown>,
@@ -52,7 +54,12 @@ export function runMessage(
       }),
     }) as { json: string } | undefined;
   if (!row) return null;
-  return sessionMessageExcerpt(artifacts, JSON.parse(row.json) as UserMessageRecord, maxBytes);
+  return sessionMessageExcerpt(
+    artifacts,
+    JSON.parse(row.json) as UserMessageRecord,
+    maxBytes,
+    history,
+  );
 }
 
 export function firstRunMessageAt(store: Pick<Store, 'db'>, run: UserRunRecord) {

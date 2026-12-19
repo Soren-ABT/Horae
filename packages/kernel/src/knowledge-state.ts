@@ -4,7 +4,7 @@ import {
   QueryKnowledgeLibraryInputSchema,
   type KnowledgeLibraryPage,
 } from '../../contracts/src/knowledge-library.js';
-import { canonicalJson, HoraeError, TaskSchema } from '../../contracts/src/index.js';
+import { canonicalJson, HoraeError, TaskSchema, type Mode } from '../../contracts/src/index.js';
 import { subagentCurrent } from './subagent-scope.js';
 import {
   GetKnowledgeDocumentInputSchema,
@@ -18,6 +18,7 @@ import {
   KnowledgeBindingSchema,
   KnowledgeToolResultSchema,
   type KnowledgeBinding,
+  type KnowledgeRanking,
   type KnowledgeSummary,
   type KnowledgeToolCall,
 } from '../../contracts/src/knowledge.js';
@@ -48,12 +49,19 @@ import type { ArtifactStore, Store } from '../../storage/src/index.js';
 function fail(code: string, message: string): never {
   throw new HoraeError(code, message);
 }
+import { paperFolderId } from '../../contracts/src/knowledge-library.js';
+
+export function knowledgeRanking(mode: Mode): KnowledgeRanking {
+  return mode === 'research' ? 'research-v2' : 'standard-v1';
+}
+
 export class KnowledgeAuthority {
   library(raw: unknown): KnowledgeLibraryPage {
     const input = QueryKnowledgeLibraryInputSchema.parse(raw);
     const summaries = this.store
       .listRecords<{ summary: KnowledgeSummary }>('knowledge-collection')
       .map((record) => KnowledgeSummarySchema.parse(record.summary))
+      .filter(summary => !input.folder || (paperFolderId(summary.id)??summary.id)===input.folder)
       .sort((a, b) =>
         a.id < b.id ? -1 : a.id > b.id ? 1 : a.generationHash < b.generationHash ? -1 : 1,
       );
@@ -63,6 +71,7 @@ export class KnowledgeAuthority {
           version: 1,
           generations: summaries.map((summary) => [summary.id, summary.generationHash]),
           query: input.query,
+          ...(input.folder ? {folder:input.folder} : {}),
           sort: input.sort,
           mediaType: input.mediaType ?? null,
         }),
@@ -570,7 +579,12 @@ export class KnowledgeAuthority {
       maxWrittenBytes: 0,
     };
   }
-  verifyResult(binding: KnowledgeBinding, call: KnowledgeToolCall, raw: unknown) {
+  verifyResult(
+    binding: KnowledgeBinding,
+    call: KnowledgeToolCall,
+    raw: unknown,
+    ranking?: KnowledgeRanking,
+  ) {
     this.validateBinding(binding);
     const result = KnowledgeToolResultSchema.parse(raw);
     const bounds = this.bounds(binding, call);
@@ -595,7 +609,13 @@ export class KnowledgeAuthority {
         );
       return result;
     }
-    return validateKnowledgeResult(dirname(this.artifacts.directory), binding, call, result);
+    return validateKnowledgeResult(
+      dirname(this.artifacts.directory),
+      binding,
+      call,
+      result,
+      ranking ?? 'legacy',
+    );
   }
   referenced(hash: string): boolean {
     for (const record of this.store.listRecords<{ summary: KnowledgeSummary }>(

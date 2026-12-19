@@ -241,16 +241,17 @@ test('desktop previews, forks, exports, delegates and runs a versioned plan', as
         encryptedToken: Buffer.from(await protectSecret(key)).toString('base64'),
       }),
     );
+    const packed = process.env.HORAE_E2E_WORKBENCH_APP;
     application = await electron.launch({
-      executablePath: require('electron') as string,
-      args: [resolve('apps/desktop')],
+      executablePath: packed ?? (require('electron') as string),
+      args: packed ? [] : [resolve('apps/desktop')],
       cwd: resolve('.'),
       env: {
         ...process.env,
         HORAE_E2E: '1',
         HORAE_DATA_DIR: dataDir,
         HORAE_ELECTRON_USER_DATA: join(directory, 'chromium'),
-        HORAE_NODE_PATH: process.execPath,
+        ...(!packed && { HORAE_NODE_PATH: process.execPath }),
       },
     });
     const launched = application;
@@ -266,21 +267,19 @@ test('desktop previews, forks, exports, delegates and runs a versioned plan', as
     await page.getByRole('button', { name: '发送并开始', exact: true }).click();
     const preview = page.getByLabel('回复预览', { exact: true });
     const liveActivity = page.locator('.live-activity');
-    const waiting = liveActivity.locator('.hp-word-loader');
-    const waitingWords = waiting.locator('.hp-word-loader__word');
+    const waiting = liveActivity.locator('[data-icon="hourglass"][data-running]');
     await test.step('show the waiting animation until the first public text arrives', async () => {
       await page.emulateMedia({ reducedMotion: 'no-preference' });
       await expect(liveActivity.getByRole('status')).toHaveText('正在等待首段回复');
-      await expect(waitingWords).toHaveCount(5);
+      await expect(waiting).toBeVisible();
+      await expect(waiting).toHaveAttribute('aria-hidden', 'true');
       await expect(waiting).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-      await expect(waitingWords.first()).toHaveCSS(
-        'color',
-        await liveActivity.evaluate((row) => getComputedStyle(row).color),
-      );
-      await expect(waitingWords.first()).toHaveCSS('animation-duration', '4s');
+      await expect(waiting).toHaveCSS('animation-name', 'sand-turn');
+      await expect(waiting.locator('[data-part="grain"]')).toHaveCSS('animation-name', 'sand-drop');
       await expect(preview).toHaveCount(0);
       await page.emulateMedia({ reducedMotion: 'reduce' });
-      await expect(waitingWords.first()).toHaveCSS('animation-name', 'none');
+      await expect(waiting).toHaveCSS('animation-name', 'none');
+      await expect(waiting.locator('[data-part="grain"]')).toHaveCSS('animation-name', 'none');
       await expect(liveActivity.getByRole('status')).toHaveText('正在等待首段回复');
       await captureSidePanel(launched, evidence, 'reply-loader-waiting');
       await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -289,14 +288,51 @@ test('desktop previews, forks, exports, delegates and runs a versioned plan', as
     const deltaReleasedAt = performance.now();
     firstDelta.resolve();
     await expect(preview).toHaveText('离线分支');
+    const typography = (element: HTMLElement) => {
+      const { fontFamily, fontSize, lineHeight } = getComputedStyle(element);
+      return { fontFamily, fontSize, lineHeight };
+    };
+    const questionBody = page.locator('.chat-message.from-user .chat-content p').first();
+    const prose = await questionBody.evaluate(typography);
+    expect(prose.fontSize).toBe('16px');
+    expect(await preview.locator('.chat-content p').evaluate(typography)).toEqual(prose);
+    await expect(liveActivity).toHaveCSS('font-size', '15px');
+    await test.step('honor the same custom reading font and size on both sides of a live chat', async () => {
+      const measured = await page.evaluate(() => {
+        const root = document.documentElement;
+        const previous = root.dataset.contentFont;
+        try {
+          root.dataset.contentFont = 'claude';
+          root.style.setProperty('--app-content-size', '19px');
+          const read = (selector: string) => {
+            const style = getComputedStyle(document.querySelector(selector)!);
+            return [style.fontFamily, style.fontSize, style.lineHeight];
+          };
+          return {
+            question: read('.chat-message.from-user .chat-content p'),
+            answer: read('[aria-label="回复预览"] .chat-content p'),
+            activity: read('.live-activity'),
+          };
+        } finally {
+          if (previous === undefined) delete root.dataset.contentFont;
+          else root.dataset.contentFont = previous;
+          root.style.removeProperty('--app-content-size');
+        }
+      });
+      expect(measured.question[0]).toContain('Anthropic Serif');
+      expect(measured.question[1]).toBe('19px');
+      expect(measured.answer).toEqual(measured.question);
+      expect(measured.activity.slice(0, 2)).toEqual([measured.question[0], '18px']);
+    });
     const mainBody = await preview.locator('.chat-content').elementHandle();
     const deltaToPreviewMs = performance.now() - deltaReleasedAt;
     await expect(liveActivity.getByRole('status')).toHaveText('正在回答');
     await expect(liveActivity).toHaveCSS('height', waitingHeight);
-    await expect(waitingWords).toHaveCount(0);
-    const pathLoader = liveActivity.locator('.hp-path-loader');
-    await expect(pathLoader).toHaveCSS('width', '22px');
-    await expect(pathLoader.locator('circle')).toHaveCSS('animation-duration', '3s');
+    await expect(waiting).toHaveCount(0);
+    const writing = liveActivity.locator('[data-icon="writing"][data-running]');
+    await expect(writing).toHaveCSS('width', '18px');
+    await expect(writing.locator('[data-part="pen"]')).toHaveCSS('animation-name', 'pen-travel');
+    await expect(writing.locator('[data-part="line"]')).toHaveCSS('animation-name', 'pen-ink');
     await expect(liveActivity.getByRole('button', { name: '查看活动', exact: true })).toBeVisible();
     await captureSidePanel(launched, evidence, 'reply-loader-streaming');
     await page.emulateMedia({ reducedMotion: null });
@@ -315,6 +351,7 @@ test('desktop previews, forks, exports, delegates and runs a versioned plan', as
       .locator('article.chat-message.from-assistant[data-message-id]')
       .filter({ hasText: '离线分支回答 1' });
     await expect(answer).toBeVisible();
+    expect(await answer.locator('.chat-content p').first().evaluate(typography)).toEqual(prose);
     expect(
       await mainBody!.evaluate((body) => body.isConnected && !!body.closest('[data-message-id]')),
     ).toBe(true);
@@ -367,6 +404,9 @@ test('desktop previews, forks, exports, delegates and runs a versioned plan', as
       };
     };
     const previewStyle = await sidePreview.locator('.chat-content').evaluate(replyStyle);
+    expect(await sidePreview.locator('.chat-content p').first().evaluate(typography)).toEqual(
+      prose,
+    );
     await captureSidePanel(launched, evidence, 'side-chat-streaming');
     modelGates[1]!.resolve();
     const sideReply = side
@@ -388,6 +428,7 @@ test('desktop previews, forks, exports, delegates and runs a versioned plan', as
     await expect(sideReply.locator('pre')).toContainText('sample-12');
     await expect(side.getByRole('button', { name: '在主窗口打开分支' })).toBeVisible();
     expect(await sideReply.locator('.chat-content').evaluate(replyStyle)).toEqual(previewStyle);
+    expect(await sideReply.locator('.chat-content p').first().evaluate(typography)).toEqual(prose);
     await expect(preview).toHaveCount(0);
     await expect(page.locator('#followup-message')).toHaveValue('主会话未提交草稿');
     await captureSidePanel(launched, evidence, 'side-chat-answer');
@@ -600,9 +641,20 @@ test('desktop previews, forks, exports, delegates and runs a versioned plan', as
     modelGates[2]!.resolve();
     await expect(preview).toHaveCount(0);
     await expect(liveActivity).toHaveCount(0);
-    expect(
-      (await read(parentId)).messages.some((item) => item.excerpt.includes('取消前的临时片段')),
-    ).toBe(false);
+    // Cancellation keeps the already-public prefix only as an interrupted record.
+    // Neither the unfinished stream nor its later suffix may become an answer.
+    await service.drain();
+    const stopped = await read(parentId);
+    expect(stopped.run).toMatchObject({ state: 'STOPPED', reason: 'USER_INTERRUPTED' });
+    const partial = stopped.messages.filter((item) => item.excerpt.includes('取消前的临时片段'));
+    expect(partial).toHaveLength(1);
+    expect(partial[0]).toMatchObject({
+      role: 'assistant',
+      kind: 'invalid',
+      excerpt: expect.stringContaining('已收到的部分回复'),
+    });
+    expect(stopped.messages.some((item) => item.excerpt.includes('不应提交的尾段'))).toBe(false);
+    await expect(page.locator('.transcript-failure')).toContainText('取消前的临时片段');
 
     const diagnosticFile = join(directory, 'task-diagnostics.json');
     await launched.evaluate(({ dialog }, filePath) => {

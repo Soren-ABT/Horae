@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { useEffect, useState } from 'react';
 import type { z } from 'zod';
 import type {
@@ -15,6 +16,19 @@ import {
   useConversationPreview,
 } from './conversation-hover.js';
 import { SidebarMenu } from './ui/sidebar-menu.js';
+
+function useCloseProjectEditor(close: () => void) {
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    };
+    document.addEventListener('keydown', key);
+    return () => document.removeEventListener('keydown', key);
+  }, [close]);
+}
 
 export function ProjectEditor({
   project,
@@ -38,17 +52,7 @@ export function ProjectEditor({
   const [primary, setPrimary] = useState(project?.primaryRootId ?? null);
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    document.addEventListener('keydown', key);
-    return () => document.removeEventListener('keydown', key);
-  }, [onClose]);
+  useCloseProjectEditor(onClose);
   return (
     <div
       className="dialog-backdrop"
@@ -59,7 +63,7 @@ export function ProjectEditor({
       <section
         role="dialog"
         aria-modal="true"
-        aria-label={project ? '编辑项目' : '创建项目'}
+        aria-label={project ? t('编辑项目') : t('创建项目')}
         className="project-dialog"
         onKeyDown={(event) => {
           if (event.key !== 'Tab') return;
@@ -80,24 +84,24 @@ export function ProjectEditor({
         }}
       >
         <header>
-          <h2>{project ? '编辑项目' : '创建项目'}</h2>
-          <button className="icon-button" aria-label="关闭项目编辑" onClick={onClose}>
+          <h2>{project ? t('编辑项目') : t('创建项目')}</h2>
+          <button className="icon-button" aria-label={t('关闭项目编辑')} onClick={onClose}>
             ×
           </button>
         </header>
         <label>
-          名称
+          {t('名称')}
           <input
             autoFocus
             value={name}
             maxLength={256}
-            placeholder="给项目起个名字"
+            placeholder={t('给项目起个名字')}
             onChange={(e) => setName(e.target.value)}
           />
         </label>
         <div className="section-heading">
-          <h3>源文件夹</h3>
-          <span>主要文件夹决定默认快照</span>
+          <h3>{t('源文件夹')}</h3>
+          <span>{t('主要文件夹决定默认快照')}</span>
         </div>
         <div className="project-root-list">
           {roots.map((root) => (
@@ -106,18 +110,20 @@ export function ProjectEditor({
               <div>
                 <strong>{root.label}</strong>
                 <small title={root.path}>{root.path}</small>
-                <small>{root.snapshotId ? '快照已注册' : '仅目录引用 · 不能供模型读取'}</small>
+                <small>
+                  {root.snapshotId ? t('快照已注册') : t('仅目录引用 · 不能供模型读取')}
+                </small>
               </div>
               <button
                 className={'text-button' + (primary === root.id ? ' selected' : '')}
                 aria-pressed={primary === root.id}
                 onClick={() => setPrimary(root.id)}
               >
-                {primary === root.id ? '主要' : '设为主要'}
+                {primary === root.id ? t('主要') : t('设为主要')}
               </button>
               <button
                 className="icon-button"
-                aria-label={'移除源 ' + root.label}
+                aria-label={t('移除源') + ' ' + root.label}
                 onClick={() => {
                   setRoots((old) => old.filter((x) => x.id !== root.id));
                   if (primary === root.id)
@@ -143,15 +149,15 @@ export function ProjectEditor({
                   setPrimary((old) => old ?? root.id);
                 }
               })
-              .catch((e) => setError(e instanceof Error ? e.message : '添加源失败'))
+              .catch((e) => setError(e instanceof Error ? e.message : t('添加源失败')))
               .finally(() => setAdding(false));
           }}
         >
           <Icon name="plus" size={17} />
-          {adding ? '正在导入…' : '添加源文件夹'}
+          {adding ? t('正在导入…') : t('添加源文件夹')}
         </button>
         <p className="form-note">
-          只有主要文件夹的已注册快照进入新聊天。其他源保留组织引用，添加目录不扩大任务权限。
+          {t('只有主要文件夹的已注册快照进入新聊天。其他源保留组织引用，添加目录不扩大任务权限。')}
         </p>
         {error && (
           <p role="alert" className="model-reason">
@@ -160,14 +166,14 @@ export function ProjectEditor({
         )}
         <footer>
           <button className="text-button" onClick={onClose}>
-            取消
+            {t('取消')}
           </button>
           <button
             className="primary-button"
             disabled={!name.trim() || adding || busy}
             onClick={() => void onSave({ name: name.trim(), roots, primaryRootId: primary })}
           >
-            保存
+            {t('保存')}
           </button>
         </footer>
       </section>
@@ -226,7 +232,7 @@ export function ConversationActions({
           }}
         >
           <input
-            aria-label="聊天名称"
+            aria-label={t('聊天名称')}
             value={name}
             maxLength={SESSION_TITLE_LIMIT}
             autoFocus
@@ -235,7 +241,7 @@ export function ConversationActions({
               if (e.key === 'Escape') setRenaming(false);
             }}
           />
-          <button className="icon-button" type="submit" aria-label="保存聊天名称">
+          <button className="icon-button" type="submit" aria-label={t('保存聊天名称')}>
             ✓
           </button>
         </form>
@@ -267,37 +273,37 @@ export function ConversationActions({
           <div className="conversation-quick-actions">
             <ConversationQuickAction
               icon="pin"
-              label={conversation.pinned ? '取消置顶聊天' : '置顶聊天'}
+              label={conversation.pinned ? t('取消置顶聊天') : t('置顶聊天')}
               onClick={togglePinned}
             />
             <ConversationQuickAction
               icon="archive"
-              label={conversation.archived ? '取消归档聊天' : '归档聊天'}
+              label={conversation.archived ? t('取消归档聊天') : t('归档聊天')}
               onClick={toggleArchived}
             />
           </div>
         </>
       )}
       <SidebarMenu
-        label={'聊天菜单 ' + conversation.title}
-        menuLabel="聊天操作"
+        label={t('聊天菜单') + ' ' + conversation.title}
+        menuLabel={t('聊天操作')}
         actions={[
           {
-            label: '重命名',
+            label: t('重命名'),
             run: () => {
               setName(conversation.title);
               setRenaming(true);
             },
           },
           {
-            label: conversation.pinned ? '取消置顶' : '置顶',
+            label: conversation.pinned ? t('取消置顶') : t('置顶'),
             run: togglePinned,
           },
-          ...(reorder?.up ? [{ label: '向上移动', run: reorder.up }] : []),
-          ...(reorder?.down ? [{ label: '向下移动', run: reorder.down }] : []),
+          ...(reorder?.up ? [{ label: t('向上移动'), run: reorder.up }] : []),
+          ...(reorder?.down ? [{ label: t('向下移动'), run: reorder.down }] : []),
           {
-            label: conversation.archived ? '取消归档' : '归档',
-            description: '归档后仍可找回，进行中的任务会继续。',
+            label: conversation.archived ? t('取消归档') : t('归档'),
+            description: t('归档后仍可找回，进行中的任务会继续。'),
             run: toggleArchived,
           },
         ]}

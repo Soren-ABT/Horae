@@ -8,7 +8,6 @@ import {
 import {
   WorkProposalSchema,
   ToolCapabilityManifestSchema,
-  ReviewUserTaskInputSchema,
 } from '../packages/contracts/src/user-task.js';
 import { ResearchToolResultSchema } from '../packages/contracts/src/research-tool.js';
 import { canonicalJson } from '../packages/contracts/src/index.js';
@@ -265,23 +264,6 @@ describe('root-only bounded research context', () => {
         tool: { name: 'research.enable', arguments: {} },
       }).success,
     ).toBe(false);
-    expect(
-      ReviewUserTaskInputSchema.safeParse({
-        taskId: 'task',
-        expectedRevision: 1,
-        turnId: 'turn',
-        artifactHash: 'a'.repeat(64),
-        decision: 'APPROVE',
-        researchAcknowledgment: {
-          policyRevision: 1,
-          dossier,
-          checkId: 'check',
-          acknowledgedUnknownCoverage: [],
-          acknowledgedHypothesisIds: [],
-          acknowledgedUnresolvedIds: [],
-        },
-      }).success,
-    ).toBe(true);
     expect(ToolCapabilityManifestSchema.shape.allowedTools.parse(scope().allowedTools)).toEqual(
       scope().allowedTools,
     );

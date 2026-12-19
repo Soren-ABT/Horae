@@ -1,6 +1,8 @@
+import { t } from '../../i18n.js';
 import { BrowserPageActions } from './browser-page-actions.js';
 import { useBrowserWorkspace } from '../../use-browser-workspace.js';
-import { useId } from 'react';
+import { useId, useRef, useState } from 'react';
+import { findWorkspaceTools, preferredTools, type ToolId } from './workspace-tools.js';
 import { Icon } from '../../icons.js';
 import type { useSideLauncherController } from './side-launcher-controller.js';
 export type SideLauncherViewProps = ReturnType<typeof useSideLauncherController>;
@@ -8,8 +10,6 @@ export function SideLauncherView({
   recent,
   pageId,
   task,
-  onTool,
-  onLegacy,
   more,
   setMore,
   address,
@@ -22,51 +22,51 @@ export function SideLauncherView({
   setViewport,
   closePage,
   browserError,
-  tools,
-  legacy,
   choose,
   openUrl,
 }: SideLauncherViewProps) {
   const library = useBrowserWorkspace(page?.profile);
   return (
-    <section className="side-launcher" aria-label="新标签页工具">
+    <section className="side-launcher" aria-label={t('新标签页工具')}>
       <div className="side-browser-bar">
-        <div className="side-browser-nav">
-          <button
-            type="button"
-            className="side-browser-icon"
-            aria-label="后退"
-            disabled={!page?.canGoBack}
-            onClick={() => void command('BACK')}
-          >
-            <Icon name="arrow-left" size={16} />
-          </button>
-          <button
-            type="button"
-            className="side-browser-icon"
-            aria-label="前进"
-            disabled={!page?.canGoForward}
-            onClick={() => void command('FORWARD')}
-          >
-            <Icon name="arrow-right" size={16} />
-          </button>
-          <button
-            type="button"
-            className="side-browser-icon"
-            aria-label={page?.loading ? '停止加载' : '重新加载'}
-            disabled={!page}
-            onClick={() => void command(page?.loading ? 'STOP' : 'RELOAD')}
-          >
-            <Icon name="refresh" size={16} />
-          </button>
-        </div>
+        {page && (
+          <div className="side-browser-nav">
+            <button
+              type="button"
+              className="side-browser-icon"
+              aria-label={t('后退')}
+              disabled={!page?.canGoBack}
+              onClick={() => void command('BACK')}
+            >
+              <Icon name="arrow-left" size={16} />
+            </button>
+            <button
+              type="button"
+              className="side-browser-icon"
+              aria-label={t('前进')}
+              disabled={!page?.canGoForward}
+              onClick={() => void command('FORWARD')}
+            >
+              <Icon name="arrow-right" size={16} />
+            </button>
+            <button
+              type="button"
+              className="side-browser-icon"
+              aria-label={page?.loading ? t('停止加载') : t('重新加载')}
+              disabled={!page}
+              onClick={() => void command(page?.loading ? 'STOP' : 'RELOAD')}
+            >
+              <Icon name="refresh" size={16} />
+            </button>
+          </div>
+        )}
         <form className="side-address" onSubmit={openUrl}>
           <Icon name="search" size={15} />
           <input
             id={'side-address-' + pageId}
             ref={addressInput}
-            aria-label="输入网址"
-            placeholder="输入网址"
+            aria-label={t('输入网址')}
+            placeholder={t('输入网址，打开网页')}
             maxLength={4_096}
             value={address}
             list={library.view?.bookmarks.length ? 'browser-bookmarks-' + pageId : undefined}
@@ -87,7 +87,7 @@ export function SideLauncherView({
             <button
               type="button"
               className="side-browser-icon"
-              aria-label="在外部浏览器打开"
+              aria-label={t('在外部浏览器打开')}
               onClick={openExternal}
             >
               <Icon name="external" size={16} />
@@ -95,7 +95,7 @@ export function SideLauncherView({
             <button
               type="button"
               className="side-browser-icon"
-              aria-label="关闭网页"
+              aria-label={t('关闭网页')}
               onClick={closePage}
             >
               <Icon name="close" size={16} />
@@ -120,7 +120,7 @@ export function SideLauncherView({
         <>
           {page.downloadBlocked && (
             <p className="side-browser-status" role="status">
-              此次下载未获授权。
+              {t('此次下载未获授权。')}
             </p>
           )}
           {page.error && (
@@ -128,12 +128,10 @@ export function SideLauncherView({
               {page.error}
             </p>
           )}
-          <div ref={setViewport} className="side-browser-viewport" aria-label="网页内容" />
+          <div ref={setViewport} className="side-browser-viewport" aria-label={t('网页内容')} />
         </>
       ) : (
-        <SideLauncherTools
-          {...{ recent, task, onTool, onLegacy, more, setMore, tools, legacy, choose }}
-        />
+        <SideLauncherTools {...{ recent, task, more, setMore, choose }} />
       )}
     </section>
   );
@@ -141,95 +139,154 @@ export function SideLauncherView({
 
 type SideLauncherToolsProps = Pick<
   SideLauncherViewProps,
-  'recent' | 'task' | 'onTool' | 'onLegacy' | 'more' | 'setMore' | 'tools' | 'legacy' | 'choose'
+  'recent' | 'task' | 'more' | 'setMore' | 'choose'
 >;
-function SideLauncherTools({
-  recent,
-  task,
-  onTool,
-  onLegacy,
-  more,
-  setMore,
-  tools,
-  legacy,
-  choose,
-}: SideLauncherToolsProps) {
+
+function SideLauncherTools({ recent, task, more, setMore, choose }: SideLauncherToolsProps) {
+  const { mainTools, taskTools } = preferredTools(task.view.task.mode);
   const menuId = useId();
+  const toggle = useRef<HTMLButtonElement>(null);
+  const sections = useRef<HTMLDivElement>(null);
+  const savedScroll = useRef(0);
+  const changeLevel = () => {
+    if (sections.current && !more) savedScroll.current = sections.current.scrollTop;
+    setMore(!more);
+    requestAnimationFrame(() => {
+      if (!sections.current) return;
+      if (more) toggle.current?.focus({ preventScroll: true });
+      else sections.current.querySelector('input')?.focus({ preventScroll: true });
+      sections.current.scrollTop = more ? savedScroll.current : 0;
+    });
+  };
   return (
-    <div className="side-launcher-scroll">
-      <h2>工具</h2>
-      <div className="side-tool-grid">
-        {tools.map((tool) => (
-          <button type="button" key={tool.id} className="side-tool" onClick={() => choose(tool.id)}>
-            <Icon name={tool.icon} size={18} />
-            <span>{tool.title}</span>
-            {tool.shortcut && <kbd>{tool.shortcut}</kbd>}
-          </button>
-        ))}
+    <div className="side-launcher-scroll" ref={sections}>
+      <header className="side-tool-heading">
+        {!more && <h2>{t('常用工具')}</h2>}
         <button
           type="button"
-          className="side-tool"
+          ref={toggle}
+          className="side-tools-toggle"
           data-dock-back={more ? '' : undefined}
-          aria-controls={menuId}
+          aria-controls={more ? menuId : undefined}
           aria-expanded={more}
-          onClick={() => setMore((value) => !value)}
+          aria-label={more ? t('返回工作区') : t('更多工具...')}
+          onClick={changeLevel}
         >
-          <Icon name="grid" size={18} />
-          <span>更多工具...</span>
-          <Icon name={more ? 'chevron' : 'chevron-down'} size={13} />
+          {more && <Icon name="arrow-left" size={16} />}
+          {more ? t('返回工作区') : t('更多工具')}
+          {!more && <Icon name="chevron" size={13} />}
         </button>
-      </div>
-      {more && (
-        <div id={menuId} className="side-tool-grid side-tool-grid-legacy">
-          {legacy.map((tool) => (
-            <button
-              type="button"
-              key={tool.id}
-              className="side-tool"
-              onClick={() =>
-                tool.id === 'subagents' || tool.id === 'plan' || tool.id === 'sources'
-                  ? onTool(tool.id)
-                  : onLegacy(tool.id)
-              }
-            >
-              <Icon name={tool.icon} size={18} />
-              <span>{tool.title}</span>
-            </button>
-          ))}
-        </div>
+      </header>
+      {more ? (
+        <ToolDirectory id={menuId} choose={choose} />
+      ) : (
+        <>
+          <div className="side-tool-grid">
+            {mainTools.map((tool) => (
+              <button
+                type="button"
+                key={tool.id}
+                className="side-tool"
+                onClick={() => choose(tool.id)}
+              >
+                <Icon name={tool.icon} size={17} />
+                <span>{t(tool.title)}</span>
+                {tool.shortcut && <kbd>{tool.shortcut}</kbd>}
+              </button>
+            ))}
+          </div>
+          <section className="side-task-tools">
+            <h2>{t('当前任务')}</h2>
+            {taskTools.map((tool) => (
+              <button
+                type="button"
+                className="side-tool"
+                key={tool.id}
+                onClick={() => choose(tool.id)}
+              >
+                <Icon name={tool.icon} size={17} />
+                <span>{t(tool.title)}</span>
+                {tool.id === 'run' && (
+                  <small>
+                    {task.totalTurns
+                      ? t('{turns} 轮 · {tools} 次工具请求', {
+                          turns: task.totalTurns,
+                          tools: task.totalTools,
+                        })
+                      : t('尚未运行')}
+                  </small>
+                )}
+                <Icon name="chevron" size={14} />
+              </button>
+            ))}
+          </section>
+          {recent}
+        </>
       )}
-      <h2 className="side-recommend-title">推荐</h2>
-      <div className="side-recommend-grid">
-        <button type="button" onClick={() => onTool('changes')}>
-          <span className="side-recommend-icon is-change">
-            <Icon name="file-plus" size={22} />
-          </span>
-          <strong>查看本次变更</strong>
-          <small>逐文件比较与撤销</small>
-        </button>
-        <button type="button" onClick={() => onLegacy('run')}>
-          <span className="side-recommend-icon is-run">
-            <Icon name="activity" size={22} />
-          </span>
-          <strong>运行记录</strong>
-          <small>{task.run ? '查看推进与工具调用' : '还没有运行记录'}</small>
-        </button>
-        <button type="button" onClick={() => onTool('subagents')}>
-          <span className="side-recommend-icon is-agent">
-            <Icon name="cluster" size={22} />
-          </span>
-          <strong>子智能体</strong>
-          <small>查看进展与结果</small>
-        </button>
-        <button type="button" onClick={() => onTool('sources')}>
-          <span className="side-recommend-icon is-source">
-            <Icon name="link" size={22} />
-          </span>
-          <strong>来源</strong>
-          <small>项目、资料与附件</small>
-        </button>
-      </div>
-      {recent}
+    </div>
+  );
+}
+
+function ToolDirectory({ id, choose }: { id: string; choose: (id: ToolId) => void }) {
+  const [query, setQuery] = useState('');
+  const groups = findWorkspaceTools(query);
+  const first = groups[0]?.tools[0];
+  return (
+    <div
+      id={id}
+      className="side-tool-grid-legacy"
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing || event.altKey || event.metaKey || event.ctrlKey) return;
+        if (event.key === 'Enter' && event.target instanceof HTMLInputElement) {
+          if (first && query.trim()) choose(first.id);
+          return;
+        }
+        if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+        const choices = Array.from(
+          event.currentTarget.querySelectorAll<HTMLElement>('input,button'),
+        );
+        const index = choices.indexOf(document.activeElement as HTMLElement);
+        if (index < 0) return;
+        event.preventDefault();
+        choices[
+          (index + (event.key === 'ArrowDown' ? 1 : -1) + choices.length) % choices.length
+        ]?.focus();
+      }}
+    >
+      <label className="side-tool-search">
+        <Icon name="search" size={16} />
+        <input
+          type="search"
+          aria-label={t('查找工作区工具')}
+          placeholder={t('查找工具')}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      </label>
+      {!groups.length && (
+        <p className="side-muted" role="status">
+          {t('没有匹配的工具，试试“文件”或“权限”。')}
+        </p>
+      )}
+      {groups.map((group) => (
+        <section key={t(group.name)}>
+          <h2>{t(group.name)}</h2>
+          <div className="side-tool-grid">
+            {group.tools.map((tool) => (
+              <button
+                type="button"
+                className="side-tool"
+                key={tool.id}
+                onClick={() => choose(tool.id)}
+              >
+                <Icon name={tool.icon} size={17} />
+                <span>{t(tool.title)}</span>
+                {tool.shortcut && <kbd>{tool.shortcut}</kbd>}
+              </button>
+            ))}
+          </div>
+        </section>
+      ))}
     </div>
   );
 }

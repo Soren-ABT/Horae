@@ -57,15 +57,16 @@ export function text(bytes: Uint8Array): string {
   if (value.includes('\0')) throw new Error('WORKSPACE_BINARY_TEXT');
   return value;
 }
-/** Preserve the original BOM and dominant line ending before hashing edited bytes. */
-export function preserveFileStyle(next: Buffer, previous: Buffer): Buffer {
-  const hadBom =
-    previous.length >= 3 && previous[0] === 0xef && previous[1] === 0xbb && previous[2] === 0xbf;
-  let value = next.toString('utf8');
+/** Normalize only the supplied text. The old bytes of an append stay intact, even for mixed EOLs. */
+export function styledText(value: string, previousText: string): string {
   if (value.charCodeAt(0) === 0xfeff) value = value.slice(1);
-  const previousText = previous.toString('utf8');
   const crlf = previousText.includes('\r\n') && !/[^\r]\n/.test(previousText);
   value = value.replace(/\r\n/g, '\n');
-  if (crlf) value = value.replace(/\n/g, '\r\n');
-  return Buffer.from((hadBom ? '\uFEFF' : '') + value, 'utf8');
+  return crlf ? value.replace(/\n/g, '\r\n') : value;
+}
+/** Preserve the original BOM and dominant line ending before hashing edited bytes. */
+export function preserveFileStyle(next: Buffer, previous: Buffer): Buffer {
+  const original = previous.toString('utf8');
+  const bom = original.startsWith('\uFEFF') ? '\uFEFF' : '';
+  return Buffer.from(bom + styledText(next.toString('utf8'), original), 'utf8');
 }

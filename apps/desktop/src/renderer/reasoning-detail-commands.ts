@@ -2,7 +2,6 @@ import type { UserReasoningView } from '../../../../packages/contracts/src/reaso
 
 export function createReasoningDetailCommands(
   data: UserReasoningView,
-  status: 'PASS' | 'FAIL' | 'INCONCLUSIVE' | 'HARNESS_ERROR',
   decision: 'INCLUDE' | 'RETAIN' | 'REJECT' | 'DEFER',
   reason: string,
   onMutate: (job: () => Promise<UserReasoningView>) => void,
@@ -16,16 +15,6 @@ export function createReasoningDetailCommands(
   };
   const control = (action: 'PAUSE' | 'RESUME' | 'CANCEL') =>
     onMutate(() => window.horae.controlUserReasoning({ ...fence, action }));
-  const checkCandidate = () =>
-    onMutate(() =>
-      window.horae.checkUserReasoning({
-        ...fence,
-        candidateTurnId: unit.candidate!.turnId,
-        candidateArtifactHash: unit.candidate!.artifactHash,
-        status,
-        reason: reason.trim(),
-      }),
-    );
   const handoff = () =>
     onMutate(() =>
       window.horae.handoffUserReasoning({
@@ -45,5 +34,5 @@ export function createReasoningDetailCommands(
         reason: reason.trim(),
       }),
     );
-  return { control, checkCandidate, handoff, adopt };
+  return { control, handoff, adopt };
 }

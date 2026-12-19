@@ -3,24 +3,14 @@ import type { UserRunRecord } from '../../contracts/src/user-task.js';
 import type { SubagentRecord } from '../../contracts/src/subagent.js';
 import type { Store } from '../../storage/src/index.js';
 
-/** Old automatic review gates have no receipt selecting this exact candidate for human review. */
+/** Active user chats from builds that required acceptance of a reply. */
 export function tasksWithLegacyReviewGate(store: Store): Task[] {
   const rows = store.db
     .prepare<[], { json: string }>(
       `
     SELECT task.json FROM records task
     JOIN records root ON root.kind='user-root' AND root.id=task.id
-    LEFT JOIN records state ON state.kind='user-state' AND state.id=task.id
-    WHERE task.kind='task' AND json_extract(task.json,'$.status')='VERIFYING'
-    AND NOT EXISTS (
-      SELECT 1 FROM records selection JOIN records version
-        ON version.kind='candidate-version' AND version.id=json_extract(selection.json,'$.candidateId')
-      WHERE selection.kind='candidate-selection' AND json_extract(selection.json,'$.taskId')=task.id
-        AND json_extract(selection.json,'$.artifactHash')=json_extract(state.json,'$.candidate.artifactHash')
-        AND json_extract(version.json,'$.turnId')=json_extract(state.json,'$.candidate.turnId')
-        AND json_extract(version.json,'$.inputVersion')=json_extract(task.json,'$.inputVersion')
-        AND json_extract(version.json,'$.contractVersion')=json_extract(task.json,'$.contractVersion')
-    ) ORDER BY task.id`,
+    WHERE task.kind='task' AND json_extract(task.json,'$.status')='VERIFYING' ORDER BY task.id`,
     )
     .all();
   return rows.map((row) => JSON.parse(row.json) as Task);

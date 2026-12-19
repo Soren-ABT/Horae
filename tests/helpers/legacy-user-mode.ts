@@ -1,5 +1,27 @@
 import { TaskSchema, type Task } from '../../packages/contracts/src/index.js';
+import type { HumanReviewReceipt } from '../../packages/contracts/src/user-task.js';
 import type { Store } from '../../packages/storage/src/index.js';
+
+export function restoreAcceptedChat(
+  store: Store,
+  task: Task,
+  candidate: { turnId: string; artifactHash: string },
+) {
+  const receipt: HumanReviewReceipt = {
+    id: 'archived-review-' + task.id,
+    taskId: task.id,
+    decision: 'APPROVE',
+    turnId: candidate.turnId,
+    artifactHash: candidate.artifactHash,
+    inputVersion: task.inputVersion,
+    contractVersion: task.contractVersion,
+    source: 'desktop-user',
+    assurance: 'human-review-not-automated-proof',
+    createdAt: task.updatedAt,
+  };
+  store.putRecord('human-review', receipt.id, receipt);
+  store.putRecord('task', task.id, { ...task, status: 'ACCEPTED' });
+}
 
 /**
  * Test-only persisted snapshot restore. This is not a current user-create/migrate writer.

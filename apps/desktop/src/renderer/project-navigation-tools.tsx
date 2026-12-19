@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { Icon, type IconName } from './icons.js';
 import { navigateMenu } from './ui/menu-navigation.js';
@@ -47,18 +48,18 @@ type Choice = { label: string; icon: MenuGlyph; action: () => void; checked?: bo
 function getChoices(props: ProjectNavigationToolsProps): Record<Branch, Choice[]> {
   return {
     organize: [
-      { label: '展开所有分组', icon: 'unfold', action: () => props.onSetGroupsExpanded(true) },
-      { label: '收起所有分组', icon: 'fold', action: () => props.onSetGroupsExpanded(false) },
+      { label: t('展开所有分组'), icon: 'unfold', action: () => props.onSetGroupsExpanded(true) },
+      { label: t('收起所有分组'), icon: 'fold', action: () => props.onSetGroupsExpanded(false) },
     ],
     sort: [
       {
-        label: '最近更新',
+        label: t('最近更新'),
         icon: 'calendar',
         checked: props.sort === 'updated',
         action: () => props.onSelectSort('updated'),
       },
       {
-        label: '手动排序',
+        label: t('手动排序'),
         icon: 'grip',
         checked: props.sort === 'manual',
         action: () => props.onSelectSort('manual'),
@@ -72,11 +73,13 @@ function ProjectToolButtons({
   trigger,
   expanded,
   onCreate,
+  onOpenKey,
 }: {
   id: string;
   trigger: RefObject<HTMLButtonElement | null>;
   expanded: boolean;
   onCreate: () => void;
+  onOpenKey: (last: boolean) => void;
 }) {
   return (
     <>
@@ -84,7 +87,7 @@ function ProjectToolButtons({
         ref={trigger}
         type="button"
         className="project-navigation-tool"
-        aria-label="选项"
+        aria-label={t('选项')}
         aria-haspopup="menu"
         aria-expanded={expanded}
         aria-controls={id}
@@ -93,6 +96,8 @@ function ProjectToolButtons({
         onKeyDown={(event) => {
           if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
           event.preventDefault();
+          event.stopPropagation();
+          onOpenKey(event.key === 'ArrowUp');
           if (!document.getElementById(id)?.matches(':popover-open')) event.currentTarget.click();
         }}
       >
@@ -101,11 +106,11 @@ function ProjectToolButtons({
       <button
         type="button"
         className="project-navigation-tool"
-        aria-label="新建项目"
+        aria-label={t('新建项目')}
         {...{ interestfor: id + '-create-tip' }}
         onClick={onCreate}
       >
-        <Icon name="plus" size={16} />
+        <Icon name="folder-add" size={17} />
       </button>
       <span
         id={id + '-options-tip'}
@@ -117,7 +122,7 @@ function ProjectToolButtons({
             event.preventDefault();
         }}
       >
-        选项
+        {t('选项')}
       </span>
       <span
         id={id + '-create-tip'}
@@ -125,7 +130,7 @@ function ProjectToolButtons({
         popover="hint"
         className="project-navigation-tip"
       >
-        新建项目
+        {t('新建项目')}
       </span>
     </>
   );
@@ -135,6 +140,7 @@ export function ProjectNavigationTools(props: ProjectNavigationToolsProps) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const openLast = useRef(false);
   const [expanded, setExpanded] = useState(false);
   const [activeBranch, setActiveBranch] = useState<Branch | null>(null);
   const choices = getChoices(props);
@@ -171,7 +177,15 @@ export function ProjectNavigationTools(props: ProjectNavigationToolsProps) {
   }
   return (
     <div className="project-navigation-tools">
-      <ProjectToolButtons id={id} trigger={trigger} expanded={expanded} onCreate={props.onCreate} />
+      <ProjectToolButtons
+        id={id}
+        trigger={trigger}
+        expanded={expanded}
+        onCreate={props.onCreate}
+        onOpenKey={(last) => {
+          openLast.current = last;
+        }}
+      />
       <div
         id={id}
         ref={panel}
@@ -181,8 +195,15 @@ export function ProjectNavigationTools(props: ProjectNavigationToolsProps) {
           if (event.target !== event.currentTarget) return;
           const open = event.newState === 'open';
           setExpanded(open);
-          if (open) event.currentTarget.querySelector('button')?.focus({ preventScroll: true });
-          else setActiveBranch(null);
+          if (open) {
+            const menu = event.currentTarget.querySelector('[role="menu"]');
+            menu
+              ?.querySelector<HTMLButtonElement>(
+                openLast.current ? 'button:last-child' : 'button:first-child',
+              )
+              ?.focus({ preventScroll: true });
+            openLast.current = false;
+          } else setActiveBranch(null);
         }}
         onBlur={(event) => {
           if (
@@ -193,7 +214,7 @@ export function ProjectNavigationTools(props: ProjectNavigationToolsProps) {
             event.currentTarget.hidePopover();
         }}
       >
-        <div role="menu" aria-label="项目选项" onKeyDown={(event) => onMenuKey(event)}>
+        <div role="menu" aria-label={t('项目选项')} onKeyDown={(event) => onMenuKey(event)}>
           {branches.map(({ key, title, icon }) => (
             <button
               key={key}

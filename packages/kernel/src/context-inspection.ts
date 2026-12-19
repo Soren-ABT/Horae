@@ -1,5 +1,7 @@
 import { HoraeError, type Task } from '../../contracts/src/index.js';
 import type { RuntimeContextView } from '../../contracts/src/context-runtime.js';
+import { type AgentMdRead, AgentMdManifestSchema } from '../../contracts/src/agent-md.js';
+import { inspectAgentMd } from './agent-md-context.js';
 import type { Store, ArtifactStore } from '../../storage/src/index.js';
 import { RuntimeAuthority } from './runtime-state.js';
 import { canonicalJson } from '../../contracts/src/index.js';
@@ -9,7 +11,7 @@ export class ContextInspectionAuthority {
     private store: Store,
     private artifacts: ArtifactStore,
   ) {}
-  inspect(task: Task, scopeId: string | null, operationId: string, offset: number, limit: number) {
+  inspect(task: Task, scopeId: string | null, operationId: string, offset: number, limit: number, agentMd?: AgentMdRead) {
     const view = this.store.getRecord<RuntimeContextView>('runtime-context-view', operationId);
     const runtime = new RuntimeAuthority(this.store, this.artifacts).binding(task.id);
     const turn =
@@ -30,6 +32,11 @@ export class ContextInspectionAuthority {
       view.generation !== runtime?.generation
     )
       throw new HoraeError('CONTEXT_VIEW_STALE', 'Inspect the current issued consumer request');
+    if (agentMd) {
+      const issued = JSON.parse(this.artifacts.read(view.contextArtifactHash).toString('utf8'));
+      const manifest = AgentMdManifestSchema.optional().parse(issued.manifest?.instructions?.agentMd);
+      return inspectAgentMd(this.artifacts,manifest,agentMd,offset,limit);
+    }
     const sources = view.sources.slice(offset, offset + limit).map((source) => ({
       id: source.id,
       kind: source.kind,

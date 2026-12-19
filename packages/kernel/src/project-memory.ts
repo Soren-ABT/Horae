@@ -1,4 +1,5 @@
 import { memoryRetrievalState } from './memory-retrieval-state.js';
+import { readPermissionState } from './permission-state.js';
 import { createHash } from 'node:crypto';
 import { canonicalJson, HoraeError, type Task } from '../../contracts/src/index.js';
 import {
@@ -22,6 +23,14 @@ import type { MemorySelectionQuery } from '../../contracts/src/context-memory.js
 const hash = (v: unknown) => createHash('sha256').update(canonicalJson(v)).digest('hex');
 function fail(code: string, message: string): never {
   throw new HoraeError(code, message);
+}
+
+// Preparing a revision for an edit preview does not authorize shared-memory changes.
+function canPublishProjectMemory(store: Store, task: Task): boolean {
+  return (
+    task.allowedCapabilities.includes('workspace.edit') &&
+    readPermissionState(store, task.id).sandbox !== 'read-only'
+  );
 }
 
 /** Shared experience is explicitly accepted content, not a shared copy of worker histories. */
@@ -365,7 +374,7 @@ export class ProjectMemoryAuthority {
         'EXPERIENCE_ROOT_REQUIRED',
         'Workers propose; the root or user accepts shared experience',
       );
-    if (!user && !task.allowedCapabilities.includes('workspace.edit'))
+    if (!user && !canPublishProjectMemory(this.store, task))
       fail(
         'EXPERIENCE_WRITE_REQUIRED',
         'Project promotion needs user review or an authorized root with project write access',

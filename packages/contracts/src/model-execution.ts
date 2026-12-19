@@ -1,3 +1,4 @@
+import { MAX_MODEL_CONTEXT_TOKENS } from './limits.js';
 import {
   WireIdentifierSchema as Id,
   Sha256HexSchema as Hash,
@@ -9,6 +10,39 @@ import { ModelParametersSchema } from './model-parameters.js';
 import { ModelBackendSchema } from './model-backend.js';
 import { VideoManifestSchema } from './video.js';
 import { RuntimeRefSchema, RuntimeConsumerSchema } from './runtime.js';
+
+export const ModelFailureSchema = z.object({
+  code: z.enum([
+    'AUTHENTICATION',
+    'RATE_LIMIT',
+    'TIMEOUT',
+    'NETWORK',
+    'INVALID_REQUEST',
+    'SERVER_ERROR',
+    'CANCELLED',
+    'PROTOCOL_ERROR',
+  ]),
+  status: z.number().int().min(100).max(599).nullable(),
+});
+export type ModelFailure = z.infer<typeof ModelFailureSchema>;
+
+export function modelFailureMessage(failure: ModelFailure): string {
+  const http = failure.status ? `（HTTP ${failure.status}）` : '';
+  const messages: Record<ModelFailure['code'], string> = {
+    AUTHENTICATION: `模型服务拒绝了身份验证${http}。请在「API 与模型」中检查此连接的 API Key 和模型权限，然后重新发送。`,
+    RATE_LIMIT: `模型服务限流${http}。请稍后重新发送。`,
+    TIMEOUT: `等待模型回复超时${http}。`,
+    NETWORK: '与模型服务的连接中断。请检查网络和 API 地址。',
+    INVALID_REQUEST:
+      failure.status === 402
+        ? '模型服务要求付款（HTTP 402）。请检查模型账户余额或计费设置。'
+        : `模型服务拒绝了请求${http}。请检查模型 ID、API 地址和请求参数。`,
+    SERVER_ERROR: `模型服务发生错误${http}。请稍后再试。`,
+    CANCELLED: '本次模型请求已中断。',
+    PROTOCOL_ERROR: '模型响应流未正常结束。',
+  };
+  return messages[failure.code];
+}
 
 // Kept independent of index.ts/provider implementation to avoid runtime import cycles.
 const Provider = z.enum(['openai', 'anthropic', 'google']);
@@ -70,7 +104,7 @@ export const ModelRequestArtifactSchema = z.strictObject({
   connectionRevision: Revision,
   priceProfileHash: Hash,
   request: z.strictObject({
-    prompt: z.string().min(1).max(1_000_000),
+    prompt: z.string().min(1).max(MAX_MODEL_CONTEXT_TOKENS),
     maxOutputTokens: z.number().int().min(1).max(1_000_000),
     embedding: EmbeddingRequestSchema.optional(),
     images: z.array(ProviderImageSchema).min(1).max(1).optional(),

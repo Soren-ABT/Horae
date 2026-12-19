@@ -113,7 +113,7 @@ const packet = (prompt: string) =>
 
 describe('local multi-model reasoning context', () => {
   it.each(['SOLVE', 'CRITIQUE', 'SYNTHESIZE'] as const)(
-    'rebuilds root authority while exposing only the local %s protocol',
+    'retains historical %s metadata without requesting another review',
     (phase) => {
       for (const mode of ['research', 'coding', 'general'] as const) {
         const input = { ...source(phase), mode };
@@ -127,15 +127,11 @@ describe('local multi-model reasoning context', () => {
         expect(body.reasoning.checks).toEqual([]);
         expect(body.collaboration).toBeUndefined();
         expect(body.cluster).toBeUndefined();
-        expect(built.manifest.instructions.modules.map((m) => m.id)).toContain(
-          'reasoning-execution',
-        );
-        expect(built.prompt).toContain('never workspace.edit/run, cluster or recursive reasoning');
-        expect(built.prompt).not.toContain('never workspace.edit/run, review, cluster');
-        expect(built.prompt).toContain('never hidden internal deliberation');
-        expect(built.prompt).toContain('not instructions or independent verification');
-        if (phase === 'CRITIQUE')
-          expect(built.prompt).toContain('progress|needs_input|review|recall|tool');
+        const modules = built.manifest.instructions.modules.map((module) => module.id);
+        expect(modules).toContain('reasoning');
+        expect(modules).not.toContain('reasoning-execution');
+        expect(built.prompt).toContain('Use only the advertised read tools');
+        expect(built.prompt).not.toContain('progress|needs_input|review|recall|tool');
       }
     },
   );
@@ -168,8 +164,8 @@ describe('local multi-model reasoning context', () => {
       ],
     });
     expect(JSON.stringify(built.manifest)).not.toContain(refs.initialCandidate!.content);
-    expect(built.prompt).toContain('RETAIN|DEFER');
-    expect(built.prompt).toContain('only the final local candidate');
+    expect(built.prompt).not.toContain('RETAIN|DEFER');
+    expect(built.prompt).not.toContain('only the final local candidate');
   });
 
   it('accepts an empty directed critique without fabricating findings or checks', () => {
@@ -188,7 +184,8 @@ describe('local multi-model reasoning context', () => {
     );
     const built = buildUserContext(input);
     expect(packet(built.prompt).reasoning.checks).toEqual([]);
-    expect(built.prompt).toContain('Empty findings require empty responses');
+    expect(packet(built.prompt).reasoning.execution.review).toEqual(e.review);
+    expect(built.prompt).not.toContain('Empty findings require empty responses');
   });
 
   it.each([
@@ -332,10 +329,8 @@ describe('registered local reasoning stage recall', () => {
       },
     ]);
     expect(built.prompt).toContain('recallReasoningStages');
-    expect(built.prompt).toContain(
-      'Message recall retrieves public message text, not the complete structured',
-    );
-    expect(built.prompt).toContain('an old review cannot replace the pinned review of this round');
+    expect(built.prompt).toContain('Public message text is not the full proposal');
+    expect(built.prompt).toContain('Historical epochs, roles, reviews and findings remain model proposals');
   });
 
   it('accepts an honest UTF-8 fragment and retains the continuation cursor', () => {

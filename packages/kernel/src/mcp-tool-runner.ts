@@ -20,6 +20,7 @@ export interface McpToolExecutionPort {
     input: ExternalMcpCall,
     signal: AbortSignal | undefined,
     beforeCall: () => Promise<void>,
+    scope?: { taskId: string; requestId: string; turnId: string },
   ): Promise<ExternalMcpResult>;
 }
 
@@ -72,6 +73,7 @@ function readCatalog(server: ManagedMcpServer, descriptor: McpToolDescriptor): M
 async function invoke(
   client: KernelClient,
   taskId: string,
+  turnId: string,
   descriptor: McpToolDescriptor,
   options: { mcp?: McpToolExecutionPort; signal?: AbortSignal },
 ): Promise<McpToolResult> {
@@ -107,6 +109,7 @@ async function invoke(
     async () => {
       await authorize();
     },
+    { taskId, requestId, turnId },
   );
   return result.status === 'SUCCEEDED'
     ? { name: 'mcp.call', status: 'OK', payload: result }
@@ -126,7 +129,7 @@ export async function executeReleasedMcpTool(
   const task = issued.view.task;
   let result: McpToolResult;
   try {
-    result = await invoke(client, task.id, descriptor, options);
+    result = await invoke(client, task.id, issued.request!.sourceTurnId, descriptor, options);
     if (Buffer.byteLength(canonicalJson(result)) > MCP_TOOL_RESULT_BYTES)
       throw new HoraeError(
         'MCP_RESULT_LIMIT',

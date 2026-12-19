@@ -18,14 +18,16 @@ export function useWorkspaceResearchRead(ports: Ports): void {
   const latest = useRef(ports);
   latest.current = ports;
   const reads = useRef<PanelReadOwner<UserResearchView> | null>(null);
-  const scope = workspaceCandidateReadKey(ports.task);
+  const enabled = ports.task.view.task.mode === 'research' || !!ports.task.priorResearchPolicy;
+  const scope = enabled ? workspaceCandidateReadKey(ports.task) : null;
   useEffect(() => {
-    const owner = new PanelReadOwner<UserResearchView>();
-    reads.current = owner;
-    ports.setResearchLoading(true);
+    ports.setResearchLoading(scope !== null);
     ports.setResearchView(null);
     ports.setResearchAck(null);
     ports.setResearchError('');
+    if (scope === null) return;
+    const owner = new PanelReadOwner<UserResearchView>();
+    reads.current = owner;
     return () => {
       owner.dispose();
       if (reads.current === owner) reads.current = null;
@@ -33,9 +35,12 @@ export function useWorkspaceResearchRead(ports: Ports): void {
   }, [scope]);
   useEffect(() => {
     const owner = reads.current;
-    if (!owner) return;
+    if (!owner || scope === null) return;
     const current = () =>
-      reads.current === owner && workspaceCandidateReadKey(latest.current.task) === scope;
+      reads.current === owner &&
+      (latest.current.task.view.task.mode === 'research' ||
+        latest.current.task.priorResearchPolicy) &&
+      workspaceCandidateReadKey(latest.current.task) === scope;
     void owner.select(
       scope,
       async () => {

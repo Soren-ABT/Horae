@@ -13,6 +13,7 @@ import {
 import {
   CreateAndStartUserTaskInputSchema,
   CreateAndStartResourceTaskInputSchema,
+  InitialReasoningSchema,
   UserOpenReplayInputSchema,
 } from '../../../../packages/contracts/src/user-open.js';
 
@@ -57,10 +58,23 @@ const DraftText = z.string().max(32768);
 const PendingForkSchema = z.strictObject({ version: z.literal(1), value: ForkUserTaskInputSchema });
 const SideChatSchema = z.strictObject({
   version: z.literal(1),
-  value: z.strictObject({
-    message: DraftText,
-    branch: z.strictObject({ input: ForkUserTaskInputSchema, opened: z.boolean() }).nullable(),
-  }),
+  value: z
+    .strictObject({
+      message: DraftText,
+      branch: z.strictObject({ input: ForkUserTaskInputSchema, opened: z.boolean() }).nullable(),
+      // A side panel and the branch's main composer can have different drafts and
+      // acknowledgements. Never infer ownership from the message text or task ID alone.
+      pending: SubmitUserMessageInputSchema.optional(),
+    })
+    .refine(
+      ({ branch, pending }) =>
+        !pending ||
+        (branch?.opened &&
+          branch.input.forkTaskId === pending.taskId &&
+          (pending.intent === 'ADVANCE' || pending.intent === 'QUEUE') &&
+          !!pending.runPolicy &&
+          !pending.attachments),
+    ),
 });
 export type SideChatDraft = z.infer<typeof SideChatSchema>['value'];
 const emptySideChat: SideChatDraft = { message: '', branch: null };
@@ -70,6 +84,8 @@ const GoalDraftSchema = z.strictObject({
     mode: z.enum(['coding', 'research', 'reasoning', 'general']),
     rootGoal: DraftText,
     hardConstraints: z.array(DraftText).max(32769),
+    pauseGlobalMemory: z.boolean().optional(),
+    initialReasoning: InitialReasoningSchema.optional(),
     projectSnapshot: ProjectSnapshotSummarySchema.optional(),
     connectionKey: z.string().max(512).optional(),
   }),
@@ -121,6 +137,8 @@ export function readGoalDraft(storage = browserStorage): DraftRead<GoalDraft> {
       mode: result.value.mode,
       rootGoal: result.value.rootGoal,
       hardConstraints: result.value.hardConstraints,
+      ...(result.value.pauseGlobalMemory ? { pauseGlobalMemory: true } : {}),
+      ...(result.value.initialReasoning && { initialReasoning: result.value.initialReasoning }),
       ...(result.value.projectSnapshot ? { projectSnapshot: result.value.projectSnapshot } : {}),
       ...(result.value.connectionKey !== undefined
         ? { connectionKey: result.value.connectionKey }
@@ -213,5 +231,8 @@ export function saveSideChat(
   draft: SideChatDraft,
   storage = browserStorage,
 ): string {
-  return write('horae.side-chat.v1:' + taskId, draft, storage);
+  const parsed = SideChatSchema.shape.value.safeParse(draft);
+  if (!parsed.success || (draft.branch && draft.branch.input.taskId !== taskId))
+    return '侧聊草稿与分支不匹配，或消息超过 64 KiB。请核对后重试。';
+  return write('horae.side-chat.v1:' + taskId, parsed.data, storage);
 }

@@ -5,6 +5,7 @@ import { WorkPlanAuthority } from './work-plan.js';
 import { HarnessPolicyAuthority } from './harness-policy.js';
 import { accountCapacity } from './resource-quota.js';
 import { UltraContextCompiler } from './ultra-context-compiler.js';
+import { fitScopeHistory, workerContextBytes } from './scope-history-window.js';
 import { dirname } from 'node:path';
 import {
   canonicalJson,
@@ -329,6 +330,7 @@ export class ClusterTurnAdmission {
         request.knowledge!,
         request.call as import('../../contracts/src/knowledge.js').KnowledgeToolCall,
         JSON.parse(this.artifacts.read(request.resultArtifactHash, 32768).toString('utf8')),
+        request.knowledgeRanking,
       );
       if (
         result.status !== request.resultStatus ||
@@ -588,12 +590,15 @@ export class ClusterTurnAdmission {
     const { t, p, s, none } = frame;
     const { packet, instructions, template, knowledgeBindings, supplementRecords } = context;
     let prompt: string;
+    let maxBytes: number;
     try {
+      maxBytes = workerContextBytes(s.slot);
       prompt = new UltraContextCompiler().worker(
         template.text +
           '\nYou are a delegated worker. Local candidates and memory are unverified. Use localHistory for scoped recall; root private history is unavailable. memoryUpdates must cite source IDs and artifact hashes actually loaded, with exact expectedVersion. Return a version 1 work proposal.',
         packet,
-        s.slot.priceProfile.inputTokenCeiling,
+        maxBytes,
+        (budget) => fitScopeHistory(this.store, this.artifacts, s, context, budget),
       );
     } catch (error) {
       if (!(error instanceof HoraeError)) throw error;
@@ -611,6 +616,7 @@ export class ClusterTurnAdmission {
         prompt,
         manifest: {
           instructions,
+          contextBudget: { hardByteLimit: maxBytes, finalPromptBytes: Buffer.byteLength(prompt) },
           userSupplementSourceRefs: supplementRecords.map((m) => ({
             id: m.id,
             artifactHash: m.artifactHash,
@@ -619,7 +625,9 @@ export class ClusterTurnAdmission {
         },
       },
       knowledgeBindings,
-      Math.min(256 * 1024, s.slot.priceProfile.inputTokenCeiling - s.slot.maxOutputTokens),
+      s.slot.priceProfile.unit === 'modelCalls'
+        ? maxBytes
+        : Math.min(maxBytes, s.slot.priceProfile.inputTokenCeiling - s.slot.maxOutputTokens),
     );
     if (managed.contextJobId) {
       s.pendingContextJobId = managed.contextJobId;
@@ -632,6 +640,13 @@ export class ClusterTurnAdmission {
     delete s.pendingContextJobId;
     delete s.contextManagementRunnable;
     prompt = managed.context.prompt;
+    if (Buffer.byteLength(prompt) > maxBytes) {
+      s.state = 'BLOCKED';
+      s.reason = 'CONTEXT_CAPACITY';
+      this.port.put(p, s);
+      this.port.record(p, 'BLOCKED', s.id, 'root', { reason: s.reason }, s.epoch);
+      return none(s.reason);
+    }
     return { prompt, managed };
   }
   admit(

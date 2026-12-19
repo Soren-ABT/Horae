@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import type { UserWorkspace } from '../../../../../../packages/contracts/src/user-task.js';
 
 type DirectoryPage = {
@@ -61,12 +62,12 @@ export class ProjectDirectory {
         base &&
         (base.summary.id !== baseSnapshotId || base.summary.manifestHash !== baseManifestHash)
       )
-        throw new Error('项目快照已变更，请重新打开目录。');
+        throw new Error(t('项目快照已变更，请重新打开目录。'));
       if (
         edits &&
         (edits.workspace?.revisionHash !== revisionHash || edits.workspace.state !== 'ACTIVE')
       )
-        throw new Error('项目版本已更新，请从当前版本打开目录。');
+        throw new Error(t('项目版本已更新，请从当前版本打开目录。'));
       if (base) {
         for (const entry of base.entries) this.base.add(entry.path);
         this.baseCursor = base.nextAfterPath;
@@ -99,7 +100,7 @@ export class ProjectDirectory {
       this.publish({
         ...this.page,
         pending: false,
-        error: failure instanceof Error ? failure.message : '无法读取项目目录',
+        error: failure instanceof Error ? failure.message : t('无法读取项目目录'),
       });
     }
   };

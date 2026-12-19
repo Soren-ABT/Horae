@@ -1,0 +1,285 @@
+.task-role-summary p {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0;
+  padding: 7px 10px;
+  font-size: var(--text-sm);
+}
+.task-role-summary b {
+  overflow: hidden;
+  max-width: 57%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+.composer-picker
+  > :is(
+    .picker-modes,
+    .task-role-summary,
+    .composer-menu-divider,
+    .picker-confirm,
+    .picker-hint,
+    .composer-menu-note,
+    button
+  ) {
+  flex-shrink: 0;
+}
+.composer-picker .picker-confirm button.picker-item {
+  color: var(--accent-strong);
+  background: var(--surface-soft);
+}
+.composer-picker .composer-menu-divider[data-compact='true'] ~ button[role^='menuitem'] {
+  min-height: 32px;
+  padding: 5px 10px;
+}
+.composer-model-controls {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  margin-left: auto;
+  min-width: 0;
+  border-radius: 18px;
+}
+.composer-model-controls:has(.is-open),
+.composer-model-controls:hover {
+  background: var(--surface-soft);
+}
+.composer-options .composer-model-controls .composer-option-trigger {
+  height: 30px;
+  border-radius: inherit;
+  padding-inline: 8px;
+  gap: 4px;
+  font-size: var(--text-sm);
+}
+.composer-model-controls .composer-option-model {
+  color: var(--text);
+}
+.composer-model-controls .composer-option-mode {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+.composer-model-controls .composer-option-trigger:is(.is-open, :hover) {
+  background: var(--surface-sunken);
+}
+.composer-options .composer-picker {
+  width: min(298px, 100cqi);
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 5px;
+  border-radius: 18px;
+  max-height: min(442px, calc(68dvh / var(--app-ui-scale, 1)));
+  overflow: auto;
+}
+.composer-picker .picker-content,
+.composer-picker .chat-model-directory {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.composer-picker .picker-content:has(.picker-modes) {
+  flex-shrink: 0;
+}
+.composer-picker .picker-results {
+  min-height: 72px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  scroll-padding: 4px;
+}
+.composer-picker .picker-heading,
+.composer-picker .picker-add-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  padding: 5px 6px 5px 10px;
+  min-height: 32px;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+.composer-picker .picker-add-caption {
+  border-top: 1px solid var(--line);
+  margin-top: 4px;
+  padding-block: 9px 2px;
+  color: var(--accent-strong);
+}
+.composer-picker .chat-model-directory input[type='search'] {
+  border: none;
+  background: var(--surface-soft);
+  border-radius: 10px;
+  padding: 6px 10px;
+  margin: 3px 4px;
+  width: calc(100% - 8px);
+  font-size: var(--text-sm);
+  flex-shrink: 0;
+}
+.composer-picker button:is(.picker-item, .picker-back),
+.composer-picker .picker-modes button,
+.composer-picker .picker-links button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  min-height: 32px;
+  font-size: 14px;
+  font-weight: 400;
+  border-radius: 11px;
+  color: var(--text);
+}
+.composer-picker button:is(.picker-item, .picker-back) > svg,
+.composer-picker :is(.picker-modes, .picker-links) button > svg {
+  width: 16px;
+  height: 16px;
+  margin-top: 0;
+  color: inherit;
+}
+.composer-picker button.picker-back {
+  width: auto;
+  min-height: 24px;
+  padding: 3px 6px;
+  gap: 3px;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+.composer-picker .picker-item > b {
+  font-weight: 400;
+  flex: 1;
+}
+.composer-picker .picker-item > :is(b, small),
+.composer-picker .chat-model-provider,
+.composer-options .composer-popover-add button > small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.composer-picker .picker-item > small {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  max-width: 56%;
+}
+.composer-picker button.picker-default {
+  display: grid;
+  grid-template-columns: 1fr 16px;
+  gap: 0;
+}
+.composer-picker .picker-default > small {
+  grid-column: 1;
+  max-width: 100%;
+}
+.composer-picker .picker-default > svg {
+  grid-column: 2;
+  grid-row: 1 / 3;
+}
+.composer-picker .picker-role > b {
+  flex: 0 0 auto;
+}
+.composer-picker .picker-role > small {
+  margin-inline-start: auto;
+}
+.composer-picker .picker-role > svg {
+  color: var(--text-muted);
+  width: 13px;
+}
+.composer-picker button.picker-item[aria-checked='true'] {
+  background: transparent;
+}
+.composer-picker button.picker-item:not(:disabled):is(:hover, :focus-visible),
+.composer-picker button.picker-back:not(:disabled):hover,
+.composer-picker .picker-links button:is(:hover, :focus-visible) {
+  background: var(--surface-soft);
+}
+.composer-picker .picker-hint {
+  padding: 7px 10px;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+.composer-picker .picker-modes,
+.composer-picker .picker-links {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: center;
+  flex-shrink: 0;
+}
+.composer-picker .picker-modes {
+  margin: 6px 6px 8px;
+  background: var(--surface-soft);
+  border-radius: 13px;
+  padding: 3px;
+}
+.composer-picker .picker-modes button,
+.composer-picker .picker-links button {
+  justify-content: center;
+  gap: 5px;
+  text-align: center;
+  font-size: var(--text-sm);
+  padding: 5px;
+  color: var(--text-secondary);
+}
+.composer-picker .picker-modes button[aria-checked='true'] {
+  background: var(--surface);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 11%);
+  color: var(--accent-strong);
+  font-weight: 550;
+}
+.composer-picker .picker-links {
+  border-top: 1px solid var(--line);
+  margin-top: 4px;
+  padding-top: 4px;
+}
+.composer-picker .picker-links button > strong {
+  color: inherit;
+  font: inherit;
+}
+.composer-picker .picker-links button > svg {
+  height: 14px;
+  width: 14px;
+}
+.composer-options .composer-popover-add {
+  width: min(530px, 100cqi);
+  border-radius: 17px;
+  padding: 6px;
+  left: 0;
+}
+.composer-options .composer-popover-add button[role='menuitem'] {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  padding: 6px 10px;
+  min-height: 34px;
+}
+.composer-options .composer-popover-add .composer-menu-caption {
+  padding-block: 5px;
+}
+.composer-options .composer-popover-add button[role='menuitem'] > strong {
+  flex-shrink: 0;
+  max-width: 100%;
+  font-weight: 400;
+}
+.composer-options .composer-popover-add button[role='menuitem'] > svg {
+  margin-top: 0;
+}
+.composer-options .composer-popover-add button > small {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+@container composer-toolbar (max-width: 420px) {
+  .composer-options .composer-model-controls .composer-option-trigger {
+    padding: 0 5px;
+    font-size: var(--text-xs);
+  }
+  .composer-options .composer-popover-add button > small {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  .composer-options .composer-popover button[role^='menuitem'] {
+    min-height: 44px;
+  }
+}

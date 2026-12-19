@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { z } from 'zod';
 import {
   RESEARCH_LIMITS,
@@ -50,7 +51,7 @@ export function readDraft(
   } catch {
     return {
       value: null,
-      error: '本机科研草稿无法恢复；已提交证据包不受影响。请先核对已保存版本。',
+      error: t('本机科研草稿无法恢复；已提交证据包不受影响。请先核对已保存版本。'),
     };
   }
 }
@@ -74,6 +75,6 @@ export function saveDraft(
     (storage ?? localStorage).setItem(draftKey(taskId), raw);
     return '';
   } catch {
-    return '科研草稿尚未保存到本机；请保留当前窗口或复制 JSON 后重试。';
+    return t('科研草稿尚未保存到本机；请保留当前窗口或复制 JSON 后重试。');
   }
 }

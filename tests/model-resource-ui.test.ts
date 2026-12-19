@@ -10,10 +10,14 @@ import {
   resourceError,
 } from '../apps/desktop/src/renderer/model-resources.js';
 import {
+  collaborationSelection,
+  newChatIssue,
   ResourceComposerOptions,
   resourceReady,
   resourceModelLabel,
 } from '../apps/desktop/src/renderer/resource-composer.js';
+import { ExistingPoolMemberRow } from '../apps/desktop/src/renderer/resource-settings/resource-pool-rows.js';
+import { eligibleMembers } from '../apps/desktop/src/renderer/resource-settings/resource-presentation.js';
 import { UltraGraph } from '../apps/desktop/src/renderer/ultra-graph.js';
 import { readFirstSend, saveFirstSend } from '../apps/desktop/src/renderer/draft-storage.js';
 
@@ -83,8 +87,64 @@ describe('role model resources interface', () => {
     expect(html).not.toMatch(/data-resource-role="CONTEXT"[^>]*disabled/);
     expect(html).not.toContain('多 Agent');
     expect(html).not.toContain('API Key');
-    expect(html).toContain('计入任务费用');
-    expect(html.replace('计入任务费用', '')).not.toMatch(noMoney);
+    expect(html).toContain('计入任务调用次数');
+    expect(html).not.toMatch(noMoney);
+    expect(html).toContain('新会话默认');
+    expect(html).toContain('可分配 1/1');
+    expect(html).toContain('已有会话可手动更新');
+  });
+  it('explains unavailable members and disables incompatible additions without dropping old rows', () => {
+    const stale: ModelResourceCatalog = {
+      ...catalog,
+      models: [
+        { ...catalog.models[0]! },
+        { ...catalog.models[0]!, id: 'other', label: '无视觉模型' },
+      ],
+      pools: [{ ...catalog.pools[0]!, role: 'VISION' }],
+      preferences: { ...catalog.preferences, contextManagement: true },
+    };
+    expect(eligibleMembers(stale, 'VISION')).toEqual([]);
+    const html = renderToStaticMarkup(
+      createElement(ModelResourceSettings, { catalog: stale, enabled: true, onChange: vi.fn() }),
+    );
+    expect(html).toContain('可分配 0/1');
+    expect(html).toContain('请先为上下文管理分配可用模型。');
+    const row = renderToStaticMarkup(
+      createElement(ExistingPoolMemberRow, {
+        catalog: stale,
+        role: 'VISION',
+        pool: stale.pools[0],
+        memberIds: ['model'],
+        addModelId: 'other',
+        setAddModelId: vi.fn(),
+        busy: false,
+        onChange: vi.fn(),
+        savePool: vi.fn(),
+      }),
+    );
+    expect(row).toMatch(
+      /<option[^>]*disabled[^>]*>无视觉模型 · DeepSeek · 请在模型参数中确认支持图片输入/,
+    );
+    expect(row).toMatch(/<button[^>]*disabled[^>]*>加入/);
+    stale.models[0]!.capabilities = { ...stale.models[0]!.capabilities, vision: true };
+    expect(eligibleMembers(stale, 'VISION')).toHaveLength(1);
+  });
+  it('clears a pin only when changing strategy and explains the missing Ultra role', () => {
+    const preferences = { ...catalog.preferences, pinnedModelEntryId: 'model' };
+    expect({ ...preferences, ...collaborationSelection('SINGLE', 'SINGLE') }).toEqual(preferences);
+    const ultra = {
+      ...catalog,
+      preferences: { ...preferences, ...collaborationSelection('SINGLE', 'ULTRA') },
+    };
+    expect(ultra.preferences.pinnedModelEntryId).toBeNull();
+    expect(newChatIssue(ultra)).toContain('指挥者');
+    const commander = { ...catalog.pools[0]!, role: 'COMMANDER' as const };
+    expect(newChatIssue({ ...ultra, pools: [commander] })).toContain('大模型执行者');
+    expect(resourceReady({ ...ultra, pools: [...ultra.pools, commander] })).toBe(true);
+    expect(collaborationSelection('ULTRA', 'SINGLE')).toEqual({
+      strategy: 'SINGLE',
+      pinnedModelEntryId: null,
+    });
   });
   it('stores one connection separately from model parameters and never prints saved credentials', () => {
     const api = renderToStaticMarkup(
@@ -111,14 +171,14 @@ describe('role model resources interface', () => {
     expect(model).not.toContain('API Key');
     expect(model).not.toMatch(noMoney);
   });
-  it('has only Single and Ultra as execution modes, with review an independent checkbox', () => {
+  it('offers Single and Ultra without an extra review control', () => {
     const html = renderToStaticMarkup(
       createElement(ResourceComposerOptions, { catalog, onChange: vi.fn() }),
     );
     expect(html).toContain('Ultra');
     expect(html).toContain('单执行者');
     expect(html).not.toMatch(/多 Agent|双模型/);
-    expect(html).toMatch(/role="menuitemcheckbox"[^>]*>[\s\S]*?额外审阅/);
+    expect(html).not.toContain('额外审阅');
   });
   it('does not start an Ultra task without a commander or silently replace an invalid pin', () => {
     expect(resourceReady(catalog)).toBe(true);
@@ -172,18 +232,45 @@ describe('role model resources interface', () => {
       }),
     ).toBe(false);
     const html = renderToStaticMarkup(
-      createElement(ResourceComposerOptions, { catalog: pinned, onChange: vi.fn() }),
+      createElement(ResourceComposerOptions, {
+        catalog: pinned,
+        initialView: 'model',
+        onChange: vi.fn(),
+      }),
     );
     expect(html).toContain('指定指挥者');
     expect(html).toContain('专用指挥模型');
     expect(html).not.toContain('执行模型池');
     expect(html).not.toContain('<strong>执行模型</strong>');
     expect(html).not.toContain('按需推理');
-    expect(html).toContain('额外审阅');
+    expect(html).not.toContain('额外审阅');
+    const roleMarkup = renderToStaticMarkup(
+      createElement(ResourceComposerOptions, {
+        catalog: pinned,
+        initialView: 'overview',
+        onChange: vi.fn(),
+      }),
+    );
+    expect(roleMarkup).toContain('指挥者 · 专用指挥模型');
+    expect(roleMarkup).toContain('大模型执行者 · 执行模型');
+    expect(roleMarkup).toContain('小模型执行者 · 可选');
+    expect(roleMarkup).not.toContain('推理');
+    expect(
+      newChatIssue({
+        ...pinned,
+        preferences: { ...pinned.preferences, ultraLargeModelEntryId: 'commander' },
+      }),
+    ).toContain('大模型执行者');
+    expect(
+      newChatIssue({
+        ...pinned,
+        preferences: { ...pinned.preferences, ultraSmallModelEntryId: 'missing' },
+      }),
+    ).toContain('小模型执行者');
     const single = renderToStaticMarkup(
       createElement(ResourceComposerOptions, { catalog, onChange: vi.fn() }),
     );
-    expect(single).toContain('额外审阅');
+    expect(single).not.toContain('额外审阅');
     expect(single).not.toContain('按需推理');
   });
   it('does not present an incompatible structured-text model as ready', () => {

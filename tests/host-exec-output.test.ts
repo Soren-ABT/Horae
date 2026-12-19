@@ -6,6 +6,7 @@ import { ArtifactStore, Store } from '../packages/storage/src/index.js';
 import { HostExecAuthority } from '../packages/kernel/src/host-exec-state.js';
 import { HostExecRunner, hostExecOutput } from '../packages/kernel/src/host-exec-runner.js';
 import { hostExecEnvironment } from '../packages/contracts/src/host-exec.js';
+import { appendJobPage } from '../apps/desktop/src/renderer/host-exec.js';
 
 const opened = new Set<{ store: Store; directory: string }>();
 afterEach(() => {
@@ -30,6 +31,35 @@ function open() {
 }
 
 describe('host execution live output', () => {
+  it('appends only the selected job and exact byte cursor, and distinguishes a missing log', () => {
+    const page = {
+      jobId: 'job-1',
+      offsetBytes: 0,
+      nextOffsetBytes: 3,
+      totalBytes: 4,
+      content: '中',
+      integrity: 'OK' as const,
+    };
+    const first = appendJobPage(null, page, false);
+    const end = { ...page, offsetBytes: 3, nextOffsetBytes: null, content: '!' };
+    expect(appendJobPage(first, { ...end, jobId: 'job-2' }, true)).toBe(first);
+    expect(appendJobPage(first, page, true)).toBe(first);
+    const complete = appendJobPage(first, end, true);
+    expect(complete).toMatchObject({ text: '中!', offset: 4, more: false });
+    expect(appendJobPage(complete, end, true)).toBe(complete);
+    const missing = {
+      ...page,
+      offsetBytes: 0,
+      nextOffsetBytes: null,
+      totalBytes: 0,
+      content: '',
+      integrity: 'MISSING_LOG' as const,
+    };
+    expect(appendJobPage(complete, missing, true)).toMatchObject({
+      text: '',
+      integrity: 'MISSING_LOG',
+    });
+  });
   it('exposes chunks while the process is still running', async () => {
     const runner = open();
     const script = [

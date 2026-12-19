@@ -1,5 +1,9 @@
 /** Closed persisted field sets audited against owning writers; reference semantics live in domain rules. */
 export const USER_RECORD_FIELDS: Readonly<Record<string, string>> = {
+  'global-memory-profile': 'revision enabled items',
+  'global-memory-scope': 'taskId revision paused',
+  'agentmd-profile': 'revision enabled builtin personal preferences chapters',
+  'agentmd-run': 'taskId runId sources',
   'artifact-export': 'id taskId artifactHash fileName bytes createdAt',
   'attachment-intake':
     'requestId intentHash revision state createdAt updatedAt sources profileHash resourceHash attempts attemptId ownerEpoch activeProcess exitUnconfirmed cancelRequested diagnostics manifestHash registrationHash',
@@ -12,9 +16,9 @@ export const USER_RECORD_FIELDS: Readonly<Record<string, string>> = {
     'attemptHash attemptOperationIds id taskId scopeId parentCandidateId turnId operationId artifactHash version inputVersion contractVersion authorizationVersion conditionSetHash conditionIds workspaceRevisionHash dossierRef readSet createdSequence',
   'compaction-breaker': 'updatedAt suspendedAt lastFailure sessionId consecutive suspended',
   connection:
-    'credentialRef deleted id label provider model revision verification baseUrl parameters',
+    'credentialRef deleted id label provider model revision verification baseUrl parameters contextTokens',
   'connection-history':
-    'id label provider model revision credentialRef verification deleted baseUrl parameters',
+    'id label provider model revision credentialRef verification deleted baseUrl parameters contextTokens',
   'context-compaction':
     'id sessionId taskId consumerKey trigger state surfaceOp baseRevision from to shadowedSeqs shadowedTurnIds startedAt finishedAt provider summaryHash artifactHash applied recovered failure',
   'context-consumer':
@@ -79,7 +83,7 @@ export const USER_RECORD_FIELDS: Readonly<Record<string, string>> = {
   'model-execution':
     'operationId taskId requestArtifactHash request maxOutputTokens config priceProfile priceProfileHash binding turnKey inputVersion contractVersion attemptHash contextJobId originRuntime consumer nativeSessionId contextArtifactHash turnId',
   'model-result':
-    'operationId taskId nativeUsage nativeCompletionHash reason terminal hasErrors candidateArtifactHash responseArtifactHash billing streamArtifactHash timing paymentRequired',
+    'operationId taskId nativeUsage nativeCompletionHash reason terminal hasErrors candidateArtifactHash responseArtifactHash partialResponseArtifactHash reasoningSummary reasoningSummaryTruncated billing streamArtifactHash timing paymentRequired failure requestRejected toolProtocolError nativeWriteTruncated textWriteTruncated emptyReply contextWindowExceeded answerInterrupted nativeToolAbsent',
   'model-task-plan': 'taskId kind prompt modelBinding priceProfile maxOutputTokens reservation',
   'native-pending': 'sessionId operationId turnId promptHash advertisedTools',
   'native-session':
@@ -123,7 +127,7 @@ export const USER_RECORD_FIELDS: Readonly<Record<string, string>> = {
   'reasoning-stage':
     'accepted execution dialogue id taskId workUnitId epoch turnId ordinal operationId artifactHash kind',
   'reasoning-work-unit':
-    'rootModelBinding recallReasoningStages executionPlan executionState dialogue dialogueInterventions origin autoPolicyRevision autoTriggerId assurance checkCoverage userMessages recallMessageIds recallSources recallToolRequestIds recallKnowledge recallStages history taskId revision sourceRunId requestHash question configArtifactHash target sourceRevisionHash slot state waitReason reason maxCalls callsAllocated budgetMicroUsd frontier candidate checks createdSequence consumer execution workUnitId epoch inputVersion contractVersion authorizationVersion ownerEpoch',
+    'singlePass rootModelBinding recallReasoningStages executionPlan executionState dialogue dialogueInterventions origin autoPolicyRevision autoTriggerId assurance checkCoverage userMessages recallMessageIds recallSources recallToolRequestIds recallKnowledge recallStages history taskId revision sourceRunId requestHash question configArtifactHash target sourceRevisionHash slot state waitReason reason maxCalls callsAllocated budgetMicroUsd frontier candidate checks createdSequence consumer execution workUnitId epoch inputVersion contractVersion authorizationVersion ownerEpoch',
   'reasoning-yield': 'operationId taskId workUnitId runId unusedAllocationReturned',
   'research-check':
     'id taskId policyRevision dossier items unknownCoverage deliveryEligible usage artifactHash createdAt inputVersion contractVersion authorizationVersion ownerEpoch',
@@ -149,9 +153,9 @@ export const USER_RECORD_FIELDS: Readonly<Record<string, string>> = {
     'version id revision label deleted verification apiConnectionId model capabilities maxOutputTokens enabled expectedRevision parameters',
   'resource-pool': 'revision enabled role members defaultModelEntryId strategy',
   'resource-preferences':
-    'revision strategy executorPool pinnedModelEntryId extraReview reviewRounds autoReasoning reasoning contextManagement limits workspaceEdits approvalMode memoryProjectIds',
+    'revision strategy executorPool pinnedModelEntryId ultraLargeModelEntryId ultraSmallModelEntryId extraReview reviewRounds autoReasoning reasoning contextManagement limits workspaceEdits approvalMode memoryProjectIds',
   'resource-release':
-    'external settled operationId taskId groupId apiConnectionId credentialGeneration releasedAt reservedTokens identityHash',
+    'external settled operationId taskId groupId apiConnectionId credentialGeneration releasedAt retriedAt reservedTokens identityHash',
   'resource-root-handoff': 'taskId epoch artifactHash routeDecisionId previousPlanId',
   'resource-route':
     'version id taskId scopeId epoch role snapshotHash modelEntryId reason candidate',
@@ -178,7 +182,8 @@ export const USER_RECORD_FIELDS: Readonly<Record<string, string>> = {
     'taskId scopeId operationId inputHash sequence receipts authorizationVersion contractVersion',
   'task-memory-version':
     'schemaVersion recordedAt details dependencies retrievalState sourceBindings conditions recheckWhen producer kind id version taskId scopeId key content sources operationId inputVersion contractVersion authorizationVersion state previousVersion',
-  'task-resources': 'version taskId revision catalogRevision preferences pools artifactHash',
+  'task-resources':
+    'version taskId revision catalogRevision preferences directChatModelId pools artifactHash',
   'task-runtime':
     'revision policyArtifactHash taskId architecture implementationVersion generation controllerStateId resourcesSnapshotId migrationId',
   'tool-surface-expansion': 'names',
@@ -190,7 +195,8 @@ export const USER_RECORD_FIELDS: Readonly<Record<string, string>> = {
     'planId revision generation phase round inputVersion contractVersion authorizationVersion id taskId turnId artifactHash stageArtifactHash createdAt',
   'user-handoff':
     'id taskId artifactHash createdAt reason from to inputVersion contractVersion authorizationVersion sourceRevision committedRevision ownerEpoch',
-  'user-inbox': 'requestHash request messageBytes attachmentReferenceBytes receipt fence',
+  'user-inbox':
+    'requestHash request messageBytes attachmentReferenceBytes receipt fence queuePosition queuePredecessorId',
   'user-inbox-outbox': 'submissionId taskId sequence status runId',
   'user-knowledge-grant':
     'taskId collectionId generationHash catalogHash authorizationVersion state documentIds',
@@ -206,7 +212,7 @@ export const USER_RECORD_FIELDS: Readonly<Record<string, string>> = {
   'user-tool-budget':
     'callsAllocated resultBytesUsed resultBytesReserved scannedBytesUsed scannedBytesReserved',
   'user-tool-request':
-    'originRuntime consumer batchIndex ruleFingerprint id taskId sourceTurnId sourceOperationId sourceProposalHash inputVersion contractVersion authorizationVersion snapshotId manifestHash capabilityManifestHash call knowledge research webSearchRevision mcpBinding executionJobId workspaceId revisionHash writtenBytesReserved argsHash state reason attemptId attempt dispatchedAt settledAt resultBytesReserved scannedBytesReserved resultArtifactHash receiptArtifactHash resultStatus consumedByTurn',
+    'originRuntime consumer batchIndex ruleFingerprint id taskId sourceTurnId sourceOperationId sourceProposalHash inputVersion contractVersion authorizationVersion snapshotId manifestHash capabilityManifestHash call knowledge knowledgeRanking research webSearchRevision mcpBinding executionJobId workspaceId revisionHash writtenBytesReserved argsHash state reason attemptId attempt dispatchedAt settledAt resultBytesReserved scannedBytesReserved resultArtifactHash receiptArtifactHash resultStatus consumedByTurn',
   'user-turn':
     'evidenceFingerprint dialogueReportWorkUnitId legacyDialogueReportWorkUnitId duringDialogue reasoningAdvisory reasoning collaboration id taskId runId ordinal turnKey inputVersion contractVersion operationId status startedAt settledAt contextArtifactHash requestArtifactHash responseArtifactHash proposalKind capabilityManifestHash',
 };

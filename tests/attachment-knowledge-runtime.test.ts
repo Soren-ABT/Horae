@@ -509,30 +509,19 @@ describe('actual root and local reasoning attachment knowledge runtime', () => {
       credential: async () => 'OFFLINE',
       fetch: driver.fetch,
     });
-    let result = await e.client.request<UserReasoningView>('control.userReasoningGet', {
+    const result = await e.client.request<UserReasoningView>('control.userReasoningGet', {
       taskId: e.taskId,
       workUnitId,
     });
     expect(driver.fetch).toHaveBeenCalledTimes(3);
-    expect(result.unit.state).toBe('WAITING');
-    expect(result.unit.waitReason).toBe('CHECK');
+    expect(result.unit.state).toBe('RETURNED');
+    expect(result.unit.waitReason).toBeNull();
     expect(result.unit.checks).toEqual([]);
     expect(result.unit.candidate).not.toBeNull();
     expect((await e.state()).state.candidate).toEqual(before.state.candidate);
     expect((await e.state()).state.frontier).toEqual(before.state.frontier);
     expect((await e.state()).view.budget).toMatchObject({ spent: 30, reserved: 0, unknown: 0 });
-    result = await e.mutate<UserReasoningView>('control.userReasoningCheck', {
-      taskId: e.taskId,
-      workUnitId,
-      expectedRevision: result.unit.revision,
-      expectedEpoch: result.unit.epoch,
-      candidateTurnId: result.unit.candidate!.turnId,
-      candidateArtifactHash: result.unit.candidate!.artifactHash,
-      status: 'INCONCLUSIVE',
-      reason: 'Offline fixture records a scoped read only, without scientific or semantic proof.',
-    });
-    expect(result.unit.state).toBe('RETURNED');
-    expect(result.unit.checks[0]!.status).toBe('INCONCLUSIVE');
+    expect(result.allowedActions.handoff).toBe(true);
     expect((await e.state()).run!.state).toBe('STOPPED');
     expect((await e.state()).view.task.status).not.toBe('ACCEPTED');
     expect(driver.fetch).toHaveBeenCalledTimes(3);

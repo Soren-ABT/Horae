@@ -6,12 +6,24 @@ import type { ArtifactStore, Store } from '../../storage/src/index.js';
 import { PUBLIC_MESSAGE } from '../../storage/src/task-read-indexes.js';
 import { reportWorkSqlKinds, withoutReportWorkUnitSql } from './report-work-message.js';
 
-type MessageSummary = Pick<UserMessageRecord, 'id' | 'sequence' | 'role' | 'artifactHash'>;
+import type { HistoricalToolOutcome } from './historical-tool-outcome.js';
+type MessageSummary = Pick<UserMessageRecord, 'id' | 'sequence' | 'role' | 'artifactHash'> &
+  Partial<Pick<UserMessageRecord, 'kind' | 'turnId' | 'operationId'>>;
 export function sessionMessageExcerpt(
   artifacts: Pick<ArtifactStore, 'readRange'>,
   message: MessageSummary,
   maxBytes: number,
+  history?: HistoricalToolOutcome,
 ): SessionMessage {
+  const replacement = history?.message(message);
+  if (replacement)
+    return {
+      id: message.id,
+      sequence: message.sequence,
+      role: message.role,
+      text: replacement,
+      truncated: false,
+    };
   const { bytes, size } = artifacts.readRange(message.artifactHash, 0, maxBytes);
   const truncated = bytes.length !== size;
   const text = new TextDecoder().decode(bytes, { stream: truncated });
@@ -40,7 +52,8 @@ export function sessionMessageRows(
   return store.db
     .prepare<[string, number, number], MessageSummary>(
       `SELECT message.id, json_extract(message.json,'$.sequence') AS sequence,
-    json_extract(message.json,'$.role') AS role, json_extract(message.json,'$.artifactHash') AS artifactHash
+    json_extract(message.json,'$.role') AS role, json_extract(message.json,'$.kind') AS kind,
+    json_extract(message.json,'$.turnId') AS turnId, json_extract(message.json,'$.operationId') AS operationId, json_extract(message.json,'$.artifactHash') AS artifactHash
     ${publicSessionMessagesSql} AND json_extract(message.json,'$.taskId')=? AND json_extract(message.json,'$.sequence')>?
     ORDER BY json_extract(message.json,'$.sequence'),message.id LIMIT ?`,
     )
@@ -80,7 +93,8 @@ export function publicSessionHistory(
       ? 'json'
       : `json_object('id',json_extract(json,'$.id'),
     'sequence',json_extract(json,'$.sequence'),'role',json_extract(json,'$.role'),
-    'artifactHash',json_extract(json,'$.artifactHash'))`;
+    'kind',json_extract(json,'$.kind'),'turnId',json_extract(json,'$.turnId'),
+    'operationId',json_extract(json,'$.operationId'),'artifactHash',json_extract(json,'$.artifactHash'))`;
   const rows = store.db
     .prepare(
       `SELECT ${projection} AS json ${publicSessionMessagesSql}

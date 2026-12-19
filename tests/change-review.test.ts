@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { canonicalJson } from '../packages/contracts/src/index.js';
 import { ArtifactStore } from '../packages/storage/src/index.js';
+import { replyEditRevisions } from '../packages/kernel/src/reply-change-revisions.js';
 import { loadProjectManifest } from '../packages/projects/src/index.js';
 import {
   createWorkspaceRevision,
@@ -107,7 +108,9 @@ function environment() {
     return { hash, revision: loadWorkspaceRevision(directory, hash) };
   };
   let head: string | null = null;
+  const owners = new Map<string, string>();
   const authority = new ChangeReviewAuthority({
+    replyEdits: (_task, ids) => new Map([...owners].filter(([, message]) => ids.includes(message))),
     workspace: (): ChangeReviewWorkspace | null =>
       head === null ? null : { id: 'ws-1', revisionHash: head, state: 'ACTIVE' },
     dataDir: directory,
@@ -115,6 +118,7 @@ function environment() {
   });
   return {
     directory,
+    owners,
     artifacts,
     entry,
     manifest,
@@ -128,6 +132,162 @@ function environment() {
 }
 
 describe('change sets', () => {
+  it('replays only settled edits from the public reply, including a still-open reply', () => {
+    const hash = 'a'.repeat(64);
+    const edit = (turnId: string) => ({
+      id: turnId,
+      turnId,
+      role: 'assistant' as const,
+      kind: 'tool' as const,
+    });
+    const answer = (turnId: string) => ({ ...edit(turnId), kind: 'answer' as const });
+    const events = [
+      edit('first'),
+      { ...answer('internal'), internal: true },
+      edit('second'),
+      answer('reply'),
+      edit('third'),
+      { ...edit('private'), reasoningWorkUnitId: 'worker' },
+    ];
+    const receipt = (sourceTurnId: string) => ({
+      sourceTurnId,
+      state: 'SUCCEEDED' as const,
+      call: { name: 'workspace.edit' as const },
+      resultArtifactHash: sourceTurnId,
+    });
+    const receipts = ['first', 'second', 'third', 'private'].map(receipt);
+    const read = (key: string) =>
+      Buffer.from(
+        JSON.stringify({
+          workspaceId: 'ws-1',
+          revisionHash: hash,
+          snapshotId: 'snap',
+          manifestHash: hash,
+          status: 'OK',
+          truncated: false,
+          nextCursor: null,
+          nextOffsetBytes: null,
+          sourceRefs: [],
+          scannedBytes: 0,
+          payload: {
+            kind: 'edit',
+            nextRevisionHash: { first: '1', second: '2', third: '3', private: '4' }[key]!.repeat(
+              64,
+            ),
+            writtenBytes: 1,
+            changes: [{ path: 'x', beforeHash: null, afterHash: hash }],
+          },
+        }),
+      );
+    expect(replyEditRevisions(events, receipts, ['reply', 'third', 'private'], read)).toEqual(
+      new Map([
+        ['1'.repeat(64), 'reply'],
+        ['2'.repeat(64), 'reply'],
+        ['3'.repeat(64), 'third'],
+      ]),
+    );
+    expect(replyEditRevisions([...events, answer('next')], receipts, ['third'], read).size).toBe(0);
+    expect(replyEditRevisions([...events, answer('next')], receipts, ['next'], read)).toEqual(
+      new Map([['3'.repeat(64), 'next']]),
+    );
+    expect(
+      replyEditRevisions(
+        events,
+        receipts.map((r) => ({ ...r, state: 'FAILED' })),
+        ['reply'],
+        read,
+      ).size,
+    ).toBe(0);
+    expect(
+      replyEditRevisions(events, receipts, ['reply'], () => {
+        throw new Error('missing receipt');
+      }).size,
+    ).toBe(0);
+  });
+
+  it('keeps net file counts and immutable before/after pairs after later replies or disk imports', () => {
+    const env = environment();
+    const original = env.entry('answer.ts', 'first');
+    const base = createWorkspaceRevision(
+      env.directory,
+      'ws-1',
+      env.summaryOf(env.manifest([original]).hash, 5),
+    );
+    const temp = env.entry('temp.txt', 'temporary');
+    const one = env.append(base.revisionHash, [env.entry('answer.ts', 'second'), temp]);
+    const final = env.entry('answer.ts', 'third');
+    const two = env.append(one.hash, [final]);
+    env.owners.set(one.hash, 'reply-1');
+    env.owners.set(two.hash, 'reply-1');
+    env.track(two.hash);
+    const query = { taskId: 'task-1', messageIds: ['reply-1'] };
+    const frozen = env.authority.list(query).changeSets;
+    expect(frozen).toHaveLength(1);
+    expect(frozen[0]).toMatchObject({
+      messageId: 'reply-1',
+      revisionHash: two.hash,
+      parentRevisionHash: base.revisionHash,
+      revisionCount: 2,
+      totalAdded: 1,
+      totalRemoved: 1,
+      files: [
+        {
+          path: 'answer.ts',
+          status: 'modified',
+          beforeHash: original.artifactHash,
+          afterHash: final.artifactHash,
+        },
+      ],
+    });
+    const disk = env.append(two.hash, [final, env.entry('manual.txt', 'mine')]);
+    const later = env.append(disk.hash, [
+      env.entry('answer.ts', 'fourth'),
+      env.entry('manual.txt', 'mine'),
+    ]);
+    env.owners.set(later.hash, 'reply-2');
+    env.track(later.hash);
+    expect(env.authority.list(query).changeSets).toEqual(frozen);
+    expect(
+      env.authority.list({ taskId: 'task-1', messageIds: ['reply-2'] }).changeSets[0],
+    ).toMatchObject({
+      revisionHash: later.hash,
+      parentRevisionHash: disk.hash,
+      files: [{ path: 'answer.ts' }],
+    });
+    expect(
+      env.authority.list({ taskId: 'task-1', range: { base: base.revisionHash, end: two.hash } })
+        .changeSets[0]?.files,
+    ).toEqual(frozen[0]?.files);
+    expect(env.authority.list({ taskId: 'task-1' }).total).toBe(4);
+    env.owners.set(later.hash, 'reply-1');
+    const interrupted = env.authority.list(query).changeSets;
+    expect(interrupted.map((set) => set.parentRevisionHash)).toEqual([
+      disk.hash,
+      base.revisionHash,
+    ]);
+    expect(
+      env.authority.list({ ...query, limit: 1, beforeSequence: later.revision.sequence })
+        .changeSets,
+    ).toEqual(frozen);
+  });
+
+  it('omits all changes when a reply restores its starting content', () => {
+    const env = environment();
+    const initial = env.entry('a.txt', 'start');
+    const base = createWorkspaceRevision(
+      env.directory,
+      'ws-1',
+      env.summaryOf(env.manifest([initial]).hash, 5),
+    );
+    const one = env.append(base.revisionHash, [env.entry('a.txt', 'middle')]);
+    const two = env.append(one.hash, [initial]);
+    env.track(two.hash);
+    env.owners.set(one.hash, 'reply');
+    env.owners.set(two.hash, 'reply');
+    expect(env.authority.list({ taskId: 'task-1', messageIds: ['reply'] }).total).toBe(0);
+    expect(env.authority.list({ taskId: 'task-1' }).total).toBe(2);
+  });
+
   it('reports no head when the task has no working copy', () => {
     const env = environment();
     const view = env.authority.list({ taskId: 'task-1' });
@@ -330,7 +490,10 @@ describe('change set undo', () => {
   it('refuses an undo of a working copy that is no longer active', () => {
     const env = environment();
     const directory = env.directory;
+    const owners = new Map<string, string>();
     const authority = new ChangeReviewAuthority({
+      replyEdits: (_task, ids) =>
+        new Map([...owners].filter(([, message]) => ids.includes(message))),
       workspace: () => ({ id: 'ws-1', revisionHash: 'a'.repeat(64), state: 'REVOKED' }),
       dataDir: directory,
       read: (hash) => env.artifacts.read(hash),

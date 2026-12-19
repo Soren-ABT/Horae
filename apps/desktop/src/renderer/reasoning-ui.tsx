@@ -1,6 +1,6 @@
+import { t } from './i18n.js';
 import { flushSync } from 'react-dom';
 import type { UserReasoningView } from '../../../../packages/contracts/src/reasoning-assist.js';
-import { PathLoader } from './design/path-loader.js';
 import { Icon } from './icons.js';
 import { useReasoningDetails, type ReasoningDetailsProps } from './reasoning-detail-controller.js';
 import { ReasoningDetailsView } from './reasoning-detail-view.js';
@@ -42,32 +42,30 @@ export function ReasoningStatus({ data, onOpen }: { data: UserReasoningView; onO
   const label =
     dialogue?.label ??
     (unit.state === 'ACTIVE' ? executionLabel(unit) : null) ??
-    states[unit.state];
+    t(states[unit.state]!);
   const pendingQuestion = isPendingManualQuestion(unit);
   const delivery = pendingQuestion && unit.state === 'RETURNED' ? dialogueDelivery(data) : null;
   const stop =
     pendingQuestion && ['WAITING', 'PAUSED'].includes(unit.state)
       ? dialogueStopReason(unit, data.stages.at(-1))
       : null;
-  const reason = stop?.text ?? (unit.waitReason && !dialogue ? waits[unit.waitReason] : null);
-  const icon =
-    unit.state === 'ACTIVE' && !unit.waitReason ? (
-      <PathLoader compact shape="triangle" />
-    ) : (
-      <Icon name="reasoning" size={15} />
-    );
+  const reason = stop?.text ?? (unit.waitReason && !dialogue ? t(waits[unit.waitReason]!) : null);
+  const icon = (
+    <Icon name="reasoning" size={17} running={unit.state === 'ACTIVE' && !unit.waitReason} />
+  );
   return (
     <button
       type="button"
       className="reasoning-status-line"
       data-pending-report-request={pendingQuestion ? unit.workUnitId : undefined}
-      title={pendingQuestion ? '查看推理详情' : undefined}
+      title={pendingQuestion ? t('查看推理详情') : undefined}
       onClick={(event) => openTranscriptReasoning(event, onOpen)}
     >
       {pendingQuestion ? (
         <>
           <span className="transcript-report-link">
-            {icon}深入推理 · {delivery?.label ?? label}
+            {icon}
+            {t('深入推理 ·')} {delivery?.label ?? label}
             <Icon name="chevron" size={12} />
           </span>
           <span className="transcript-report-question">{unit.question}</span>
@@ -77,10 +75,10 @@ export function ReasoningStatus({ data, onOpen }: { data: UserReasoningView; onO
         <>
           {icon}
           <span>
-            {unit.origin === 'AUTO' ? '自动推理 · ' : ''}
+            {unit.origin === 'AUTO' ? t('自动推理 ·') + ' ' : ''}
             {label}
           </span>
-          {unit.waitReason && !dialogue && <small>{waits[unit.waitReason]}</small>}
+          {unit.waitReason && !dialogue && <small>{t(waits[unit.waitReason]!)}</small>}
           <span className="reasoning-question-preview">{reasoningQuestionLabel(unit)}</span>
           <Icon name="chevron" size={12} />
         </>

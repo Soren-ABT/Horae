@@ -1,21 +1,22 @@
-import { canonicalJson } from '../../contracts/src/index.js';
+import { canonicalJson, HoraeError } from '../../contracts/src/index.js';
 import type { ProviderKind, ProviderRequest } from './types.js';
 
 type Obj = Record<string, unknown>;
 const object = (value: unknown): Obj =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as Obj) : {};
-const array = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
-export interface NativeToolCall {
-  id: string;
-  providerId: string | null;
-  name: string;
-  arguments: unknown;
-}
+export { NativeCompletionError } from './native-completion-items.js';
+import {
+  confirmedNativeItems,
+  NativeCompletionError,
+  type NativeToolCall,
+} from './native-completion-items.js';
+export type { NativeToolCall } from './native-completion-items.js';
 export interface NativeCompletion {
   version: 1;
   provider: ProviderKind;
   items: unknown[];
   calls: NativeToolCall[];
+  toolBatchMode?: 'isolated-reads-v1' | 'isolated-reads-v2';
 }
 
 /** Only call after collectModelEvidence established a complete, valid native terminal. */
@@ -23,90 +24,23 @@ export function completedNativeItems(
   provider: ProviderKind,
   events: Iterable<unknown>,
 ): NativeCompletion {
-  let items: unknown[] = [];
-  const openai = new Map<string, unknown>();
-  const anthropic = new Map<number, { block: Obj; json: string }>();
-  for (const envelope of events) {
-    const e = object(envelope);
-    if (e.type !== 'native' || e.provider !== provider) continue;
-    const raw = object(e.raw);
-    if (provider === 'openai') {
-      if (raw.type === 'response.output_item.done') {
-        const item = object(raw.item);
-        openai.set(String(item.id ?? raw.output_index), item);
-      }
-      if (raw.type === 'response.completed') items = array(object(raw.response).output);
-    } else if (provider === 'anthropic') {
-      if (raw.type === 'message_start')
-        array(object(raw.message).content).forEach((block, index) =>
-          anthropic.set(index, { block: structuredClone(object(block)), json: '' }),
-        );
-      if (raw.type === 'content_block_start')
-        anthropic.set(Number(raw.index), {
-          block: structuredClone(object(raw.content_block)),
-          json: '',
-        });
-      if (raw.type === 'content_block_delta') {
-        const state = anthropic.get(Number(raw.index));
-        if (!state) throw new Error('NATIVE_BLOCK_PAIR_MISSING');
-        const delta = object(raw.delta);
-        if (delta.type === 'text_delta')
-          state.block.text = String(state.block.text ?? '') + String(delta.text ?? '');
-        else if (delta.type === 'thinking_delta')
-          state.block.thinking = String(state.block.thinking ?? '') + String(delta.thinking ?? '');
-        else if (delta.type === 'signature_delta')
-          state.block.signature =
-            String(state.block.signature ?? '') + String(delta.signature ?? '');
-        else if (delta.type === 'input_json_delta') state.json += String(delta.partial_json ?? '');
-      }
-      if (raw.type === 'content_block_stop') {
-        const state = anthropic.get(Number(raw.index));
-        if (state?.json) state.block.input = JSON.parse(state.json);
-      }
-    } else {
-      const candidate = object(array(raw.candidates)[0]);
-      items.push(...array(object(candidate.content).parts));
-    }
+  try {
+    const { items, calls } = confirmedNativeItems(provider, events);
+    const completion: NativeCompletion = {
+      version: 1,
+      provider,
+      items,
+      calls,
+      ...(calls.length > 1 && { toolBatchMode: 'isolated-reads-v2' as const }),
+    };
+    // OpenAI keeps arguments as strings in items. Validate the decoded calls too,
+    // before handing any part of the batch to the model-result transaction.
+    return JSON.parse(canonicalJson(completion)) as NativeCompletion;
+  } catch (error) {
+    if (error instanceof HoraeError && error.code === 'INVALID_JSON')
+      throw new NativeCompletionError('NATIVE_TOOL_INCOMPLETE');
+    throw error;
   }
-  if (provider === 'openai' && !items.length) items = [...openai.values()];
-  if (provider === 'anthropic')
-    items = [...anthropic].sort(([a], [b]) => a - b).map(([, s]) => s.block);
-  const calls: NativeToolCall[] = [];
-  for (const [index, value] of items.entries()) {
-    const item = object(value);
-    if (provider === 'openai' && item.type === 'function_call') {
-      if (
-        typeof item.call_id !== 'string' ||
-        typeof item.name !== 'string' ||
-        typeof item.arguments !== 'string'
-      )
-        throw new Error('NATIVE_TOOL_INCOMPLETE');
-      let args: unknown;
-      try {
-        args = JSON.parse(item.arguments);
-      } catch {
-        args = item.arguments;
-      }
-      calls.push({ id: item.call_id, providerId: item.call_id, name: item.name, arguments: args });
-    } else if (provider === 'anthropic' && item.type === 'tool_use') {
-      if (typeof item.id !== 'string' || typeof item.name !== 'string')
-        throw new Error('NATIVE_TOOL_INCOMPLETE');
-      calls.push({ id: item.id, providerId: item.id, name: item.name, arguments: item.input });
-    } else if (provider === 'google' && item.functionCall) {
-      const call = object(item.functionCall);
-      if (typeof call.name !== 'string') throw new Error('NATIVE_TOOL_INCOMPLETE');
-      const providerId = typeof call.id === 'string' ? call.id : null;
-      calls.push({
-        id: providerId ?? `local-call-${index}`,
-        providerId,
-        name: call.name,
-        arguments: call.args ?? {},
-      });
-    }
-  }
-  if (calls.length > 8 || new Set(calls.map((c) => c.id)).size !== calls.length)
-    throw new Error('NATIVE_TOOL_BATCH_INVALID');
-  return { version: 1, provider, items: JSON.parse(canonicalJson(items)), calls };
 }
 
 export interface NativeExchange {
@@ -139,7 +73,14 @@ function nativeHistoryItems(completion: NativeCompletion): unknown[] {
       (item.type === 'function_call' || item.type === 'tool_use') &&
       typeof item.name === 'string'
     )
-      return { ...item, name: nativeToolWireName(item.name) };
+      return {
+        ...item,
+        name: nativeToolWireName(item.name),
+        ...(item.type === 'tool_use' &&
+        (item.input == null || typeof item.input !== 'object' || Array.isArray(item.input))
+          ? { input: { invalidArguments: item.input ?? null } }
+          : {}),
+      };
     const call = object(item.functionCall);
     if (typeof call.name === 'string')
       return { ...item, functionCall: { ...call, name: nativeToolWireName(call.name) } };
@@ -147,7 +88,7 @@ function nativeHistoryItems(completion: NativeCompletion): unknown[] {
   });
 }
 
-export function buildNativeConversation(input: {
+interface NativeConversationInput {
   provider: ProviderKind;
   prompt: string;
   instructions: string;
@@ -157,11 +98,13 @@ export function buildNativeConversation(input: {
   toolSchema?: unknown;
   /** Per-tool surface: each granted tool is its own function declaration. */
   tools?: readonly NativeToolDeclaration[];
-  /** A host control can accompany either tool surface. Its admission is handled by the kernel. */
-  control?: NativeToolDeclaration;
+  /** Host controls can accompany either tool surface. Admission is handled by the kernel. */
+  control?: NativeToolDeclaration | readonly NativeToolDeclaration[];
   coordinationSchema?: unknown;
-}): ProviderRequest {
-  const { provider, prompt, instructions, exchanges, toolSchema } = input;
+}
+
+function nativeDeclarations(input: NativeConversationInput) {
+  const { toolSchema } = input;
   const wrapper: NativeToolDeclaration = {
     name: 'horae_tool',
     description:
@@ -186,10 +129,16 @@ export function buildNativeConversation(input: {
     },
   };
   const tools = input.tools?.length ? input.tools : toolSchema ? [wrapper] : [];
-  const declarations = [...tools, ...(input.control ? [input.control] : [])].map((tool) => ({
+  const controls = !input.control ? [] : 'name' in input.control ? [input.control] : input.control;
+  return [...tools, ...controls].map((tool) => ({
     ...tool,
     name: nativeToolWireName(tool.name),
   }));
+}
+
+export function buildNativeConversation(input: NativeConversationInput): ProviderRequest {
+  const { provider, prompt, instructions, exchanges } = input;
+  const declarations = nativeDeclarations(input);
   const verify = (e: NativeExchange) => {
     if (e.completion.provider !== provider) throw new Error('NATIVE_PROVIDER_CHANGED');
     if (

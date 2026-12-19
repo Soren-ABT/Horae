@@ -1,11 +1,13 @@
+import { locale, t } from '../../i18n.js';
 import { useEffect, useState } from 'react';
-import type {
-  ScheduledRun,
-  ScheduledTaskView,
+import {
+  needsScheduledInput,
+  type ScheduledRun,
+  type ScheduledTaskView,
 } from '../../../../../../packages/contracts/src/scheduled-task.js';
 import { Dialog } from '../../design/primitives.js';
 import { PanelReadOwner } from '../../panel-read-owner.js';
-import { messageOf } from './scheduled-presentation.js';
+import { messageOf, scheduleRowTiming, scheduledIssueLabel } from './scheduled-presentation.js';
 
 const runStateLabels: Record<ScheduledRun['status'], string> = {
   PENDING: '待运行',
@@ -55,16 +57,16 @@ function useRunHistory(taskId: string, cursor?: string) {
   return { page, error, refresh: () => revise((value) => value + 1) };
 }
 
-async function retryMissedRun(run: ScheduledRun) {
+async function retryScheduledRun(run: ScheduledRun) {
   const key = 'horae.scheduled-retry.v1:' + JSON.stringify([run.scheduleId, run.id]);
   const requestId = localStorage.getItem(key) ?? crypto.randomUUID();
   localStorage.setItem(key, requestId);
   const retried = await window.horae.scheduledTaskRun({
     id: run.scheduleId,
     requestId,
-    missedRunId: run.id,
+    ...(run.status === 'MISSED' ? { missedRunId: run.id } : { retryRunId: run.id }),
   });
-  if (retried.retryOf !== run.id) throw new Error('补跑回执与所选预约不匹配。');
+  if (retried.retryOf !== run.id) throw new Error(t('补跑回执与所选预约不匹配。'));
   if (localStorage.getItem(key) === requestId) localStorage.removeItem(key);
 }
 
@@ -81,7 +83,7 @@ export function ScheduledHistory({
   const { page, error, refresh } = useRunHistory(task.id, cursors.at(-1));
   const [pending, setPending] = useState<string | null>(null);
   const [actionError, setActionError] = useState('');
-  const format = new Intl.DateTimeFormat('zh-CN', {
+  const format = new Intl.DateTimeFormat(locale(), {
     dateStyle: 'medium',
     timeStyle: 'short',
     timeZone: task.timeZone,
@@ -91,7 +93,7 @@ export function ScheduledHistory({
     setPending(run.id);
     setActionError('');
     try {
-      await retryMissedRun(run);
+      await retryScheduledRun(run);
       setCursors([]);
       refresh();
     } catch (failure) {
@@ -101,45 +103,71 @@ export function ScheduledHistory({
     }
   };
   return (
-    <Dialog open title="定时运行历史" onClose={onClose}>
-      <p>
-        {task.title} · {task.timeZone}
-      </p>
+    <Dialog open title={t('定时运行历史')} onClose={onClose}>
+      <div className="scheduled-history-intro">
+        <h3>{task.title}</h3>
+        <p>
+          {scheduleRowTiming(task, new Date(), task.timeZone)} ·{' '}
+          {task.timeZone === 'Asia/Shanghai' ? t('中国时间') : task.timeZone}
+        </p>
+        {task.instruction && task.instruction !== task.title && (
+          <details>
+            <summary>{t('查看任务说明')}</summary>
+            <p>{task.instruction}</p>
+          </details>
+        )}
+      </div>
       {(error || actionError) && <p role="alert">{error || actionError}</p>}
-      {!page && !error && <p role="status">正在读取运行历史…</p>}
-      {page?.items.length === 0 && <p>还没有运行记录。</p>}
+      {!page && !error && <p role="status">{t('正在读取运行历史…')}</p>}
+      {page?.items.length === 0 && <p>{t('还没有运行记录。')}</p>}
       {page && page.items.length > 0 && (
         <ol className="scheduled-history-list">
-          {page.items.map((run) => (
-            <li key={run.id}>
-              <strong>{runStateLabels[run.status]}</strong>
-              <span>{format.format(new Date(run.scheduledFor))}</span>
-              {run.retryOf && <small>手动补跑</small>}
-              {run.errorCode && <small>{run.errorCode}</small>}
-              {run.taskId && (
-                <button
-                  className="text-button"
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenTask(run.taskId!);
-                  }}
-                >
-                  {run.approvalPending ? '处理审批' : '打开会话'}
-                </button>
-              )}
-              {canRetry && run.status === 'MISSED' && (
-                <button
-                  className="text-button"
-                  type="button"
-                  disabled={!!pending}
-                  onClick={() => void retryRun(run)}
-                >
-                  {pending === run.id ? '正在提交…' : '补跑该次预约'}
-                </button>
-              )}
-            </li>
-          ))}
+          {page.items.map((run) => {
+            const retryable =
+              run.status === 'MISSED' ||
+              (run.status === 'BLOCKED' && needsScheduledInput(run.errorCode));
+            return (
+              <li key={run.id} data-status={run.status}>
+                <strong>
+                  {run.status === 'BLOCKED' || run.status === 'FAILED'
+                    ? scheduledIssueLabel(run.errorCode, run.status === 'BLOCKED')
+                    : t(runStateLabels[run.status])}
+                </strong>
+                <time dateTime={run.scheduledFor}>{format.format(new Date(run.scheduledFor))}</time>
+                {run.retryOf && <small>{t('手动补跑')}</small>}
+                {run.taskId && (
+                  <button
+                    className="text-button"
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenTask(run.taskId!);
+                    }}
+                  >
+                    {run.approvalPending
+                      ? t('处理审批')
+                      : run.errorCode === 'NEEDS_INPUT'
+                        ? t('查看追问')
+                        : t('打开会话')}
+                  </button>
+                )}
+                {canRetry && retryable && (
+                  <button
+                    className="text-button"
+                    type="button"
+                    disabled={!!pending}
+                    onClick={() => void retryRun(run)}
+                  >
+                    {pending === run.id
+                      ? t('正在提交…')
+                      : run.status === 'MISSED'
+                        ? t('补跑该次预约')
+                        : t('重试本次运行')}
+                  </button>
+                )}
+              </li>
+            );
+          })}
         </ol>
       )}
       <div className="scheduled-history-pages">
@@ -149,7 +177,7 @@ export function ScheduledHistory({
             type="button"
             onClick={() => setCursors((value) => value.slice(0, -1))}
           >
-            较新记录
+            {t('较新记录')}
           </button>
         )}
         {page?.nextCursor && (
@@ -158,7 +186,7 @@ export function ScheduledHistory({
             type="button"
             onClick={() => setCursors((value) => [...value, page.nextCursor!])}
           >
-            更早记录
+            {t('更早记录')}
           </button>
         )}
       </div>

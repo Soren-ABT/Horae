@@ -26,6 +26,7 @@ export class BrowserRuntime {
   onSession?: (id: string, ses: Electron.Session) => void;
   readonly pages = new Map<string, OwnedPage>();
   private readonly sessions = new Map<string, Electron.Session>();
+  private readonly waits = new WeakMap<OwnedPage, AbortController>();
   private readonly media = new Map<number, Set<string>>();
   private readonly downloads = new Map<string, { item: DownloadItem; page: OwnedPage }>();
   private readonly pending = new Map<
@@ -119,6 +120,7 @@ export class BrowserRuntime {
   }
   private release(page: OwnedPage, contentsId: number) {
     if (!this.pages.delete(page.id)) return;
+    this.cancelWait(page);
     this.media.delete(contentsId);
     this.pending.get(contentsId)?.resolve(null);
     this.pending.delete(contentsId);
@@ -159,6 +161,7 @@ export class BrowserRuntime {
   }
   private pausePage(page: OwnedPage) {
     page.paused = true;
+    this.cancelWait(page);
     const pending = this.pending.get(page.contents.id);
     if (pending) {
       this.pending.delete(page.contents.id);
@@ -167,6 +170,16 @@ export class BrowserRuntime {
     if (page.contents.debugger.isAttached()) page.contents.debugger.detach();
     for (const { item, page: owner } of this.downloads.values())
       if (owner === page && owner.taskId) item.cancel();
+  }
+  waitSignal(page: OwnedPage): AbortSignal {
+    if (page.paused || this.pages.get(page.id) !== page) return AbortSignal.abort();
+    const current = this.waits.get(page) ?? new AbortController();
+    this.waits.set(page, current);
+    return current.signal;
+  }
+  private cancelWait(page: OwnedPage) {
+    this.waits.get(page)?.abort();
+    this.waits.delete(page);
   }
   async attachControls(page: OwnedPage) {
     const client = page.contents.debugger;

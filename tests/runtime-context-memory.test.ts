@@ -14,6 +14,7 @@ import {
   TaskMemoryAuthority,
 } from '../packages/kernel/src/context-runtime.js';
 import { NativeSessionAuthority } from '../packages/kernel/src/native-session.js';
+import { userToolContextSchema } from '../packages/kernel/src/context-tool-schema.js';
 import type { RealModelBinding } from '../packages/contracts/src/model-execution.js';
 import type { NativeCompletion } from '../packages/providers/src/native-conversation.js';
 const roots: Array<{ dir: string; store: Store }> = [];
@@ -362,6 +363,118 @@ describe('source-bound context and memory', () => {
     );
     expect(resumed.sessionId).toBe(prepared.sessionId);
   });
+  it.each([
+    ['workspace_edit', 'append'],
+    ['horae_tool', 'append'],
+    ['workspace_edit', 'patch'],
+    ['horae_tool', 'patch'],
+  ] as const)(
+    'pairs a rejected %s from before %s without masking a live or missing receipt',
+    (name, op) => {
+      const e = setup();
+      const native = new NativeSessionAuthority(e.store, e.artifacts);
+      const binding = {
+        provider: 'openai',
+        model: 'fixture',
+        adapterProfile: 'native-client-tools-v1',
+        revision: 1,
+      } as RealModelBinding;
+      const current = userToolContextSchema(['workspace.edit']);
+      const legacy = JSON.parse(JSON.stringify(current));
+      const items = legacy.oneOf[0].properties.arguments.properties.edits.items;
+      items.oneOf = items.oneOf.filter(
+        (item: { properties: { op: { const: string } } }) =>
+          item.properties.op.const !== 'patch' && item.properties.op.const !== op,
+      );
+      const prompt = (schema: unknown) =>
+        'BEGIN_TASK_PACKET\n' +
+        canonicalJson({ messages: [], availableToolCallSchema: schema }) +
+        '\nEND_TASK_PACKET';
+      const prepare = (id: string, schema: unknown = current) =>
+        native.prepare({
+          task: e.task,
+          scopeId: null,
+          scopeEpoch: 1,
+          operationId: id,
+          turnId: id,
+          prompt: prompt(schema),
+          binding,
+          maxOutputTokens: 100,
+          inputCeiling: 20000,
+        });
+      const prepared = prepare('old', legacy);
+      const execution = {
+        operationId: 'old',
+        taskId: e.task.id,
+        turnId: 'old',
+        nativeSessionId: prepared.sessionId,
+        request: prepared.request,
+        binding,
+        config: { provider: 'openai' },
+      } as ModelExecutionRecord;
+      const edit = { op, expectedHash: 'a'.repeat(64), path: 'draft.tex' };
+      const args = {
+        expectedRevisionHash: 'b'.repeat(64),
+        edits: [
+          op === 'append'
+            ? { ...edit, content: 'end' }
+            : { ...edit, hunks: [{ oldText: 'old', newText: 'new' }] },
+        ],
+      };
+      const input =
+        name === 'horae_tool' ? { call: { name: 'workspace.edit', arguments: args } } : args;
+      const completion: NativeCompletion = {
+        version: 1,
+        provider: 'openai',
+        calls: [{ id: 'c1', providerId: 'c1', name, arguments: input }],
+        items: [
+          {
+            type: 'function_call',
+            id: 'fc1',
+            call_id: 'c1',
+            name,
+            arguments: JSON.stringify(input),
+          },
+        ],
+      };
+      native.commit(execution, e.artifacts.put(canonicalJson(completion)).hash);
+      expect(() => prepare('unknown')).toThrow(/result is missing/);
+      e.store.putRecord('model-execution', 'old', {
+        ...execution,
+        request: { ...prepared.request, prompt: prompt(current) },
+      });
+      expect(() => prepare('advertised')).toThrow(/result is missing/);
+      e.store.putRecord('model-execution', 'old', execution);
+      const replay = prepare('replay');
+      expect(replay.sessionId).toBe(prepared.sessionId);
+      const body = replay.request.native!.body as {
+        input: { type: string; call_id: string; output: string }[];
+      };
+      const results = body.input.filter((item) => item.type === 'function_call_output');
+      expect(results).toHaveLength(1);
+      expect(results[0]!.call_id).toBe('c1');
+      expect(JSON.parse(results[0]!.output)).toMatchObject({
+        status: 'INVALID_ARGUMENTS',
+        reason: expect.stringContaining('did not support ' + op),
+      });
+      expect(e.store.listRecords('user-tool-request')).toEqual([]);
+      const request = { id: 'request', sourceOperationId: 'old', taskId: e.task.id, batchIndex: 0 };
+      for (const state of ['QUEUED', 'DISPATCHED', 'RECOVERY_REQUIRED']) {
+        e.store.putRecord('user-tool-request', 'request', { ...request, state });
+        expect(() => prepare('pending')).toThrow(/not settled/);
+      }
+      e.store.putRecord('user-tool-request', 'request', {
+        ...request,
+        state: 'FAILED',
+        resultArtifactHash: e.artifacts.put(
+          '{"status":"INVALID_REQUEST","reason":"APPROVAL_DENIED"}',
+        ).hash,
+      });
+      const denied = canonicalJson(prepare('denied').request.native!.body);
+      expect(denied).toContain('APPROVAL_DENIED');
+      expect(denied).not.toContain('did not support ' + op);
+    },
+  );
   it('compacts whole native exchanges, keeps root obligations, and preserves the prior view on failure', () => {
     const e = setup(),
       c = context(e),

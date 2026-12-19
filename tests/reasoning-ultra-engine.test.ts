@@ -16,6 +16,8 @@ import { canonicalJson, type ModelExecutionRecord } from '../packages/contracts/
 import type { WorkProposal } from '../packages/contracts/src/user-task.js';
 import { setToolRuleLayer } from '../packages/kernel/src/tool-rule-state.js';
 import { contextParts } from '../packages/kernel/src/context-candidates.js';
+import { planArtifactRetention } from '../packages/kernel/src/artifact-retention.js';
+import { reasoningContextRetentionPolicy } from '../packages/kernel/src/retention-reasoning-context.js';
 
 const envs: Array<{ store: Store; dir: string }> = [];
 afterEach(() => {
@@ -29,7 +31,13 @@ afterEach(() => {
     rmSync(e.dir, { recursive: true, force: true, maxRetries: 5 });
   }
 });
-function setup(withPool = true, nativeVision = false) {
+function setup(
+  withPool = true,
+  nativeVision = false,
+  single = false,
+  oneReasoner = false,
+  reasoningWindow?: number,
+) {
   const dir = mkdtempSync(join(tmpdir(), 'horae-ultra-reasoning-')),
     store = openStore(dir),
     artifacts = new ArtifactStore(dir);
@@ -66,6 +74,9 @@ function setup(withPool = true, nativeVision = false) {
       ...(nativeVision && model === 'reasoner'
         ? { capabilities: { nativeTools: true, vision: true } }
         : {}),
+      ...(reasoningWindow && model === 'reasoner'
+        ? { capabilities: { contextTokens: reasoningWindow, nativeTools: false } }
+        : {}),
     });
   for (const [role, model] of [
     ['COMMANDER', 'commander'],
@@ -76,9 +87,10 @@ function setup(withPool = true, nativeVision = false) {
     resources.savePool({
       role,
       expectedRevision: 0,
-      members: (role === 'REASONING' ? ['reasoner', 'critic', 'synthesis'] : [model]).map(
-        (modelEntryId) => ({ modelEntryId }),
-      ),
+      members: (role === 'REASONING' && !oneReasoner
+        ? ['reasoner', 'critic', 'synthesis']
+        : [model]
+      ).map((modelEntryId) => ({ modelEntryId })),
       defaultModelEntryId: model,
     });
   }
@@ -91,8 +103,8 @@ function setup(withPool = true, nativeVision = false) {
         requestId: randomUUID(),
         taskId,
         goal: 'Deliver the local obligations.',
-        strategy: 'ULTRA',
-        autoReasoning: true,
+        strategy: single ? 'SINGLE' : 'ULTRA',
+        autoReasoning: !single,
       },
       approvals,
       resources,
@@ -467,6 +479,166 @@ it('the commander can request its own bounded pool reasoning and retain its mode
   expect(response.turn?.reasoningAdvisory?.consumer?.scopeId).toBe('root');
 });
 
+function modernRequest(e: ReturnType<typeof setup>, mode: 'MANUAL' | 'AUTO' = 'MANUAL') {
+  e.engine.userReasoningPolicyConfigure({
+    taskId: e.taskId,
+    expectedRevision: e.engine.view(e.taskId).task.revision,
+    mode,
+    dialogue: { enabled: mode === 'AUTO', maxDiscussionRounds: 2 },
+    reason: 'Use the current resource policy.',
+  });
+  const current = e.engine.userGet({ taskId: e.taskId })!;
+  return {
+    taskId: e.taskId,
+    workUnitId: randomUUID(),
+    expectedRevision: current.view.task.revision,
+    expectedRunId: current.run!.id,
+    expectedOwnerEpoch: current.view.task.ownerEpoch,
+    question: 'Which boundary still needs validation?',
+  };
+}
+
+it('returns a bounded partial single-pass report to the requesting root without an approval gate', () => {
+  const e = setup();
+  const input = modernRequest(e);
+  const unit = e.engine.userReasoningStart({
+    ...input,
+    modelEntryId: 'critic',
+    execution: { kind: 'SINGLE' },
+    maxCalls: 1,
+  });
+  expect(unit.unit.singlePass).toBe(true);
+  const solver = e.next();
+  expect(solver.execution!.binding.model).toBe('critic');
+  expect(solver.execution!.request.prompt).toContain('single independent pass');
+  e.settle(solver.execution!, advice);
+  const after = e.engine.userReasoningGet({ taskId: e.taskId, workUnitId: unit.unit.workUnitId });
+  expect(after.unit).toMatchObject({ state: 'RETURNED', callsAllocated: 1, checks: [] });
+  expect(after.allowedActions.handoff).toBe(false);
+  const parent = e.next();
+  expect(parent.execution?.binding.model).toBe('commander');
+  expect(parent.execution?.request.prompt).toContain(input.question);
+  expect(parent.execution?.request.prompt).toContain('Validate the boundary');
+  const { reasoningReport: _report, ...reply } = advice;
+  e.settle(parent.execution!, reply);
+  expect(e.engine.userGet({ taskId: e.taskId })!.run?.reason).toBe('DELIVERED');
+  expect(planArtifactRetention(e.store, e.artifacts).blockers).toEqual([]);
+});
+
+it('requires a consumer call and delivers a single-pass follow-up in exactly two authorized calls', () => {
+  const e = setup(true, false, true);
+  const { reasoningReport: _report, ...reply } = advice;
+  e.settle(e.next().execution!, reply);
+  const input = {
+    ...modernRequest(e),
+    modelEntryId: 'reasoner',
+    execution: { kind: 'SINGLE', returnToConsumer: true },
+    maxCalls: 1,
+  };
+  expect(() => e.engine.userReasoningStart({ ...input, runPolicy: { maxSteps: 1 } })).toThrow(
+    'Reserve one solver call and the consumer response',
+  );
+  expect(e.engine.userReasoningList({ taskId: e.taskId }).total).toBe(0);
+  const work = e.engine.userReasoningStart({ ...input, runPolicy: { maxSteps: 2 } });
+  const next = () =>
+    e.engine.userNextTurn({
+      id: randomUUID(),
+      taskId: e.taskId,
+      ownerEpoch: input.expectedOwnerEpoch,
+      runId: work.unit.sourceRunId,
+    });
+  const solver = next();
+  expect(solver.execution!.binding.model).toBe('reasoner');
+  e.settle(solver.execution!, {
+    ...reply,
+    kind: 'progress',
+    message: 'Missing a boundary condition.',
+  });
+  const response = next();
+  expect(response.execution!.binding.model).toBe('worker');
+  expect(response.execution!.request.prompt).toContain('Missing a boundary condition.');
+  e.settle(response.execution!, reply);
+  expect(e.engine.userGet({ taskId: e.taskId })!.run).toMatchObject({
+    state: 'STOPPED',
+    reason: 'DELIVERED',
+    stepsAllocated: 2,
+  });
+  expect(planArtifactRetention(e.store, e.artifacts).blockers).toEqual([]);
+});
+
+it('releases only the requesting worker after a single-pass report', () => {
+  const e = setup();
+  e.spawn('a');
+  e.spawn('b');
+  const input = modernRequest(e);
+  const consumer = e.engine
+    .userCluster({ taskId: e.taskId })
+    .scopes.find((s) => s.id === 'a')!.reasoningConsumer!;
+  e.engine.userReasoningStart({ ...input, consumer, execution: { kind: 'SINGLE' }, maxCalls: 1 });
+  e.settle(e.next().execution!, advice);
+  expect(e.childNext('a').execution!.request.prompt).toContain(input.question);
+  expect(e.childNext('b').execution!.request.prompt).not.toContain(input.question);
+});
+
+it.each([false, true])(
+  'chooses another model for automatic discussion unless the pool is a singleton (%s)',
+  (one) => {
+    const e = setup(true, false, false, one);
+    modernRequest(e, 'AUTO');
+    const first = e.next();
+    const packet = JSON.parse(
+      first
+        .execution!.request.prompt.split('\nBEGIN_TASK_PACKET\n')[1]
+        .split('\nEND_TASK_PACKET')[0],
+    );
+    e.settle(first.execution!, {
+      version: 1,
+      kind: 'request_reasoning',
+      message: 'Check the boundary.',
+      frontier: { summary: 'Check the boundary', nextSteps: [], unresolved: ['equality'] },
+      requestReasoning: {
+        question: 'Is the equality valid?',
+        reason: 'The endpoint matters.',
+        premiseVersion: packet.dialogueRequest.consumer.premiseVersion,
+        dialogue: {
+          purpose: 'DIAGNOSE',
+          dependsOnResult: true,
+          intent: {
+            purpose: 'DIAGNOSE',
+            stageGoal: 'EVALUATION',
+            subject: 'The boundary',
+            deliverable: 'An interval',
+            requirements: ['Check endpoint'],
+          },
+          alternatives: ['Include endpoint', 'Exclude endpoint'],
+        },
+      },
+    });
+    const started = e.engine.userReasoningList({ taskId: e.taskId }).units[0]!;
+    expect(started.origin).toBe('AUTO');
+    expect(started.dialogue!.slots.A.modelBinding.model).toBe('reasoner');
+    expect(started.dialogue!.slots.B.modelBinding.model).toBe(one ? 'reasoner' : 'critic');
+    expect(started.budgetMicroUsd).toBeGreaterThanOrEqual(4);
+  },
+);
+
+it.each([false, true])(
+  'prefers distinct seats while honoring an explicit matching pair (%s)',
+  (same) => {
+    const e = setup();
+    const result = e.engine.userReasoningStart({
+      ...modernRequest(e),
+      execution: {
+        kind: 'BILATERAL_DIALOGUE',
+        ...(same ? { a: { modelEntryId: 'critic' }, b: { modelEntryId: 'critic' } } : {}),
+      },
+    });
+    const { A, B } = result.unit.dialogue!.slots;
+    expect(A.modelBinding.model).toBe(same ? 'critic' : 'reasoner');
+    expect(B.modelBinding.model).toBe('critic');
+  },
+);
+
 it('manual reasoning on a resource task resolves the frozen reasoning pool without repeating connection configuration', () => {
   const e = setup(),
     current = e.engine.userGet({ taskId: e.taskId })!;
@@ -485,8 +657,102 @@ it('manual reasoning on a resource task resolves the frozen reasoning pool witho
   expect(e.next().execution?.binding.model).toBe('reasoner');
 });
 
+it.each([32_768, 262_144, 1_000_000])(
+  'uses the scoped solver window of %i with room for output',
+  (capacity) => {
+    const e = setup(true, false, false, false, capacity);
+    e.spawn('a');
+    const { engine, taskId } = e;
+    const current = engine.userGet({ taskId })!;
+    const ref = { taskId, workUnitId: randomUUID() };
+    const consumer = engine
+      .userCluster({ taskId })
+      .scopes.find((s) => s.id === 'a')!.reasoningConsumer!;
+    engine.userReasoningStart({
+      ...ref,
+      consumer,
+      expectedRevision: current.view.task.revision,
+      expectedRunId: current.run!.id,
+      expectedOwnerEpoch: current.view.task.ownerEpoch,
+      question: 'Check a scoped mathematical premise.',
+      modelEntryId: 'reasoner',
+      maxCalls: 18,
+    });
+    const answers = Array.from(
+      { length: capacity === 1_000_000 ? 15 : 6 },
+      (_, i) => '第' + i + '项' + '原'.repeat(6000),
+    );
+    for (const message of answers) {
+      e.settle(e.next().execution!, {
+        version: 1,
+        kind: 'needs_input',
+        message: 'Supply the next premise.',
+        frontier: { summary: 'Additional premise needed', nextSteps: [], unresolved: [] },
+      });
+      const { unit } = engine.userReasoningGet(ref);
+      engine.userReasoningControl({
+        ...ref,
+        action: 'ANSWER',
+        message,
+        messageId: randomUUID(),
+        expectedRevision: unit.revision,
+        expectedEpoch: unit.epoch,
+      });
+    }
+    const next = e.next();
+    const { prompt, maxOutputTokens } = next.execution!.request;
+    expect(Buffer.byteLength(prompt) + maxOutputTokens).toBeLessThanOrEqual(capacity);
+    const packet = (text: string) =>
+      JSON.parse(
+        text
+          .split('BEGIN_SCOPED_REASONING_PACKET\n')[1]!
+          .split('\nEND_SCOPED_REASONING_PACKET')[0]!,
+      ).reasoning;
+    const frame = packet(prompt);
+    expect(frame.userMessages.at(-1).text).toBe(answers.at(-1));
+    expect(frame.consumer).toEqual(consumer);
+    if (capacity > 100_000) {
+      expect(Buffer.byteLength(prompt)).toBeGreaterThan(
+        capacity === 1_000_000 ? 256 * 1024 : 96 * 1024,
+      );
+      expect(frame.localHistoryWindow).toBeUndefined();
+      expect(frame.userMessages.map((m: { text: string }) => m.text)).toEqual(answers);
+    } else {
+      const old = frame.localHistoryWindow.inputs[0];
+      expect(old.totalBytes).toBe(Buffer.byteLength(answers[0]!));
+      const stored = JSON.parse(e.artifacts.read(next.turn!.contextArtifactHash).toString('utf8'));
+      const retention = reasoningContextRetentionPolicy('user-context', stored);
+      expect(retention?.edges).toContainEqual(
+        expect.objectContaining({
+          hash: old.artifactHash,
+          format: 'opaque',
+          path: 'localHistoryWindow.inputs[0].artifactHash',
+        }),
+      );
+      e.settle(next.execution!, {
+        version: 1,
+        kind: 'recall',
+        message: 'Read the initial source.',
+        frontier: { summary: 'A gap remains', nextSteps: [], unresolved: [] },
+        recallReasoningStages: [
+          {
+            stageId: old.stageId,
+            expectedArtifactHash: old.artifactHash,
+            offsetBytes: 0,
+            maxBytes: 2048,
+          },
+        ],
+      });
+      const page = packet(e.next().execution!.request.prompt).localHistoryWindow.inputPages[0];
+      expect(page.artifactHash).toBe(old.artifactHash);
+      expect(page.nextOffsetBytes).toBe(Buffer.byteLength(page.content));
+      expect(answers[0]!.startsWith(page.content)).toBe(true);
+    }
+  },
+);
+
 it.each(['root', 'a'] as const)(
-  'manual pool review runs all three frozen stages and returns only to %s',
+  'legacy pool review uses one configured primary and returns only to %s',
   (scopeId) => {
     const e = setup();
     if (scopeId !== 'root') {
@@ -527,57 +793,18 @@ it.each(['root', 'a'] as const)(
         unresolved: [],
       },
     };
-    const models: string[] = [];
-    for (let i = 0; i < 3; i++) {
-      const current = e.engine.userReasoningGet({ taskId: e.taskId, workUnitId: id }).unit;
-      const s = current.executionState!,
-        n = e.next();
-      models.push(n.execution!.binding.model);
-      const body: WorkProposal =
-        s.phase === 'CRITIQUE'
-          ? {
-              version: 1,
-              kind: 'review',
-              message: 'Check the boundary',
-              frontier: { summary: 'Directed check', nextSteps: [], unresolved: [] },
-              review: {
-                candidateTurnId: s.actorCandidateRef!.turnId,
-                candidateArtifactHash: s.actorCandidateRef!.artifactHash,
-                findings: [{ id: 'f', kind: 'QUESTION', message: 'Preserve the domain.' }],
-              },
-            }
-          : s.phase === 'SYNTHESIZE'
-            ? {
-                ...result,
-                reviewResponse: {
-                  reviewArtifactHash: s.critiqueRef!.artifactHash,
-                  responses: [
-                    { id: 'f', disposition: 'RETAIN', reason: 'The domain stays explicit.' },
-                  ],
-                },
-              }
-            : result;
-      e.settle(n.execution!, body);
-    }
-    expect(models).toEqual(['reasoner', 'critic', 'synthesis']);
-    let unit = e.engine.userReasoningGet({ taskId: e.taskId, workUnitId: id }).unit;
+    const turn = e.next();
+    expect(turn.execution!.binding.model).toBe('reasoner');
+    e.settle(turn.execution!, result);
+    const unit = e.engine.userReasoningGet({ taskId: e.taskId, workUnitId: id }).unit;
     expect(unit).toMatchObject({
-      state: 'WAITING',
-      waitReason: 'CHECK',
-      executionState: { phase: 'COMPLETE' },
+      state: 'RETURNED',
+      waitReason: null,
+      checks: [],
+      callsAllocated: 1,
     });
+    expect(unit.executionState).toBeUndefined();
     expect(e.engine.userGet({ taskId: e.taskId })!.state.candidate).toEqual(before.state.candidate);
-    e.engine.userReasoningCheck({
-      taskId: e.taskId,
-      workUnitId: id,
-      expectedRevision: unit.revision,
-      expectedEpoch: unit.epoch,
-      candidateTurnId: unit.candidate!.turnId,
-      candidateArtifactHash: unit.candidate!.artifactHash,
-      status: 'PASS',
-      reason: 'Explicit independent user judgement.',
-    });
-    unit = e.engine.userReasoningGet({ taskId: e.taskId, workUnitId: id }).unit;
     const handoff = {
       taskId: e.taskId,
       workUnitId: id,
@@ -617,7 +844,7 @@ it.each(['root', 'a'] as const)(
   },
 );
 
-it('pool review rejects a stage outside the frozen pool and legacy connection injection atomically', () => {
+it('legacy review enforces the primary model pool and ignores unused reviewer choices', () => {
   const e = setup(),
     current = e.engine.userGet({ taskId: e.taskId })!;
   const input = {
@@ -638,19 +865,17 @@ it('pool review rejects a stage outside the frozen pool and legacy connection in
     },
   };
   const routes = e.store.listRecords('resource-route');
-  expect(() => e.engine.userReasoningStart(input)).toThrow('LOCKED_MODEL_UNAVAILABLE');
-  expect(e.store.listRecords('resource-route')).toEqual(routes);
-  const slot = e.resources.materialize('reasoner').slot;
-  const legacy = {
-    connectionId: slot.modelBinding.connectionId,
-    connectionRevision: slot.modelBinding.connectionRevision,
-    priceProfile: slot.priceProfile,
-    maxOutputTokens: slot.maxOutputTokens,
-  };
   expect(() =>
-    e.engine.userReasoningStart({ ...input, execution: { ...input.execution, critic: legacy } }),
-  ).toThrow('frozen pool members');
-  expect(e.engine.userReasoningList({ taskId: e.taskId }).total).toBe(0);
+    e.engine.userReasoningStart({
+      ...input,
+      execution: { ...input.execution, solver: { modelEntryId: 'commander' } },
+    }),
+  ).toThrow('LOCKED_MODEL_UNAVAILABLE');
+  expect(e.store.listRecords('resource-route')).toEqual(routes);
+  const started = e.engine.userReasoningStart(input);
+  expect(started.unit.executionPlan).toBeUndefined();
+  expect(e.next().execution?.binding.model).toBe('reasoner');
+  expect(e.engine.userReasoningList({ taskId: e.taskId }).total).toBe(1);
 });
 
 it('puts the recalled JPEG into an authorized native reasoning seat’s outbound request without exposing it to the other opening', () => {
@@ -731,21 +956,11 @@ function checkedWorkerHandoff() {
     maxCalls: 1,
   });
   e.settle(e.next().execution!, advice);
-  let unit = e.engine.userReasoningGet({
+  const unit = e.engine.userReasoningGet({
     taskId: e.taskId,
     workUnitId: started.unit.workUnitId,
   }).unit;
-  e.engine.userReasoningCheck({
-    taskId: e.taskId,
-    workUnitId: unit.workUnitId,
-    expectedRevision: unit.revision,
-    expectedEpoch: unit.epoch,
-    candidateTurnId: unit.candidate!.turnId,
-    candidateArtifactHash: unit.candidate!.artifactHash,
-    status: 'INCONCLUSIVE',
-    reason: 'The premise remains unproved.',
-  });
-  unit = e.engine.userReasoningGet({ taskId: e.taskId, workUnitId: unit.workUnitId }).unit;
+  expect(unit.checks).toEqual([]);
   const returned = e.engine.userReasoningHandoff({
     taskId: e.taskId,
     workUnitId: unit.workUnitId,

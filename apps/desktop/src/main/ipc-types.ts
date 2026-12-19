@@ -14,6 +14,7 @@ export type MainCall<M extends DesktopCall['method']> = DesktopCall extends infe
     : never
   : never;
 type MainMethodAliases = {
+  prepareDroppedAttachments: 'prepareAttachments';
   hostExecCancel: 'cancelHostExec';
   userSchedule: 'getUserSchedule';
   userCreateSchedule: 'createUserSchedule';

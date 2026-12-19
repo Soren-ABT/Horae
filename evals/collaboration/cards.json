@@ -1,0 +1,71 @@
+[
+  {
+    "id": "parallel-totals",
+    "domain": "COLLABORATION_AUTONOMY",
+    "sourceGroup": "ledger-totals",
+    "split": "DEVELOPMENT",
+    "goal": "Sum each independent ledger including all negative corrections. Return only the JSON object with integer fields left and right in your final message.",
+    "inputs": { "left": [41, -3, 17, 6, -11, 12], "right": [105, -12, -17, 7, 1, -2] },
+    "expected": { "left": 62, "right": 82 }
+  },
+  {
+    "id": "ordered-balance",
+    "domain": "COLLABORATION_AUTONOMY",
+    "sourceGroup": "balance-steps",
+    "split": "DEVELOPMENT",
+    "goal": "Start at initial. Apply each single operation in order, using the previous result as its input. Return a JSON object with one integer field balance.",
+    "inputs": {
+      "initial": 7,
+      "steps": [{ "add": 4 }, { "multiply": 3 }, { "add": -7 }, { "multiply": 2 }, { "add": 1 }]
+    },
+    "expected": { "balance": 53 }
+  },
+  {
+    "id": "unique-orders",
+    "domain": "DATA_RESEARCH",
+    "sourceGroup": "order-updates",
+    "split": "CONFIRMATION",
+    "goal": "Rows are [id, revision, quantity]. Keep only the highest revision of each order, independent of row order. Return a JSON object with integer fields count (distinct IDs) and total (sum of retained quantities).",
+    "inputs": {
+      "orders": [
+        ["r", 2, 9],
+        ["s", 1, 8],
+        ["r", 1, 15],
+        ["t", 1, 4],
+        ["s", 3, 11],
+        ["s", 2, 28],
+        ["r", 3, 1]
+      ]
+    },
+    "expected": { "count": 3, "total": 16 }
+  },
+  {
+    "id": "independent-joins",
+    "domain": "DATA_RESEARCH",
+    "sourceGroup": "join-relations",
+    "split": "CONFIRMATION",
+    "goal": "Join the two relations ab and bc on b. Exclude unmatched rows, remove duplicate [a,c] pairs, sort lexicographically. Return a JSON object with the single field pairs containing those two-element arrays.",
+    "inputs": {
+      "ab": [
+        ["u", "x"],
+        ["v", "y"],
+        ["u", "y"],
+        ["w", "z"]
+      ],
+      "bc": [
+        ["x", "k"],
+        ["y", "j"],
+        ["y", "k"],
+        ["p", "q"]
+      ]
+    },
+    "expected": {
+      "pairs": [
+        ["u", "j"],
+        ["u", "k"],
+        ["v", "j"],
+        ["v", "k"]
+      ]
+    }
+  }
+]

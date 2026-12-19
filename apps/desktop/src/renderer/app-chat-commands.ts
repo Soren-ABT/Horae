@@ -49,21 +49,22 @@ export function createChatRouteContentCommands(
   props: createChatRouteContentCommandsPorts,
 ): createChatRouteContentCommandsResult {
   return {
-    saveWelcomePreferences: (patch) => {
+    saveWelcomePreferences: async (patch) => {
       const { resources } = props;
-      if (!resources) return;
-
-      if (!resources || props.firstSend) return;
+      if (!resources || props.firstSend) return false;
       const { revision, ...preferences } = resources.preferences;
-      void props.perform('resource-preferences', async () =>
+      let saved = false;
+      await props.perform('resource-preferences', async () => {
         props.setResources(
           await window.horae.saveResourcePreferences({
             ...preferences,
             ...patch,
             expectedRevision: revision,
           }),
-        ),
-      );
+        );
+        saved = true;
+      });
+      return saved;
     },
   };
 }

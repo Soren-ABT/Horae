@@ -3,11 +3,8 @@ import { ReasoningDispositionSchema } from '../../contracts/src/reasoning-assist
 import { z } from 'zod';
 import type { ContextMaterial } from './context-materials.js';
 import type { ContextHistory } from './context-history.js';
-import {
-  maskedKnowledgeBinding,
-  bindingWithin,
-  sameResearchBinding,
-} from './context-provenance.js';
+import { userHistoryWindow } from './context-user-window.js';
+import { toolRow, omittedToolRow, messageRow, omittedMessageRow } from './context-history-rows.js';
 
 export function reasoningPayload(material: ContextMaterial): Record<string, unknown> {
   const { input, autoAdvisory, handoffs } = material;
@@ -79,7 +76,10 @@ export function historyDirectories(
   const { stages, stagePages, historyPages } = history;
   return {
     historyPages,
-    stageHistory: stages.slice(historyPages.stages.offset, historyPages.stages.offset + 16),
+    stageHistory: stages.slice(
+      historyPages.stages.offset,
+      historyPages.stages.offset + historyPages.stages.limit,
+    ),
     stageRecallPages: stagePages,
     ...(input.sourceRecallPages?.length ? { sourceRecallPages: input.sourceRecallPages } : {}),
   };
@@ -89,57 +89,14 @@ export function toolEvidencePayload(
   material: ContextMaterial,
   history: ContextHistory,
 ): Record<string, unknown> {
-  const { input, knowledgeBindings, knowledgeAuthorization } = material;
-  const { toolResults, toolIndex, selectedTools, toolNavigation } = history;
+  const { toolResults, toolIndex, selectedTools } = history;
   return {
     projectToolObservations: toolResults
       .filter((result) => selectedTools.has(result.requestId))
-      .map((result) => ({
-        ...result,
-        ...(result.knowledge ? { knowledge: maskedKnowledgeBinding(result.knowledge) } : {}),
-        authority: 'untrusted-source-evidence',
-        currentVersion:
-          result.inputVersion === input.inputVersion &&
-          result.contractVersion === input.contractVersion &&
-          (result.research
-            ? input.research?.state === 'ACTIVE' &&
-              result.authorizationVersion === input.research.authorizationVersion &&
-              sameResearchBinding(result.research, input.research)
-            : result.knowledge
-              ? result.authorizationVersion === knowledgeAuthorization &&
-                knowledgeBindings.some((binding) => bindingWithin(result.knowledge!, binding))
-              : result.workspaceId
-                ? result.authorizationVersion === input.workspace?.authorizationVersion &&
-                  result.workspaceId === input.workspace?.id &&
-                  result.resultRevisionHash === input.workspace?.revisionHash
-                : result.authorizationVersion === input.project?.authorizationVersion &&
-                  result.snapshotId === input.project?.snapshotId),
-      })),
+      .map((result) => toolRow(material, history, result)),
     omittedToolObservations: toolIndex
       .filter((result) => !selectedTools.has(result.requestId))
-      .map((result) => ({
-        requestId: result.requestId,
-        ...(toolNavigation.has(result.requestId)
-          ? { navigation: toolNavigation.get(result.requestId) }
-          : {}),
-        ...(result.receiptArtifactHash ? { receiptArtifactHash: result.receiptArtifactHash } : {}),
-        name: result.name,
-        status: result.status,
-        snapshotId: result.snapshotId,
-        manifestHash: result.manifestHash,
-        inputVersion: result.inputVersion,
-        contractVersion: result.contractVersion,
-        authorizationVersion: result.authorizationVersion,
-        ...(result.knowledge ? { knowledge: maskedKnowledgeBinding(result.knowledge) } : {}),
-        ...(result.research ? { research: result.research } : {}),
-        ...(result.workspaceId
-          ? {
-              workspaceId: result.workspaceId,
-              revisionHash: result.revisionHash,
-              resultRevisionHash: result.resultRevisionHash,
-            }
-          : {}),
-      })),
+      .map((result) => omittedToolRow(material, history, result)),
   };
 }
 
@@ -148,8 +105,16 @@ export function messageEvidencePayload(
   history: ContextHistory,
 ): Record<string, unknown> {
   const { input } = material;
-  const { messages, recalled, recalledTools, messageIndex, selected, messageNavigation } = history;
+  const { messages, recalled, recalledTools, messageIndex, selected } = history;
+  const last = input.toolRecovery === 'answer' ? messages.at(-1) : undefined;
   return {
+    ...(last?.role === 'assistant' && {
+      continuationPoint: {
+        messageId: last.id,
+        // Reference data only, kept outside the instruction header.
+        publicTail: Array.from(last.text.slice(-1024)).slice(-480).join(''),
+      },
+    }),
     ...(input.frontier ? { untrustedFrontierProposal: input.frontier } : {}),
     ...(input.collaboration
       ? {
@@ -171,30 +136,14 @@ export function messageEvidencePayload(
       : {}),
     messages: messages
       .filter((message) => selected.has(message.id))
-      .map((message) => ({
-        id: message.id,
-        ...(input.taskMemory ? { artifactHash: message.artifactHash } : {}),
-        sequence: message.sequence,
-        role: message.role,
-        authority: message.role === 'user' ? 'active-user-instruction' : 'untrusted-assistant-work',
-        inputVersion: message.inputVersion,
-        contractVersion: message.contractVersion,
-        currentVersion:
-          message.inputVersion === input.inputVersion &&
-          message.contractVersion === input.contractVersion,
-        text: message.text,
-      })),
+      .map((message) => messageRow(material, message)),
+    ...(history.digest ? { historyDigest: history.digest } : {}),
+    ...(history.userWindow
+      ? { userHistoryWindow: userHistoryWindow(history, material.autoFrame) }
+      : {}),
     omittedAssistantMessages: messageIndex
-      .filter((message) => !selected.has(message.id))
-      .map((message) => ({
-        id: message.id,
-        ...(messageNavigation.has(message.id)
-          ? { navigation: messageNavigation.get(message.id) }
-          : {}),
-        sequence: message.sequence,
-        inputVersion: message.inputVersion,
-        contractVersion: message.contractVersion,
-      })),
+      .filter((message) => message.role === 'assistant' && !selected.has(message.id))
+      .map((message) => omittedMessageRow(material, history, message)),
     recalledMessageIds: recalled,
     recalledToolRequestIds: recalledTools,
   };

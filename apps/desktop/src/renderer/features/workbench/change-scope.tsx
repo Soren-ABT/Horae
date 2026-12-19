@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import { useEffect, useRef, useState } from 'react';
 import type {
   ChangeSetView,
@@ -54,7 +55,7 @@ export function useChangeHistory(page: ListChangeSetsView, latest: ChangeSetView
       if (next.changeSets[0]) setSelected(next.changeSets[0]);
     } catch (failure) {
       if (!request.signal.aborted)
-        setError(failure instanceof Error ? failure.message : '无法读取更早的修改');
+        setError(failure instanceof Error ? failure.message : t('无法读取更早的修改'));
     } finally {
       if (!request.signal.aborted) {
         pending.current = null;
@@ -78,18 +79,20 @@ export function ChangeScope({
   return (
     <>
       <label className="bench-scope bench-pill">
-        <span>{busy ? '正在读取…' : selected ? '版本 ' + selected.sequence : '最近修改'}</span>
+        <span>
+          {busy ? t('正在读取…') : selected ? t('版本') + ' ' + selected.sequence : t('最近修改')}
+        </span>
         <Icon name="chevron-down" size={13} />
         <span
           className="bench-counts"
-          title={current.partial ? '仅统计可精确比较的行数' : '增删行数'}
+          title={current.partial ? t('仅统计可精确比较的行数') : t('增删行数')}
         >
           <b>+{current.totalAdded.toLocaleString()}</b>
           <em>−{current.totalRemoved.toLocaleString()}</em>
-          {current.partial && <small>部分</small>}
+          {current.partial && <small>{t('部分')}</small>}
         </span>
         <select
-          aria-label="选择修改版本"
+          aria-label={t('选择修改版本')}
           disabled={sets.length === 1 && !tail.hasMore}
           value={selected?.revisionHash ?? ''}
           onChange={(event) => {
@@ -97,17 +100,17 @@ export function ChangeScope({
             else onSelect(sets.find((set) => set.revisionHash === event.target.value) ?? null);
           }}
         >
-          <option value="">最近修改</option>
+          <option value="">{t('最近修改')}</option>
           {sets
             .filter((set, index) => index > 0 || selected?.revisionHash === set.revisionHash)
             .map((set) => (
               <option key={set.revisionHash} value={set.revisionHash}>
-                版本 {set.sequence}
+                {t('版本')} {set.sequence}
               </option>
             ))}
           {tail.hasMore && (
             <option value="older" disabled={busy}>
-              查看更早的修改…
+              {t('查看更早的修改…')}
             </option>
           )}
         </select>

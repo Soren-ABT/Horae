@@ -15,6 +15,9 @@ const Id = z
   .regex(/^[A-Za-z0-9._-]+$/);
 const Count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 export const KNOWLEDGE_PROFILE = 'builtin-knowledge-mcp-v1' as const;
+/** Chosen by the task actor, never part of model-supplied search arguments. */
+export const KnowledgeRankingSchema = z.enum(['standard-v1', 'research-v1', 'research-v2']);
+export type KnowledgeRanking = z.infer<typeof KnowledgeRankingSchema>;
 export const KNOWLEDGE_PROTOCOL = '2026-07-28' as const;
 export const KNOWLEDGE_LIMITS = Object.freeze({
   documents: 5000,
@@ -59,7 +62,7 @@ const generationFields = {
   createdAt: z.iso.datetime(),
   previousGenerationHash: Hash.nullable(),
   consistency: z.literal('per-file-capture'),
-  indexVersion: z.enum(['unicode-bm25-v1', 'unicode-block-bm25-v2']),
+  indexVersion: z.enum(['unicode-bm25-v1', 'unicode-block-bm25-v2', 'unicode-block-bm25-v3']),
   totalBytes: Count.max(KNOWLEDGE_LIMITS.totalBytes),
   excludedCount: Count,
   partial: z.boolean(),

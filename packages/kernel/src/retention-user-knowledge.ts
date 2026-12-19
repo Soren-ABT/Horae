@@ -128,6 +128,16 @@ function intakeSources(value: Record<string, unknown>): UserRetentionResult {
   );
 }
 const rules: Record<string, UserRecordRule> = {
+  'paper-search': { fields: 'id taskId turnId createdAt source query goal total papers' },
+  'paper-search-review': { fields: 'summary assessments' },
+  'paper-library-entry': {
+    fields: 'taskId paper receipt original downloadEpoch',
+    references: [
+      ['receipt.metadata.generationHash', 'knowledge-generation'],
+      ['receipt.pdf.generationHash', 'knowledge-generation'],
+      ['original.originalHash', 'opaque'],
+    ],
+  },
   'knowledge-collection': { fields: 'summary catalog', inspect: registration },
   'inherited-knowledge': {
     fields: 'taskId authorizationVersion bindings',

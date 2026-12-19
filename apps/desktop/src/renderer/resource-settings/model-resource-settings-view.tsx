@@ -1,3 +1,4 @@
+import { t } from '../i18n.js';
 import { Icon } from '../icons.js';
 
 import { ApiConnectionEditor } from './api-connection-editor.js';
@@ -9,16 +10,16 @@ import { ResourceMemberRow } from './resource-pool-rows.js';
 import { RolePoolsPanel } from './role-pools-view.js';
 export type ModelResourceSettingsViewProps = ReturnType<typeof useModelResourceSettingsController>;
 export function ModelResourceSettingsView({
+  execute,
   removeModel,
   removeApi,
   saveApi,
   saveModel,
-  importBulk,
-  fetchBulk,
   loadMemoryProjects,
   catalog,
   onChange,
   enabled,
+  onDone,
   section,
   role,
   setRole,
@@ -32,14 +33,9 @@ export function ModelResourceSettingsView({
   setAddApiId,
   bulkConnection,
   setBulkConnection,
-  bulk,
-  setBulk,
-  bulkStatus,
-  setBulkStatus,
   memoryProjects,
   error,
   busy,
-  catalogRequest,
   pool,
   memberIds,
   savePool,
@@ -48,54 +44,70 @@ export function ModelResourceSettingsView({
   return (
     <section
       className="model-resource-settings"
-      aria-label={section === 'pools' ? '模型角色池' : 'API 与模型'}
+      aria-label={section === 'pools' ? t('模型角色池') : t('API 与模型')}
     >
       <header className="resource-heading">
-        <h1>{section === 'pools' ? '模型角色池' : 'API 与模型'}</h1>
-        {section === 'connections' && (
-          <button
-            className="primary-button"
-            disabled={!enabled || busy}
-            onClick={() => setApiEditor(null)}
-          >
-            <Icon name="plus" size={16} /> 添加 API
-          </button>
-        )}
+        <h1>{section === 'pools' ? t('模型角色池') : t('API 与模型')}</h1>
+        {section === 'connections' &&
+          apiEditor === undefined &&
+          !modelEditor &&
+          !bulkConnection && (
+            <div className="resource-actions">
+              {onDone && catalog.models.length > 0 && (
+                <button className="text-button" type="button" onClick={onDone}>
+                  {t('完成设置')}
+                </button>
+              )}
+              <button
+                className="primary-button"
+                disabled={!enabled || busy}
+                onClick={() => setApiEditor(null)}
+              >
+                <Icon name="plus" size={16} /> {t('添加 API')}
+              </button>
+            </div>
+          )}
       </header>
-      <p className="resource-lead">
-        {section === 'pools'
-          ? '把模型分配到执行、指挥、推理等角色；没有配置时任务无法开始。'
-          : '管理可复用的 API 连接、模型条目与调用参数。'}
-      </p>
-      {!enabled && <p className="model-reason">凭据保护暂不可用。</p>}
-      <ResourceSections
-        {...{
-          removeModel,
-          removeApi,
-          loadMemoryProjects,
-          catalog,
-          onChange,
-          enabled,
-          section,
-          role,
-          setRole,
-          setApiEditor,
-          setModelEditor,
-          addModelId,
-          setAddModelId,
-          addApiId,
-          setAddApiId,
-          setBulkConnection,
-          setBulk,
-          setBulkStatus,
-          memoryProjects,
-          busy,
-          pool,
-          memberIds,
-          savePool,
-          savePreferences,
-        }}
-      />
+      {section === 'pools' ? (
+        <p className="resource-lead">
+          {t('按用途选择模型。新增模型只对新会话生效，已有会话可手动更新。')}
+        </p>
+      ) : apiEditor === undefined && !modelEditor && !bulkConnection ? (
+        <p className="resource-lead">
+          {catalog.connections.length
+            ? `${catalog.connections.length} 个连接 · ${catalog.models.length} 个模型`
+            : t('连接服务后，就可以选择聊天模型。')}
+        </p>
+      ) : null}
+      {!enabled && <p className="model-reason">{t('凭据保护暂不可用。')}</p>}
+      {(section === 'pools' || (apiEditor === undefined && !modelEditor && !bulkConnection)) && (
+        <ResourceSections
+          {...{
+            removeModel,
+            removeApi,
+            loadMemoryProjects,
+            catalog,
+            onChange,
+            enabled,
+            section,
+            role,
+            setRole,
+            setApiEditor,
+            setModelEditor,
+            addModelId,
+            setAddModelId,
+            addApiId,
+            setAddApiId,
+            setBulkConnection,
+            memoryProjects,
+            busy,
+            pool,
+            memberIds,
+            savePool,
+            savePreferences,
+          }}
+        />
+      )}
       {apiEditor !== undefined && (
         <ApiConnectionEditor
           key={apiEditor?.id ?? 'new-api'}
@@ -109,26 +121,25 @@ export function ModelResourceSettingsView({
         <ModelEntryEditor
           key={modelEditor.model?.id ?? `new-model-${modelEditor.connection.id}`}
           initial={modelEditor.model}
+          role={role}
+          autoDiscover={section === 'connections'}
           connection={modelEditor.connection}
           onCancel={() => setModelEditor(null)}
           onSave={saveModel}
         />
       )}
-      <BulkModelsForm
-        {...{
-          importBulk,
-          fetchBulk,
-          onChange,
-          role,
-          bulkConnection,
-          setBulkConnection,
-          bulk,
-          setBulk,
-          bulkStatus,
-          busy,
-          catalogRequest,
-        }}
-      />
+      {bulkConnection && (
+        <BulkModelsForm
+          key={bulkConnection.id}
+          connection={bulkConnection}
+          role={role}
+          existing={catalog.models
+            .filter((m) => m.apiConnectionId === bulkConnection.id)
+            .map((m) => m.model)}
+          onSave={execute}
+          onClose={() => setBulkConnection(null)}
+        />
+      )}
       {error && (
         <p className="inline-error" role="alert">
           {error}
@@ -155,8 +166,6 @@ export type ResourceSectionsProps = Pick<
   | 'addApiId'
   | 'setAddApiId'
   | 'setBulkConnection'
-  | 'setBulk'
-  | 'setBulkStatus'
   | 'memoryProjects'
   | 'busy'
   | 'pool'
@@ -181,8 +190,6 @@ export function ResourceSections({
   addApiId,
   setAddApiId,
   setBulkConnection,
-  setBulk,
-  setBulkStatus,
   memoryProjects,
   busy,
   pool,
@@ -223,24 +230,26 @@ export function ResourceSections({
               <header className="resource-api-heading">
                 <div>
                   <strong>{connection.label}</strong>
-                  <small>{connection.endpoint}</small>
+                  <small title={connection.endpoint}>{connection.endpoint}</small>
                 </div>
                 <div className="resource-actions">
                   <button
                     className="icon-button"
-                    aria-label={`编辑 API ${connection.label}`}
+                    aria-label={`${t('编辑 API')} ${connection.label}`}
+                    title={t('编辑 API')}
                     disabled={busy}
                     onClick={() => setApiEditor(connection)}
                   >
-                    <Icon name="settings" size={17} />
+                    <Icon name="edit" size={17} />
                   </button>
                   <button
                     className="icon-button"
-                    aria-label={`移除 API ${connection.label}`}
+                    aria-label={`${t('移除 API')} ${connection.label}`}
+                    title={t('移除 API')}
                     disabled={busy}
                     onClick={() => removeApi(connection)}
                   >
-                    ×
+                    <Icon name="trash" size={16} />
                   </button>
                 </div>
               </header>
@@ -251,6 +260,9 @@ export function ResourceSections({
                     key={model.id}
                     model={model}
                     inPool={false}
+                    chooseForChat={() =>
+                      savePreferences({ strategy: 'SINGLE', pinnedModelEntryId: model.id })
+                    }
                     {...{ catalog, pool, busy, savePool, setModelEditor, removeModel }}
                   />
                 ))}
@@ -260,25 +272,20 @@ export function ResourceSections({
                   disabled={busy}
                   onClick={() => setModelEditor({ connection })}
                 >
-                  ＋ 添加模型
+                  {t('添加模型')}
                 </button>
                 <button
                   className="text-button"
                   disabled={busy}
                   onClick={() => {
                     setBulkConnection(connection);
-                    setBulk('');
-                    setBulkStatus('');
                   }}
                 >
-                  批量添加
+                  {t('批量添加')}
                 </button>
               </div>
             </article>
           ))}
-          {!catalog.connections.length && (
-            <p className="resource-empty">添加一个 API，即可配置多个模型。</p>
-          )}
         </div>
       )}
     </>

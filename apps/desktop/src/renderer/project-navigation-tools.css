@@ -42,8 +42,8 @@
   border-radius: var(--radius-pill);
   line-height: 1.35;
   white-space: nowrap;
-  background: #191a1b;
-  color: #fff;
+  background: var(--text);
+  color: var(--surface);
   box-shadow: var(--shadow-menu);
   pointer-events: none;
 }
@@ -61,7 +61,7 @@
   margin: 2px 0;
   padding: 4px;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   background: var(--surface);
   color: var(--text);
   box-shadow: var(--shadow-menu);
@@ -85,9 +85,10 @@
   align-items: center;
   gap: 9px;
   width: 100%;
-  min-height: 32px;
+  min-height: 34px;
+  outline-offset: -2px;
   padding: 5px 9px;
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   font: inherit;
   font-weight: 400;
   color: inherit;
@@ -101,6 +102,17 @@
 }
 .project-navigation-popover button > svg {
   flex-shrink: 0;
+}
+.project-navigation-popover button > svg {
+  color: var(--text-secondary);
+}
+.project-navigation-popover
+  button:is([aria-expanded='true'], [aria-checked='true'])
+  > svg:last-child {
+  color: var(--accent-strong);
+}
+.project-navigation-popover button:focus-visible {
+  background: var(--surface-sunken);
 }
 @media (any-pointer: coarse) {
   .project-navigation-tool {

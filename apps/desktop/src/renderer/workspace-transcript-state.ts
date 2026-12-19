@@ -1,4 +1,5 @@
 import { formatDuration, type ActivityGroup } from './features/chat/activity-format.js';
+import { t } from './i18n.js';
 import type { useMessagePage } from './message-page-controller.js';
 
 type TranscriptPage = ReturnType<typeof useMessagePage>['page'];
@@ -45,7 +46,7 @@ export function workspaceTranscriptState(
       stamp.getDay()
     ];
     const clock =
-      (weekday ? weekday + ' ' : '') +
+      (weekday ? t(weekday) + ' ' : '') +
       String(stamp.getHours()).padStart(2, '0') +
       ':' +
       String(stamp.getMinutes()).padStart(2, '0');

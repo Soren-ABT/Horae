@@ -1,0 +1,86 @@
+/* A settled sequence and a live sequence share their children and focus. */
+.read-sequence,
+.read-sequence-body:not([hidden]) {
+  display: flow-root;
+  min-width: 0;
+}
+.read-sequence-body[hidden] {
+  display: none;
+}
+.read-sequence + :is(.chat-message.from-assistant, .flow-narration, .live-activity) {
+  margin-block-start: 9px;
+}
+.read-sequence[data-settled] {
+  margin-block-end: 18px;
+}
+.activity-stage-summary {
+  margin-inline: 8px;
+}
+.activity-stage-summary > .summary-disclosure {
+  margin-block-end: 6px;
+}
+.flow-burst + .activity-stage-summary {
+  margin-block-start: 14px;
+}
+.read-sequence-toggle {
+  display: flex;
+  width: fit-content;
+  min-width: 0;
+  max-width: calc(100% - 8px);
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 4px 7px;
+  margin: 0 1px 10px;
+  font: var(--chat-detail-size)/1.55 var(--chat-font);
+  color: var(--text-secondary);
+  border-radius: var(--radius-md);
+  corner-shape: var(--curve-control);
+}
+.read-sequence-toggle > span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.read-sequence-toggle > svg {
+  flex: none;
+}
+.read-sequence-toggle > small {
+  font: var(--text-sm)/1.5 var(--font-sans);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.read-sequence-toggle > small::before {
+  content: '·';
+  margin-inline-end: 8px;
+}
+.read-sequence-toggle > .read-sequence-summaries {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.read-sequence-summaries > svg {
+  margin-inline-end: 3px;
+}
+.read-sequence-toggle > svg:last-child {
+  color: var(--text-muted);
+  transition: transform var(--motion-base) var(--ease-out);
+}
+.read-sequence-toggle[aria-expanded='true'] > svg:last-child {
+  transform: rotate(90deg);
+}
+.read-sequence-toggle:is(:hover, :focus-visible) {
+  color: var(--text);
+  background: var(--surface-soft);
+}
+.workspace[data-screen='chat']:has(> .topbar .title-conversation-menu[data-compact])
+  .chat-column
+  :is(.read-sequence[data-settled], .activity-stage-summary) {
+  display: none;
+}
+@media (any-pointer: coarse) {
+  .read-sequence-toggle {
+    min-height: 44px;
+  }
+}

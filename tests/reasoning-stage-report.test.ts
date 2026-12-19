@@ -296,27 +296,9 @@ it('offers only eligible unresolved point IDs from a complete sealed report and 
   const render = (...reports: unknown[]) =>
     nativePacketReplyInstructions(instructions, { dialogueReports: reports }, true, true);
   const guidance = render(packet());
-  const choices = JSON.parse(
-    guidance
-      .split('\n')
-      .find((line) => line.startsWith('{"offerTurnId":') && line.includes('"eligibleRefs":'))!,
-  );
-  expect(choices).toEqual({
-    offerTurnId: stage.offerTurnId,
-    eligibleRefs: [...refs, reserved, open],
-    deferredItems: [{ requirement: 'q2', refs: [] }],
-    reservationRefsWhenCited: [refs[0], reserved],
-  });
-  const example = JSON.parse(
-    guidance.split('\n').find((line) => line.startsWith('{"version":1,"kind":"candidate"'))!,
-  );
-  expect(example.dialogueUse.refs).toEqual([]);
-  expect(example.dialogueUse.stageUse).toEqual({
-    offerTurnId: stage.offerTurnId,
-    scope: 'UNRESOLVED',
-    reservationRefs: [],
-  });
-  expect(guidance).toContain('完全搁置选 SET_ASIDE');
+  expect(guidance).toContain('可以直接输出答复正文');
+  expect(guidance).not.toContain('"eligibleRefs":');
+  const choices = { eligibleRefs: [...refs, reserved, open], reservationRefsWhenCited: [refs[0], reserved] };
   const receipt = (
     selected: string[],
     reservationRefs: string[],

@@ -109,15 +109,18 @@ export class ReadingPlanAuthority {
         delivered: false,
         status: 'NOT_ATTEMPTED',
       });
-    const bytes = this.artifacts.read(document.artifactHash);
+    const pdf =
+      document.mediaType === 'application/pdf'
+        ? validatePdfKnowledgeDocument(this.artifacts.directory, document)
+        : undefined;
+    const bytes = pdf?.bytes ?? this.artifacts.read(document.artifactHash);
     const textUnits = (start: number, length: number, page: number | null) => {
-      const text = bytes.subarray(start, start + length).toString('utf8');
+      const text = bytes.subarray(start, start + length);
       for (const block of splitTextBlocks(text, document.artifactHash))
         add('TEXT', page, start + block.offsetBytes, block.lengthBytes, block.blockType);
     };
-    if (document.mediaType === 'application/pdf') {
-      const { manifest } = validatePdfKnowledgeDocument(this.artifacts.directory, document);
-      for (const page of manifest.pages) {
+    if (pdf) {
+      for (const page of pdf.manifest.pages) {
         const layout = page.layoutHash
           ? PdfPageLayoutSchema.parse(
               JSON.parse(this.artifacts.read(page.layoutHash).toString('utf8')),

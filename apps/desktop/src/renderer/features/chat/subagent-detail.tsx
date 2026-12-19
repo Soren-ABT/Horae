@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import type {
   ClusterScope,
   UserClusterView,
@@ -22,19 +23,19 @@ export function SubagentDetail({
     <>
       <details className="side-agent-run">
         <summary>
-          <span>{statusCopy[scope.state]}</span>
+          <span>{t(statusCopy[scope.state])}</span>
           <span>
-            {scope.turnsAllocated} / {scope.maxTurns} 轮
+            {t('{used} / {limit} 轮', { used: scope.turnsAllocated, limit: scope.maxTurns })}
           </span>
           <Icon name="chevron" size={13} />
         </summary>
         <dl>
-          <dt>工作包编号</dt>
+          <dt>{t('工作包编号')}</dt>
           <dd>{scope.id}</dd>
         </dl>
         {scope.packet.acceptance.length > 0 && (
           <>
-            <h3>验收要求</h3>
+            <h3>{t('验收要求')}</h3>
             <ul className="side-list">
               {scope.packet.acceptance.map((item) => (
                 <li key={item}>{item}</li>
@@ -44,11 +45,11 @@ export function SubagentDetail({
         )}
       </details>
       {scope.reason && <p className="side-prose">{scope.reason}</p>}
-      <h3>工作包</h3>
+      <h3>{t('工作包')}</h3>
       <p className="side-prose">{scope.packet.goal}</p>
       {scope.frontier && (
         <>
-          <h3>当前进展</h3>
+          <h3>{t('当前进展')}</h3>
           <p className="side-prose">{scope.frontier.summary}</p>
           {scope.frontier.nextSteps.length > 0 && (
             <ul className="side-list">
@@ -61,13 +62,13 @@ export function SubagentDetail({
       )}
       {scope.resolution && (
         <>
-          <h3>汇合结果</h3>
+          <h3>{t('汇合结果')}</h3>
           <p className="side-prose">{scope.resolution.reason}</p>
         </>
       )}
       {messages.length > 0 && (
         <>
-          <h3>通信记录</h3>
+          <h3>{t('通信记录')}</h3>
           {messages.map((message) => (
             <article className="side-message" key={message.id}>
               <small>
@@ -84,11 +85,11 @@ export function SubagentDetail({
           className="side-secondary"
           onClick={() => onArtifact(scope.candidate!.artifactHash)}
         >
-          查看候选产物
+          {t('查看候选产物')}
         </button>
       )}
       <button type="button" className="side-secondary" onClick={onAgents}>
-        打开 Agent 集群控制台
+        {t('打开 Agent 集群控制台')}
       </button>
     </>
   );

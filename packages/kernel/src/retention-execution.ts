@@ -135,6 +135,7 @@ export const EXECUTION_RECORD_KINDS = [
   'web-search-profile',
   'managed-mcp-server',
   'managed-mcp-grant',
+  'managed-mcp-defaults',
   'mcp-app-action',
   'plugin-catalog',
   'plugin-install',

@@ -19,8 +19,7 @@ import { DesktopService } from '../../dist/packages/control/src/service.js';
 import { PipeAuthenticator } from '../../dist/packages/control/src/pipe-auth.js';
 import { dataDirectoryHash, endpointPath } from '../../dist/packages/control/src/pipe-server.js';
 import { NativePipeServer, protectSecret } from '../../dist/packages/host/src/index.js';
-import type { UserTaskView } from '../../packages/contracts/src/user-task.js';
-import type { UserClusterView, ClusterAction } from '../../packages/contracts/src/cluster.js';
+import type { ClusterAction } from '../../packages/contracts/src/cluster.js';
 import type { NavigationProject } from '../../packages/contracts/src/navigation.js';
 import type { ModelResourceCatalog } from '../../packages/contracts/src/model-resources.js';
 
@@ -329,7 +328,7 @@ test('production Ultra first-send overlaps heterogeneous workers, delivers a mes
       primaryRootId: 'primary',
     })) as NavigationProject;
     const identity = {
-      protocolVersion: 1,
+      protocolVersion: 1 as const,
       instanceId: randomUUID(),
       dataDirHash: dataDirectoryHash(dataDir),
       ownerEpoch: (await kernel.info()).ownerEpoch,
@@ -363,7 +362,11 @@ test('production Ultra first-send overlaps heterogeneous workers, delivers a mes
       args: [resolve('apps/desktop')],
       cwd: resolve('.'),
       env: {
-        ...process.env,
+        ...Object.fromEntries(
+          Object.entries(process.env).filter(
+            (entry): entry is [string, string] => typeof entry[1] === 'string',
+          ),
+        ),
         HORAE_E2E: '1',
         HORAE_DATA_DIR: dataDir,
         HORAE_ELECTRON_USER_DATA: join(directory, 'chromium'),
@@ -451,8 +454,19 @@ test('production Ultra first-send overlaps heterogeneous workers, delivers a mes
     const taskId = nav.conversations[0]!.taskId;
     const state = () => page.evaluate((id) => window.horae.getUserTask({ taskId: id }), taskId);
     const agents = () => page.evaluate((id) => window.horae.getUserCluster({ taskId: id }), taskId);
-    await expect(page.getByText('提议派发工作包', { exact: true })).toHaveCount(2);
-    await expect(page.getByText('提议等待工作包', { exact: true })).toHaveCount(1);
+    const proposals = page.locator('details').filter({
+      has: page.locator('summary').getByText('按冻结范围推进并等待受控工作包。', { exact: true }),
+    });
+    await expect(proposals).toHaveCount(3);
+    for (const [index, detail] of [
+      '在src中实现一个最小局部改动。',
+      '检查条件C与边界反例。',
+      'writer、critic',
+    ].entries()) {
+      const proposal = proposals.nth(index);
+      await proposal.locator('summary').click();
+      await expect(proposal.getByText(detail, { exact: true })).toBeVisible();
+    }
     const followup = page.getByLabel('后续补充消息', { exact: true });
     await followup.fill('输入法正在组合的后续补充');
     const composing = await followup.evaluate((element) => {
@@ -536,6 +550,11 @@ test('production Ultra first-send overlaps heterogeneous workers, delivers a mes
     releaseInitial();
     const pending = page.getByRole('region', { name: '待批准操作', exact: true });
     await expect(pending).toContainText('src/approved.ts');
+    await pending.locator('summary').filter({ hasText: 'src/approved.ts' }).click();
+    const proposed = pending.getByRole('region', { name: '待写入差异', exact: true });
+    await expect(proposed.locator('.diff-add code')).toContainText('export const approved = true;');
+    await pending.locator('summary').filter({ hasText: '拒绝理由' }).click();
+    await expect(pending.getByRole('textbox', { name: '拒绝理由' })).toBeEditable();
     await expect.poll(() => criticCalls, { timeout: 30000 }).toBe(2);
     expect(messageApplied).toBe(true);
     expect(writerCalls).toBe(1);
@@ -573,8 +592,10 @@ test('production Ultra first-send overlaps heterogeneous workers, delivers a mes
         timeout: 30000,
       })
       .toEqual({ reason: 'DELIVERED', providerErrors: [] });
-    await selectDeliveredCandidate(service, taskId);
+    const selected = await selectDeliveredCandidate(service, taskId);
     const result = (await state())!;
+    expect(result.state.candidate).toEqual(selected.state.candidate);
+    expect(result.reviews).toHaveLength(0);
     expect(result.run!.id).toBe(rootRunId);
     expect(result.view.budget.limit).toBe(100);
     expect(result.runtime?.binding.architecture).toBe('ULTRA');
@@ -625,20 +646,22 @@ test('production Ultra first-send overlaps heterogeneous workers, delivers a mes
       approval: 'ask',
     });
     await page.keyboard.press('Escape');
-    const approve = page.getByRole('button', { name: '确认完成此版本', exact: true });
-    await expect(approve).toBeDisabled();
-    const candidateTrigger = page.getByRole('button', { name: '查看候选', exact: true });
-    await candidateTrigger.click();
-    await expect(
-      page.getByRole('complementary', { name: '保存的公开内容', exact: true }),
-    ).toContainText('条件 C 保留');
-    await page.keyboard.press('Escape');
-    await expect(
-      page.getByRole('complementary', { name: '保存的公开内容', exact: true }),
-    ).toHaveCount(0);
-    await expect(candidateTrigger).toBeFocused();
-    await expect(approve).toBeDisabled();
-    await expect(page.getByRole('button', { name: '继续改进', exact: true })).toBeEnabled();
+    await expect(page.getByRole('button', { name: '确认完成此版本', exact: true })).toHaveCount(0);
+    await openTaskPanel(page, '证据与验收');
+    const evidence = page.getByRole('complementary', { name: '证据与验收', exact: true });
+    await evidence.getByRole('button', { name: '查看当前答复 ↗', exact: true }).click();
+    const candidateReader = page.getByRole('complementary', {
+      name: '保存的公开内容',
+      exact: true,
+    });
+    await expect(candidateReader).toContainText('条件 C 保留');
+    await capture('ultra-candidate', true);
+    await candidateReader
+      .getByRole('button', { name: '关闭标签 保存的公开内容', exact: true })
+      .click();
+    await expect(candidateReader).toHaveCount(0);
+    await expect(page.getByRole('tab', { name: '证据与验收', exact: true })).toBeFocused();
+    await expect(followup).toBeEditable();
     await openTaskPanel(page, '文件与修改');
     await page.getByRole('button', { name: /查看修改与原件/ }).click();
     const approveWorkspace = page.getByRole('button', { name: '批准此工作副本版本', exact: true });
@@ -672,55 +695,42 @@ test('production Ultra first-send overlaps heterogeneous workers, delivers a mes
     await expect(approveWorkspace).toBeEnabled();
     expect((await state())!.workspace!.review).toBeNull();
     expect((await state())!.view.task.status).not.toBe('ACCEPTED');
+    await expect(page.getByRole('button', { name: '退回继续改进', exact: true })).toBeEnabled();
     await approveWorkspace.click();
+    await expect(page.getByText('当前版本已批准', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: '关闭工作面板', exact: true }).click();
-    await expect(approve).toBeEnabled();
-    await application.evaluate(async ({ BrowserWindow }) => {
-      const window = BrowserWindow.getAllWindows()[0]!;
-      window.webContents.invalidate();
-      await window.capturePage(undefined, { stayHidden: true });
-    });
-    await page.evaluate(async () => {
-      for (const animation of document.getAnimations()) animation.finish();
-      await new Promise<void>((done) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => done())),
-      );
-    });
-    const screenshot = await application.evaluate(async ({ BrowserWindow }) =>
-      (await BrowserWindow.getAllWindows()[0]!.capturePage(undefined, { stayHidden: true }))
-        .toPNG()
-        .toString('base64'),
-    );
-    writeFileSync(
-      resolve(
-        process.env.HORAE_E2E_EVIDENCE_ROOT ?? test.info().outputPath('evidence'),
-        'ultra',
-        'ultra-candidate.png',
-      ),
-      Buffer.from(screenshot, 'base64'),
-    );
-    await approve.click();
-    await expect
-      .poll(
-        async () => {
-          const current = await state();
-          return { status: current?.view.task.status, decision: current?.reviews.at(-1)?.decision };
-        },
-        { timeout: 30000 },
-      )
-      .toEqual({ status: 'ACCEPTED', decision: 'APPROVE' });
-    const final = await state();
-    expect(final!.view.evidence).toHaveLength(0);
-    expect(final!.reviews.at(-1)).toMatchObject({
+    const reviewed = (await state())!;
+    expect(reviewed.workspace!.review).toMatchObject({
       taskId,
+      workspaceId: result.workspace!.id,
+      revisionHash: result.workspace!.revisionHash,
       decision: 'APPROVE',
-      artifactHash: result.state.candidate!.artifactHash,
-      inputVersion: final!.view.task.inputVersion,
-      contractVersion: final!.view.task.contractVersion,
-      source: 'desktop-user',
-      assurance: 'human-review-not-automated-proof',
+      inputVersion: result.view.task.inputVersion,
+      contractVersion: result.view.task.contractVersion,
+      authorizationVersion: result.view.task.authorizationVersion,
+      assurance: 'human-review-not-executed',
     });
-    expect(final!.workspace!.review?.decision).toBe('APPROVE');
+    // Reviewing a working copy does not authorize the retired task-acceptance operation.
+    await expect(
+      service.handle('desktop.reviewUserTask', {
+        taskId,
+        expectedRevision: reviewed.view.task.revision,
+        turnId: result.state.candidate!.turnId,
+        artifactHash: result.state.candidate!.artifactHash,
+        decision: 'APPROVE',
+      }),
+    ).rejects.toThrow('UNKNOWN_DESKTOP_METHOD');
+    const final = await state();
+    expect(final!.view.task).toMatchObject({
+      status: 'READY',
+      revision: reviewed.view.task.revision,
+      stopReason: null,
+    });
+    expect(final!.view.evidence).toHaveLength(0);
+    expect(final!.reviews).toHaveLength(0);
+    expect(final!.state.candidate).toEqual(result.state.candidate);
+    expect(final!.run).toMatchObject({ state: 'STOPPED', reason: 'DELIVERED', id: rootRunId });
+    expect(final!.workspace!.review).toEqual(reviewed.workspace!.review);
     const approvalHistory = await page.evaluate(
       (id) => window.horae.getUserApprovals({ taskId: id }),
       taskId,
@@ -780,7 +790,7 @@ test('production Ultra first-send overlaps heterogeneous workers, delivers a mes
     expect(criticCalls).toBe(2);
     await expect(page.getByRole('region', { name: '候选结果决定', exact: true })).toHaveCount(0);
     await expect(followup).toBeVisible();
-    await capture('ultra-accepted');
+    await capture('ultra-workspace-approved');
     const closed = application.waitForEvent('close');
     try {
       await page.evaluate(() => window.horae.shutdownAndExit());

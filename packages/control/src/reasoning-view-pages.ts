@@ -19,7 +19,6 @@ export const ReasoningViewMethod = z.enum([
   'desktop.getUserReasoning',
   'desktop.startUserReasoning',
   'desktop.controlUserReasoning',
-  'desktop.checkUserReasoning',
   'desktop.handoffUserReasoning',
   'desktop.adoptUserReasoning',
 ]);

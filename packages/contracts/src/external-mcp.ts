@@ -75,6 +75,7 @@ export const ExternalMcpHttpSchema = z.strictObject({
 });
 export const ExternalMcpConfigSchema = z
   .discriminatedUnion('transport', [
+    z.strictObject({ ...common, transport: z.literal('builtin'), id: z.literal('arxiv') }),
     ExternalMcpStdioSchema,
     ExternalMcpHttpSchema,
     PluginScopeSchema.extend({

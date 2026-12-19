@@ -40,6 +40,15 @@ describe('settings key registry', () => {
     expect(UiPreferencesSettingsSchema.parse(DEFAULT_PREFERENCES)).toEqual(DEFAULT_PREFERENCES);
   });
 
+  it.each([
+    { font: 'claude', contentFont: 'interface' },
+    { font: 'source-han', contentFont: 'claude' },
+    { font: 'claude', contentFont: 'theme' },
+  ])('restores the chosen interface and content fonts ($font / $contentFont)', (choice) => {
+    const stored = AppearanceSettingsSchema.parse(choice);
+    expect(normalizeAppearance(stored)).toMatchObject(choice);
+  });
+
   it('normalizes a partial patch into the canonical shape', () => {
     const parsed = AppearanceSettingsSchema.parse({ codeSize: 15 });
     expect(parsed).toEqual({ ...DEFAULT_APPEARANCE, codeSize: 15 });

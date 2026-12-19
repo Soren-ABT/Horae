@@ -1,0 +1,373 @@
+/* narrative */
+/* The streaming tail can become Chromium's scroll anchor and move a selected
+   line before ResizeObserver runs. The transcript owns follow during a reply. */
+:is(.chat-scroll, .side-chat-scroll):has(article[data-streaming]) {
+  overflow-anchor: none;
+}
+/* Public updates share the answer's type. Receipts stay visually subordinate. */
+:is(.chat-column, .side-chat-thread) {
+  --narrative-muted: color-mix(in srgb, var(--text-secondary) 80%, var(--text-muted));
+}
+.chat-column .flow-narration {
+  margin: 0 8px 12px;
+  color: var(--text);
+  font-family: var(--chat-font);
+  display: flow-root;
+  user-select: text;
+}
+.chat-column .flow-narration .chat-content > :first-child {
+  margin-block-start: 0;
+}
+.chat-column .flow-narration .chat-content > :last-child {
+  margin-block-end: 0;
+}
+.chat-column .flow-burst + :is(.flow-narration, .chat-message.from-assistant) {
+  margin-block-start: 18px;
+}
+.chat-column .flow-burst:has(+ .live-activity) {
+  margin-block-end: 12px;
+}
+.chat-column :is(.flow-head, .tool-card-head, .activity-inline-head),
+:is(.chat-column, .side-chat-thread) .summary-toggle {
+  min-width: 0;
+  font-family: var(--chat-font);
+  font-weight: 400;
+  color: var(--narrative-muted);
+  border-radius: var(--radius-sm);
+  padding-block: 3px;
+  line-height: 1.55;
+}
+.chat-column .flow-burst > summary.flow-head,
+.chat-column .activity-inline > .activity-inline-head,
+.chat-column .tool-activity.flow-single > summary.tool-card-head,
+:is(.chat-column, .side-chat-thread) .summary-toggle {
+  font-size: var(--chat-detail-size);
+  align-items: center;
+  gap: 8px;
+  color: var(--narrative-muted);
+}
+.chat-column .flow-burst.tool-activity.flow-single {
+  margin-inline: 8px;
+  /* Keep the entire hover shape and keyboard ring outside the text edge. */
+  overflow: visible;
+}
+.chat-column .flow-burst.tool-activity.flow-single > summary.flow-head {
+  margin-inline-start: -7px;
+  padding-inline: 7px;
+  border-radius: var(--radius-sm);
+  corner-shape: var(--curve-control);
+}
+@media (hover: hover) and (pointer: fine) {
+  .chat-column
+    :is(
+      .flow-burst:not([open]) > summary.flow-head,
+      .summary-toggle[aria-expanded='false'],
+      .live-activity-trigger[aria-expanded='false']
+    ):not(:hover, :focus-visible)
+    > svg:last-child {
+    opacity: 0.42;
+  }
+}
+.chat-column :is(.flow-head, .tool-card-head, .activity-inline-head) > :is(svg, .tool-card-tile),
+:is(.chat-column, .side-chat-thread) .summary-toggle > svg {
+  flex: none;
+}
+.chat-column
+  :is(.flow-head.flow-note, .tool-card-head)
+  > :is(span:not(.tool-card-tile, .flow-count, .flow-problem), small) {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chat-column .tool-activity.flow-single .tool-card-title {
+  display: block;
+  font: inherit;
+  color: inherit;
+}
+.chat-column .tool-activity.flow-single .tool-card-title small {
+  display: inline;
+  font-size: var(--text-xs);
+  margin-inline-start: 8px;
+  color: var(--text-secondary);
+}
+.chat-column :is(.flow-burst, .tool-activity)[open] > summary,
+.chat-column .activity-inline-head[aria-expanded='true'],
+:is(.chat-column, .side-chat-thread) .summary-toggle[aria-expanded='true'] {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+.chat-column :is(.flow-burst, .tool-activity) > summary:is(:hover, :focus-visible),
+.chat-column .activity-inline-head:is(:hover, :focus-visible),
+:is(.chat-column, .side-chat-thread) .summary-toggle:is(:hover, :focus-visible) {
+  background: var(--surface-soft);
+  color: var(--text);
+}
+
+/* Indent just once. Long text, output and controls stay inside their own column. */
+.chat-column .tool-activity.flow-single > .tool-card-body,
+.chat-column .flow-burst > .flow-body,
+.chat-column .activity-inline > .activity-inline-rows,
+.chat-column .live-activity > .live-activity-body,
+:is(.chat-column, .side-chat-thread) .summary-body {
+  border: 0;
+  margin-inline: 0;
+  padding-inline: clamp(12px, 4cqi, 23px) 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.chat-column .flow-burst:not([data-direct-command]) > .flow-body {
+  margin-inline-start: 7px;
+  padding-inline-start: clamp(10px, 3cqi, 16px);
+  border-inline-start: 1px solid var(--line-strong);
+}
+.chat-column .flow-burst[data-direct-command] > .flow-body {
+  padding-inline-start: 0;
+}
+.chat-column .activity-inline-main[hidden] {
+  display: none;
+}
+.chat-column .flow-burst .activity-inline-row::before {
+  content: none;
+}
+.chat-column .activity-inline-row .summary-body {
+  padding-inline-start: 0;
+}
+.chat-column .flow-body .activity-inline-row > .chat-content {
+  font: var(--chat-detail-size)/1.7 var(--chat-font);
+  color: var(--text);
+}
+.chat-column .activity-inline-main {
+  min-width: 0;
+  font-size: var(--chat-detail-size);
+}
+.chat-column .activity-inline-row .activity-inline-main > button.activity-inline-target {
+  font-size: inherit;
+}
+.chat-column .activity-read-row {
+  min-width: 0;
+}
+.chat-column .activity-read-row .activity-read-content > small {
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+.chat-column .activity-read-row .activity-read-content pre {
+  max-height: clamp(128px, 30vh, 288px);
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.chat-column .command-output {
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  background: var(--surface-soft);
+  border-radius: var(--radius-lg);
+  corner-shape: var(--curve-sheet);
+}
+.chat-column .command-output :is(header, footer) {
+  min-height: 24px;
+  font-size: var(--text-sm);
+}
+.chat-column .command-output pre {
+  max-height: clamp(100px, 26vh, 272px);
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  padding-block: 5px;
+  border-radius: var(--radius-sm);
+}
+.chat-column .command-output pre[data-wrap] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.command-output .command-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 5px 0 8px;
+  border-block-end: 1px solid var(--line-strong);
+}
+.command-output .command-line::before {
+  content: '$';
+  color: var(--text-secondary);
+  font: var(--chat-code-size)/1.6 var(--font-mono);
+}
+.chat-column .command-line > code {
+  min-width: 0;
+  flex: 1;
+  display: block;
+  max-height: 4.8em;
+  padding: 0;
+  overflow: auto;
+  font: var(--chat-code-size)/1.6 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+  user-select: text;
+  background: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .command-output .command-line:not(:hover, :focus-within) button {
+    opacity: 0.4;
+  }
+}
+.chat-column .command-output button.command-wrap {
+  padding-inline: 5px;
+}
+.command-output .command-outcome {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-inline-start: auto;
+}
+.command-output .command-outcome[data-status='OK'] > svg {
+  color: var(--positive);
+}
+.command-output .command-outcome:is([data-status='FAILED'], [data-status='DENIED']) {
+  color: var(--danger);
+}
+.chat-column .command-output button {
+  min-height: 26px;
+  min-width: 26px;
+  display: inline-grid;
+  place-items: center;
+}
+.chat-column
+  .command-output
+  button:not(:disabled, [aria-pressed='true']):is(:hover, :focus-visible) {
+  color: var(--text);
+  background: var(--surface-sunken);
+}
+.chat-column .command-output button[aria-pressed] {
+  padding-inline: 8px;
+  transition: none;
+}
+.chat-column .command-output button[aria-pressed='true'] {
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.chat-column .activity-row-controls > .text-button {
+  font-size: var(--text-sm);
+}
+.chat-column .live-activity-trigger {
+  color: inherit;
+}
+.chat-column .live-activity {
+  margin-inline: 8px;
+  color: var(--narrative-muted);
+}
+.chat-column .live-activity-trigger,
+.chat-column .live-activity-trigger > span {
+  min-width: 0;
+}
+.chat-column .live-activity-turn {
+  white-space: nowrap;
+}
+.chat-column .message-more > [role='menu'] {
+  width: max-content;
+  min-width: min(180px, 56cqi);
+  max-width: min(260px, 84cqi);
+}
+.chat-column .message-more > [role='menu'] > button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.chat-column .message-more > [role='menu'] > button > svg {
+  flex: none;
+}
+.chat-column .message-more .chat-message-time {
+  display: grid;
+  gap: 2px;
+  line-height: 1.5;
+  border: 0;
+  padding-block-end: 3px;
+}
+.chat-column .message-more .chat-message-time .chat-message-meta {
+  margin-inline-start: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* A change stays attached to the turn that created it. */
+.chat-column .change-inline {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.chat-column .change-inline .change-inline-head {
+  min-height: 36px;
+  padding: 4px 8px;
+  gap: 8px;
+}
+.chat-column .change-inline .change-inline-icon {
+  width: 16px;
+  height: 20px;
+  background: transparent;
+  color: var(--text-secondary);
+}
+.chat-column .change-inline .change-inline-open {
+  color: var(--text-secondary);
+  border: 0;
+  background: var(--surface-soft);
+  border-radius: var(--radius-sm);
+}
+.chat-column .change-inline .change-inline-open:hover,
+.chat-column .change-inline .change-inline-file:hover {
+  background: var(--surface-sunken);
+  color: var(--text);
+}
+.chat-column .change-inline .change-inline-files {
+  border: 0;
+  padding: 0 0 0 12px;
+}
+.chat-column .change-inline .change-inline-file {
+  border-radius: var(--radius-sm);
+  padding: 5px 10px;
+}
+.chat-column .change-inline .change-inline-path,
+.chat-column .change-inline .change-inline-more {
+  color: var(--text-secondary);
+}
+.chat-column .change-inline .change-inline-more:hover {
+  color: var(--text);
+}
+.chat-column .change-inline .is-added {
+  color: var(--diff-add);
+}
+.chat-column .change-inline .is-removed {
+  color: var(--diff-remove);
+}
+@container change-summary (min-width: 460px) {
+  .chat-column .change-inline.is-multi .change-inline-body {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+  }
+}
+@container chat-column (max-width: 420px) {
+  .chat-column .activity-inline-main {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .chat-column .activity-inline-main > .activity-inline-target {
+    min-width: 72px;
+    flex: 1;
+  }
+  .chat-column .activity-inline-main > .activity-row-state {
+    max-width: 100%;
+    white-space: normal;
+  }
+  .chat-column .live-activity-trigger {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+}
+@media (any-pointer: coarse) {
+  .chat-column .message-more > [role='menu'] > button,
+  .chat-column :is(.flow-burst, .tool-activity) > summary,
+  .chat-column .activity-inline-head,
+  .chat-column .live-activity-trigger,
+  :is(.chat-column, .side-chat-thread) .summary-toggle {
+    min-height: 44px;
+  }
+}

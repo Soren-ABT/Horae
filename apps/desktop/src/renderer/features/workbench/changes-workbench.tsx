@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type {
   ChangeSetView,
@@ -36,7 +37,7 @@ export function ChangesWorkbench({
   );
 }
 
-function RevisionChanges({
+export function RevisionChanges({
   revision,
   leading,
   onOpenFile,
@@ -46,8 +47,8 @@ function RevisionChanges({
   revision: ChangeSetView;
   leading: React.ReactNode;
   onOpenFile: (tab: WorkspaceFileTab) => void;
-  onUndo: () => void;
-  canUndo: boolean;
+  onUndo?: () => void;
+  canUndo?: boolean;
 }) {
   const stream = useRef<HTMLElement>(null);
   const [selected, setSelected] = useState<string | null>(revision.files[0]?.path ?? null);
@@ -101,21 +102,23 @@ function RevisionChanges({
       leading={leading}
       actions={
         <>
-          <WorkbenchMore label="更多变更操作">
-            <button type="button" disabled={!canUndo} onClick={onUndo}>
-              撤销此次修改
-            </button>
-          </WorkbenchMore>
+          {onUndo && (
+            <WorkbenchMore label={t('更多变更操作')}>
+              <button type="button" disabled={!canUndo} onClick={onUndo}>
+                {t('撤销此次修改')}
+              </button>
+            </WorkbenchMore>
+          )}
           <WorkbenchButton
             icon={allClosed ? 'unfold' : 'fold'}
-            label={allClosed ? '展开所有文件' : '折叠所有文件'}
+            label={allClosed ? t('展开所有文件') : t('折叠所有文件')}
             onClick={() =>
               setClosed(allClosed ? new Set() : new Set(files.map((file) => file.path)))
             }
           />
           <WorkbenchButton
             icon="wrap"
-            label="自动换行"
+            label={t('自动换行')}
             pressed={wrap}
             onClick={() => setWrap(!wrap)}
           />
@@ -136,7 +139,7 @@ function RevisionChanges({
         key={revision.revisionHash}
         className={'bench-diff-stream' + (wrap ? ' is-wrapped' : '')}
         ref={stream}
-        aria-label="文件差异"
+        aria-label={t('文件差异')}
         tabIndex={0}
         onWheel={() => {
           followScroll.current = true;
@@ -166,7 +169,9 @@ function RevisionChanges({
           />
         ))}
         {revision.hiddenFiles > 0 && (
-          <p className="bench-note">另有 {revision.hiddenFiles} 个文件未列出</p>
+          <p className="bench-note">
+            {t('另有')} {revision.hiddenFiles} {t('个文件未列出')}
+          </p>
         )}
       </section>
     </WorkbenchFrame>

@@ -94,7 +94,8 @@ export function contextCandidates(
   for (const row of p.projectMemory?.personal?.entries ?? [])
     add('personal-memory', row.id, row.version);
   for (const row of p.stageHistory ?? [])
-    if (row.artifactHash) add('stage', row.id ?? row.stageId, row.artifactHash);
+    if (row.recallEligibility === 'AUTHORIZED' && row.artifactHash)
+      add('stage', row.id ?? row.stageId, row.artifactHash);
   for (const row of p.documentReadings ?? []) add('document-report', row.id, row.artifactHash);
   for (const kind of ['messages', 'tools', 'stages'])
     for (const row of p.localHistory?.[kind]?.entries ?? [])
@@ -170,7 +171,14 @@ export function readContextRange(
 ) {
   const bytes = artifacts.read(block.artifactHash),
     limit = block.offsetBytes + block.lengthBytes;
-  if (offset < block.offsetBytes || offset > limit || limit > bytes.length || length < 1)
+  if (
+    !Number.isSafeInteger(offset) ||
+    !Number.isSafeInteger(length) ||
+    offset < block.offsetBytes ||
+    offset > limit ||
+    limit > bytes.length ||
+    length < 1
+  )
     throw new HoraeError('CONTEXT_SOURCE_RANGE', 'Read is outside the authorized source range');
   if (offset < bytes.length && (bytes[offset]! & 0xc0) === 0x80)
     throw new HoraeError('CONTEXT_SOURCE_RANGE', 'Offset splits a UTF-8 character');
@@ -181,7 +189,11 @@ export function readContextRange(
       'CONTEXT_SOURCE_RANGE',
       'Read size cannot contain the next UTF-8 character',
     );
-  const content = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(offset, end));
+  // This is an authenticated byte range, not the beginning of a new file.
+  // U+FEFF must survive even when it happens to start the selected range.
+  const content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
+    bytes.subarray(offset, end),
+  );
   return {
     content,
     offsetBytes: offset,
@@ -232,6 +244,9 @@ export function compileManagedContext<T extends CompiledContext>(
     p = structuredClone(parts.packet);
   const required = new Set(job.blocks.filter((b) => b.required).map((b) => b.blockId));
   if (parts.marker === 'TASK') {
+    // The manager owns source selection, including CLEAR. Do not reinsert
+    // excerpts derived from history it has intentionally removed.
+    delete p.historyDigest;
     p.messages = (p.messages ?? []).filter(
       (x: Obj) => x.role === 'user' || required.has(`message:${x.id}`),
     );
@@ -240,7 +255,12 @@ export function compileManagedContext<T extends CompiledContext>(
     );
   }
   // Worker inbox, handoffs and dependencies remain intact. Only settled older observations are optional.
-  if (parts.marker === 'CLUSTER') p.toolResults = (p.toolResults ?? []).slice(-1);
+  if (parts.marker === 'CLUSTER') {
+    const keep = p.localHistory?.requiredToolResults;
+    p.toolResults = (p.toolResults ?? []).slice(
+      -(Number.isSafeInteger(keep) && keep > 0 ? keep : 1),
+    );
+  }
   for (const field of ['taskMemory', 'projectMemory'] as const)
     if (p[field]?.entries) {
       p[field].notices = p[field].entries

@@ -4,6 +4,7 @@ import type {
   DialogueIntent,
 } from '../packages/contracts/src/reasoning-dialogue.js';
 import type { UserNextTurnResult, WorkProposal } from '../packages/contracts/src/user-task.js';
+import { validDialogueUse } from '../packages/kernel/src/reasoning-dialogue-reports.js';
 import { canonicalJson } from '../packages/contracts/src/index.js';
 import { branchFixture, proposal } from './helpers/backend-branches.js';
 
@@ -287,35 +288,28 @@ it.each(['EXPERIMENT', 'DECISION'] as const)(
         reservationRefs: [offered.mc, offered.geo],
       },
     };
-    send(f, parent, {
+    const overstated = {
       ...proposal('candidate', '筛选的独立优势已经证实。'),
       dialogueUse: {
         ...inherited,
         decision: 'USED',
         stageUse: { ...inherited.stageUse, scope: 'CONCLUSION' },
       },
-    });
-    expect(unit(f).dialogue!.deliveredTurnId).toBeUndefined();
-    const skipsReservation = f.issue();
-    send(f, skipsReservation, {
+    };
+    const incomplete = {
       ...proposal('candidate', text),
       dialogueUse: {
         ...inherited,
         stageUse: { ...inherited.stageUse, reservationRefs: [offered.mc] },
       },
-    });
-    expect(unit(f).dialogue!.deliveredTurnId).toBeUndefined();
-    const { run, view } = f.current();
-    expect(run).toMatchObject({ state: 'PAUSED', reason: 'REASONING_REPORT_RECEIPT_LIMIT' });
-    expect(f.issue().turn).toBeNull();
-    f.engine.userResume({
-      taskId: f.taskId,
-      runId: run!.id,
-      expectedRevision: view.task.revision,
-    });
-    const finalTurn = f.issue();
-    send(f, finalTurn, { ...proposal('candidate', text), dialogueUse: inherited });
-    expect(unit(f).dialogue!.deliveredTurnId).toBe(finalTurn.turn!.id);
+    };
+    expect(validDialogueUse(u, overstated as WorkProposal)).toBe(false);
+    expect(validDialogueUse(u, incomplete as WorkProposal)).toBe(false);
+    const complete = { ...proposal('candidate', text), dialogueUse: inherited };
+    expect(validDialogueUse(u, complete as WorkProposal)).toBe(true);
+    send(f, parent, experimentRequested ? complete : overstated);
+    expect(unit(f).dialogue!.deliveredTurnId).toBe(parent.turn!.id);
+    expect(unit(f).dialogue!.directed!.use).toEqual(experimentRequested ? inherited : undefined);
     expect(f.current().toolRequests).toHaveLength(0);
     expect(f.current().run?.state).toBe('STOPPED');
   },

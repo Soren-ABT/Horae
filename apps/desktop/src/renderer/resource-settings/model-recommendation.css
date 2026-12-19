@@ -1,0 +1,18 @@
+.model-recommendation {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.model-recommendation small {
+  flex: 1 1 260px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.model-recommendation .text-button {
+  color: var(--accent);
+  font-size: var(--text-sm);
+}

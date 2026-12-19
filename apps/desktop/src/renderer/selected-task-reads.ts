@@ -1,7 +1,8 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import type { ModelTaskPlan } from '../../../../packages/contracts/src/model-task-plan.js';
 import type { StoredEvent } from '../shared/types.js';
 import type { AppController } from './app.js';
+import { messagePageSize } from './message-page-controller.js';
 import { ReadCoordinator } from './read-coordinator.js';
 import { workspaceTaskReadKey } from './workspace-read-scope.js';
 type Ports = Pick<
@@ -23,6 +24,8 @@ type Ports = Pick<
   | 'selectedReader'
   | 'setError'
   | 'conversation'
+  | 'resources'
+  | 'connections'
 >;
 export function useSelectedTaskReads({
   setUserTask,
@@ -42,8 +45,17 @@ export function useSelectedTaskReads({
   selectedReader,
   setError,
   conversation,
+  resources,
+  connections,
 }: Ports): void {
   const readKey = view ? workspaceTaskReadKey(view.task) : null;
+  const legacyModels = useMemo(
+    () =>
+      JSON.stringify(
+        connections.map(({ id, revision, hasCredential }) => [id, revision, hasCredential]),
+      ),
+    [connections],
+  );
   useEffect(() => {
     setUserTask(null);
     setSelectedConversation(null);
@@ -66,7 +78,7 @@ export function useSelectedTaskReads({
         if (!current()) throw new Error('TASK_READ_SCOPE_CHANGED');
         const mock = latestView.current?.task.modelBinding.provider === 'mock';
         const [task, taskResourceSnapshot, agents] = await Promise.all([
-          window.horae.getUserTask({ taskId: selected, limit: 20 }),
+          window.horae.getUserTask({ taskId: selected, latest: true, limit: messagePageSize }),
           window.horae.getTaskModelResources({ taskId: selected }),
           mock
             ? Promise.resolve(null)
@@ -104,7 +116,7 @@ export function useSelectedTaskReads({
     void selectedReader.current?.refresh().catch((error) => {
       if (!shutdown.current) setError(error instanceof Error ? error.message : '任务读取失败');
     });
-  }, [selected, view?.task.revision]);
+  }, [selected, view?.task.revision, resources?.revision, legacyModels]);
   useEffect(() => {
     if (!conversation?.presetId || !conversation.presetRevision) {
       setFrozenPreset(null);

@@ -11,7 +11,6 @@ import { DesktopService } from '../../dist/packages/control/src/service.js';
 import { PipeAuthenticator } from '../../dist/packages/control/src/pipe-auth.js';
 import { dataDirectoryHash, endpointPath } from '../../dist/packages/control/src/pipe-server.js';
 import { NativePipeServer, protectSecret } from '../../dist/packages/host/src/index.js';
-import type { AttachmentPreparation } from '../../packages/contracts/src/attachments.js';
 import type { UserTaskView } from '../../packages/contracts/src/user-task.js';
 import type { KnowledgeSummary } from '../../packages/contracts/src/knowledge.js';
 import type { z } from 'zod';
@@ -110,6 +109,7 @@ test('native attachment drafts, scoped original reader, atomic first send, lost 
       join(files, 'private-paper.pdf'),
       makePdf([{ text: 'Private attachment page.' }]),
     );
+    writeFileSync(join(files, 'unsupported.bin'), 'Unsupported attachment fixture.');
     writeFileSync(
       join(library, 'selected-library.md'),
       '# Selected library document\nVisible only after send.\n',
@@ -118,17 +118,6 @@ test('native attachment drafts, scoped original reader, atomic first send, lost 
       join(library, 'unselected-library.md'),
       '# Unselected library document\nNever granted by selecting its neighbour.\n',
     );
-    // Real capture/parser/coordinator; this does not claim to automate the OS file picker.
-    const preparedId = 'native-preparation-' + randomUUID();
-    await service.handle('desktop.prepareAttachments', {
-      requestId: preparedId,
-      filePaths: [join(files, 'private-notes.md'), join(files, 'private-paper.pdf')],
-    });
-    await service.drain();
-    const prepared = (await service.handle('desktop.getAttachmentPreparation', {
-      requestId: preparedId,
-    })) as AttachmentPreparation;
-    expect(prepared.state, JSON.stringify(prepared)).toBe('READY');
     const collection = (await service.handle('desktop.importKnowledgeCollection', {
       rootPath: library,
       label: '可选择的资料',
@@ -234,30 +223,34 @@ test('native attachment drafts, scoped original reader, atomic first send, lost 
     await expect
       .poll(() => page.evaluate(() => window.horae.getSnapshot().then((s) => s.backend)))
       .toBe('native-pipe');
-    await page.evaluate(
-      ({ prepared }) => {
-        localStorage.setItem(
-          'horae.attachment-draft.v1:welcome',
-          JSON.stringify({
-            version: 1,
-            entries: [
-              {
-                requestId: prepared.requestId,
-                manifestHash: prepared.manifestHash,
-                selectedItemIds: prepared.items.map((item) => item.id).sort(),
-              },
-            ],
-          }),
-        );
-      },
-      { prepared },
-    );
-    await page.reload();
     const goal = page.getByLabel('任务目标', { exact: true });
     await goal.fill('在当前对话保存精确附件，后续推理按权限读取。');
+    const bounds = (await goal.boundingBox())!;
+    const cdp = await page.context().newCDPSession(page);
+    const drag = {
+      x: Math.round(bounds.x + bounds.width / 2),
+      y: Math.round(bounds.y + bounds.height / 2),
+      data: {
+        items: [],
+        files: [
+          join(files, 'private-notes.md'),
+          join(files, 'private-paper.pdf'),
+          join(files, 'unsupported.bin'),
+        ],
+        dragOperationsMask: 1,
+      },
+    };
+    await cdp.send('Input.dispatchDragEvent', { ...drag, type: 'dragEnter' });
+    await cdp.send('Input.dispatchDragEvent', { ...drag, type: 'dragOver' });
+    await expect(page.getByText('松开以附加文件', { exact: true })).toBeVisible();
+    await cdp.send('Input.dispatchDragEvent', { ...drag, type: 'drop' });
+    await cdp.detach();
+    await expect(page.getByText('松开以附加文件', { exact: true })).toHaveCount(0);
     const draft = page.getByLabel('草稿附件', { exact: true });
     await expect(draft).toContainText('private-notes.md');
     await expect(draft).toContainText('private-paper.pdf');
+    await expect(draft).toContainText('unsupported.bin');
+    await expect(page.getByText('1 个附件暂留草稿', { exact: true })).toBeVisible();
     await draft.getByRole('button', { name: 'private-paper.pdf', exact: true }).click();
     const privateReader = page.getByRole('complementary', {
       name: 'private-paper.pdf',
@@ -284,6 +277,7 @@ test('native attachment drafts, scoped original reader, atomic first send, lost 
     await expect(goal).toHaveValue('在当前对话保存精确附件，后续推理按权限读取。');
     await page.reload();
     await expect(draft).toContainText('selected-library.md');
+    await goal.fill('');
     await expect(page.getByRole('button', { name: '发送并开始', exact: true })).toBeEnabled();
     await capture('compact-draft-with-selected-materials');
     await page.getByRole('button', { name: '发送并开始', exact: true }).click();
@@ -298,6 +292,7 @@ test('native attachment drafts, scoped original reader, atomic first send, lost 
     await retry.click();
     await expect.poll(() => opens.length).toBe(2);
     expect(opens[1]).toEqual(opens[0]);
+    expect(opens[0]!.goal).toBe('请查看附件。');
     const taskId = opens[0]!.taskId;
     const state = () => service!.handle('desktop.userTask', { taskId }) as Promise<UserTaskView>;
     await expect.poll(async () => (await state()).rootAttachments?.[0]?.items.length).toBe(3);

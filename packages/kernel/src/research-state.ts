@@ -20,6 +20,7 @@ import {
   ResearchDeliveryAcknowledgmentSchema,
   ResearchPdfObservationSchema,
   ResearchReadUsageSchema,
+  ResearchRecomputationSchema,
   type ResearchPolicy,
   type ResearchDossier,
   type ResearchDossierRef,
@@ -36,6 +37,7 @@ import {
 } from '../../contracts/src/research.js';
 import type { UserTurnRecord } from '../../contracts/src/user-task.js';
 import type { Store, ArtifactStore } from '../../storage/src/index.js';
+import { directionChecks, researchRows, reviewClaims } from './research-review.js';
 
 function fail(code: string, message: string): never {
   throw new HoraeError(code, message);
@@ -92,14 +94,7 @@ const VerificationSchema = z
         pdf: ResearchPdfObservationSchema.optional(),
       })
       .optional(),
-    recomputed: z
-      .strictObject({
-        n: z.number().int().min(1).max(1024),
-        baselineMean: z.number().finite(),
-        candidateMean: z.number().finite(),
-        meanDifference: z.number().finite(),
-      })
-      .optional(),
+    recomputed: ResearchRecomputationSchema.optional(),
   })
   .strict();
 
@@ -512,6 +507,7 @@ export class ResearchAuthority {
         coverage: 'COMPUTATION_CONSISTENCY',
       });
     }
+    items.push(...directionChecks(draft, items));
     if (!draft.claims.length)
       items.push({
         kind: 'SOURCE_INTEGRITY',
@@ -622,9 +618,25 @@ export class ResearchAuthority {
     } catch {
       integrity = false;
     }
-    const check = this.lastCheck(taskId);
     const isFresh =
       !!dossier && !!policy && fresh(dossier, task) && dossier.policyRevision === policy.revision;
+    let check = integrity && isFresh ? this.lastCheck(taskId) : null;
+    if (check && dossier) {
+      try {
+        const { artifactHash, ...body } = check;
+        if (
+          check.taskId !== taskId ||
+          !fresh(check, task) ||
+          check.policyRevision !== policy?.revision ||
+          !same(check.dossier, ref(dossier)) ||
+          !same(JSON.parse(this.artifacts.read(artifactHash, L.draftBytes).toString('utf8')), body)
+        )
+          check = null;
+      } catch {
+        // Never project evidence from an unavailable or mismatched check onto a new revision.
+        check = null;
+      }
+    }
     let deliveryCandidate: UserResearchView['deliveryCandidate'] = null;
     const candidate = this.host.state(task.id).candidate;
     if (
@@ -656,6 +668,9 @@ export class ResearchAuthority {
       dossier,
       draft,
       check,
+      ...(integrity && isFresh && draft && dossier
+        ? reviewClaims(draft, dossier.provenance.kind, check)
+        : {}),
       deliveryCandidate,
       freshness: !integrity ? 'UNAVAILABLE' : !dossier ? 'NONE' : isFresh ? 'CURRENT' : 'STALE',
       unknownCoverage: [...RESEARCH_UNKNOWN_COVERAGE],
@@ -690,39 +705,7 @@ export class ResearchAuthority {
         'RESEARCH_STALE',
         'A model cannot read old dossier content after its source versions changed',
       );
-    let rows: unknown[] = [];
-    if (input.section === 'summary')
-      rows = [
-        {
-          policy: view.policy
-            ? {
-                taskId: view.policy.taskId,
-                revision: view.policy.revision,
-                kind: view.policy.kind,
-                artifactHash: view.policy.artifactHash,
-              }
-            : null,
-          dossier: view.dossier,
-          check: view.check
-            ? {
-                id: view.check.id,
-                artifactHash: view.check.artifactHash,
-                deliveryEligible: view.check.deliveryEligible,
-              }
-            : null,
-          unknownCoverage: view.unknownCoverage,
-          totalCounts: {
-            claims: view.draft?.claims.length ?? 0,
-            sources: view.draft?.sources.length ?? 0,
-            analyses: view.draft?.analyses.length ?? 0,
-            links: view.draft?.links.length ?? 0,
-            unresolved: view.draft?.unresolved.length ?? 0,
-            checks: view.check?.items.length ?? 0,
-          },
-        },
-      ];
-    else if (input.section === 'checks') rows = view.check?.items ?? [];
-    else rows = view.draft?.[input.section] ?? [];
+    const rows = researchRows(view, input.section);
     if (input.offset > rows.length)
       fail('RESEARCH_CURSOR_INVALID', 'Research page is outside the registered section');
     const items = rows.slice(input.offset, input.offset + input.limit);

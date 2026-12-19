@@ -1,3 +1,4 @@
+import { locale, t } from './i18n.js';
 import type { NavigationIndexPage } from '../../../../packages/contracts/src/navigation-query.js';
 import type {
   ProjectFileNamesPage,
@@ -73,6 +74,13 @@ export const labels: Record<Category, string> = {
   files: '文件',
   commands: '操作',
 };
+export function categoryLabel(value: Category) {
+  if (locale() === 'zh-CN') return labels[value];
+  if (value === 'all') return t('所有结果');
+  if (value === 'files') return t('文件列表');
+  if (value === 'conversations') return t('聊天列表');
+  return t(labels[value]);
+}
 export const categoryOrder: Category[] = [
   'all',
   'commands',
@@ -96,7 +104,7 @@ export const emptyGroups = (): Record<MetadataDomain, Group> => ({
   files: emptyGroup(),
 });
 export const errorText = (error: unknown) =>
-  error instanceof Error ? error.message : '搜索暂时不可用，请重试。';
+  error instanceof Error ? error.message : t('搜索暂时不可用，请重试。');
 export const bytes = (size: number) =>
   size < 1024 ? `${size} bytes` : `${Math.ceil(size / 1024)} KiB`;
 export type MetadataState = {

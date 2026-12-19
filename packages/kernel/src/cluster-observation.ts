@@ -300,12 +300,6 @@ export class ClusterObservationAuthority {
     const { i, p, t, s, turn, facts } = frame;
     if (proposal.kind === 'candidate') {
       const report = frame.dialogueReport;
-      if (report && !validDialogueUse(report, proposal)) {
-        s.state = 'READY';
-        s.reason = 'REASONING_REPORT_USE_REQUIRED';
-        this.port.put(p, s);
-        return;
-      }
       new CandidateAuthority(this.store, this.artifacts).propose(t, {
         scopeId: s.id,
         turnId: turn.id,
@@ -323,8 +317,10 @@ export class ClusterObservationAuthority {
         workspaceRevisionHash: s.workspaceRevisionHash,
       };
       s.state = 'CANDIDATE';
-      if (report && proposal.dialogueUse)
-        recordDialogueUse(this.store, report, turn.id, proposal.dialogueUse);
+      if (report) {
+        const use = proposal.dialogueUse && validDialogueUse(report, proposal) ? proposal.dialogueUse : undefined;
+        recordDialogueUse(this.store, report, turn.id, use);
+      }
       s.resolution = null;
       this.port.put(p, s);
       this.port.record(

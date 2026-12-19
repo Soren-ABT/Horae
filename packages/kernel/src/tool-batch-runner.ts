@@ -45,14 +45,14 @@ export async function runReleasedToolBatch(
   let view = released.find((issued) => issued.request)?.view;
   const result = await runToolBatch<ReleasedToolWork>({
     members,
+    ...(options.signal && { signal: options.signal }),
     run: (member, signal) => {
       const issued = byId.get(member.requestId)!;
       // The call's own deadline and the run's cancellation both abort the work;
       // the lane itself keeps going, because an aborted call still owes a record.
-      const combined = options.signal ? AbortSignal.any([options.signal, signal]) : signal;
       return options.toolWork
-        ? options.toolWork(issued, combined)
-        : prepareReleasedTool(client, dataDir, issued, { ...options, signal: combined });
+        ? options.toolWork(issued, signal)
+        : prepareReleasedTool(client, dataDir, issued, { ...options, signal });
     },
     settle: async (outcome) => {
       const issued = byId.get(outcome.member.requestId)!;

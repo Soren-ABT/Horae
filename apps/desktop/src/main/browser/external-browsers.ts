@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import { dialog, nativeImage, shell } from 'electron';
 import {
   browserOriginAllowed,
+  type BrowserCommand,
   type BrowserCommandEnvelope,
   type BrowserToolResult,
 } from '../../../../../packages/contracts/src/browser.js';
@@ -15,8 +16,9 @@ import type { BrowserConnection } from '../../../../../packages/contracts/src/br
 import { sideBrowserUrl } from '../../../../../packages/contracts/src/side-browser.js';
 import { browserResult, truncateUtf8 } from './browser-result.js';
 import type { BrowserRuntime } from './browser-runtime.js';
+import { sharedTabObservation, waitForCondition } from './browser-wait.js';
 type Source = 'chrome' | 'edge';
-type Peer = BrowserConnection & { socket: Socket | null };
+type Peer = BrowserConnection & { socket: Socket | null; capabilities: Set<string> };
 type Binding = {
   peer: Peer;
   tab: string;
@@ -24,8 +26,13 @@ type Binding = {
   origin: string;
   ruleProfile: string;
   active: boolean;
+  lifetime: AbortController;
   version?: number;
 };
+function revokeBinding(binding: Binding) {
+  binding.active = false;
+  binding.lifetime.abort();
+}
 const run = promisify(execFile);
 const extensionId = 'ancdnimanklbgaoncfnnjffilpojagnn';
 function writeFrame(socket: Socket, data: object) {
@@ -142,17 +149,27 @@ export class ExternalBrowsers {
             if (peer && peer.profile !== m.profile) throw Error('profile changed');
             const key = source + '/' + m.profile;
             const old = this.peers.get(key);
-            if (old?.socket && old.socket !== socket) old.socket.destroy();
+            if (old?.socket && old.socket !== socket) {
+              this.revokePeer(old);
+              old.socket.destroy();
+            }
             peer = old ?? {
               source,
               profile: m.profile,
               name: '',
               connected: true,
               enabled: true,
+              capabilities: new Set<string>(),
               socket,
               tabs: [],
             };
             peer.socket = socket;
+            peer.capabilities = new Set(
+              ['observe', 'guardedClick'].filter(
+                (capability) =>
+                  Array.isArray(m.capabilities) && m.capabilities.includes(capability),
+              ),
+            );
             peer.connected = true;
             peer.name = String(m.name).slice(0, 100);
             this.peers.set(key, peer);
@@ -178,7 +195,7 @@ export class ExternalBrowsers {
                 b.peer === p &&
                 !tabs.some((t) => t.id === b.tab && new URL(t.url).origin === b.origin)
               )
-                b.active = false;
+                revokeBinding(b);
             peer.tabs = tabs;
           } else if (peer?.socket === socket && m.type === 'result') {
             const pending = this.pending.get(m.id);
@@ -196,13 +213,16 @@ export class ExternalBrowsers {
       if (peer?.socket === socket) {
         peer.socket = null;
         peer.connected = false;
-        peer.tabs = [];
-        for (const b of this.bindings.values()) if (b.peer === peer) b.active = false;
+        this.revokePeer(peer);
       }
       for (const p of this.pending.values())
         if (p.socket === socket) p.done({ error: '连接已断开，操作结果待核实' });
       this.runtime.changed();
     });
+  }
+  private revokePeer(peer: Peer) {
+    peer.tabs = [];
+    for (const b of this.bindings.values()) if (b.peer === peer) revokeBinding(b);
   }
   boundTasks() {
     return this.runtime.library.externalTasks.map(({ task }) => task);
@@ -213,7 +233,7 @@ export class ExternalBrowsers {
       await this.release(task);
   }
   view(): BrowserConnection[] {
-    return [...this.peers.values()].map(({ socket, ...peer }) => ({
+    return [...this.peers.values()].map(({ socket, capabilities, ...peer }) => ({
       ...peer,
       enabled: !this.disabled.has(peer.source),
     }));
@@ -221,18 +241,28 @@ export class ExternalBrowsers {
   isEnabled(source: Source) {
     return !this.disabled.has(source);
   }
-  private async request(peer: Peer, tab: string, task: string, command: object) {
+  private async request(
+    peer: Peer,
+    tab: string,
+    task: string,
+    command: object,
+    signal?: AbortSignal,
+  ) {
+    signal?.throwIfAborted();
     const conn = peer.socket;
     if (!conn || !peer.connected || this.disabled.has(peer.source)) throw Error('浏览器连接已断开');
     const id = randomUUID();
     return new Promise<Record<string, unknown>>((resolve, reject) => {
       const done = (msg: Record<string, unknown>) => {
         clearTimeout(timer);
+        signal?.removeEventListener('abort', abort);
         this.pending.delete(id);
         if (msg.ok === true) resolve((msg.value ?? {}) as Record<string, unknown>);
         else reject(Error(String(msg.error ?? '操作失败')));
       };
+      const abort = () => done({ error: '浏览器等待已取消' });
       const timer = setTimeout(() => done({ error: '外部浏览器未确认操作结果' }), 15000);
+      signal?.addEventListener('abort', abort, { once: true });
       this.pending.set(id, { socket: conn, done });
       writeFrame(conn, { type: 'request', id, tab, task, command });
     });
@@ -275,10 +305,10 @@ export class ExternalBrowsers {
         throw Error('所选标签已经改变');
       this.runtime.library.setTaskSource(task, source);
       const old = this.bindings.get(task);
-      if (old?.active && old.peer === peer && old.tab === tab) old.active = false;
-      if (old && old.active && (old.peer !== peer || old.tab !== tab)) {
-        old.active = false;
-        await this.request(old.peer, old.tab, task, { command: 'release' }).catch(() => {});
+      if (old?.active) {
+        revokeBinding(old);
+        if (old.peer !== peer || old.tab !== tab)
+          await this.request(old.peer, old.tab, task, { command: 'release' }).catch(() => {});
       }
       for (const p of this.runtime.pages.values()) if (p.taskId === task) this.runtime.take(p);
       this.bindings.set(task, {
@@ -290,6 +320,7 @@ export class ExternalBrowsers {
           this.runtime.library.preferences.profile,
         alias: 'tab-' + randomBytes(8).toString('hex'),
         active: true,
+        lifetime: new AbortController(),
       });
       page.taskId = task;
       this.runtime.changed();
@@ -309,11 +340,59 @@ export class ExternalBrowsers {
       this.runtime.changed();
       return;
     }
-    b.active = false;
+    revokeBinding(b);
     await this.request(b.peer, b.tab, task, { command: 'release' }).catch(() => {});
     this.runtime.changed();
   }
-  async execute(env: BrowserCommandEnvelope): Promise<BrowserToolResult | null> {
+  private siteBlocked(b: Binding, action: 'browse' | 'tools') {
+    return (
+      b.ruleProfile !== 'temporary' && this.runtime.library.blocked(b.ruleProfile, b.origin, action)
+    );
+  }
+  private waitOnTab(
+    env: BrowserCommandEnvelope,
+    cmd: Extract<BrowserCommand, { command: 'wait' }>,
+    b: Binding,
+    valid: () => Promise<boolean>,
+    signal?: AbortSignal,
+  ) {
+    if (!b.peer.capabilities.has('observe'))
+      return reply(env, 'ERROR', '请更新并重新加载浏览器连接扩展以使用条件等待', b.alias);
+    const lifetime = signal ? AbortSignal.any([signal, b.lifetime.signal]) : b.lifetime.signal;
+    const bound = () =>
+      b.active &&
+      this.bindings.get(env.taskId) === b &&
+      !this.siteBlocked(b, 'browse') &&
+      !this.disabled.has(b.peer.source);
+    return waitForCondition(
+      cmd,
+      Date.parse(env.deadlineAt),
+      async (stop) => {
+        const current = () => !stop.aborted && bound();
+        const allowed = async () => current() && (await valid()) && current();
+        if (!(await allowed())) return null;
+        try {
+          const value = await this.request(
+            b.peer,
+            b.tab,
+            env.taskId,
+            { command: 'observe', condition: cmd.condition },
+            stop,
+          );
+          return (await allowed()) ? sharedTabObservation(value, b.origin) : null;
+        } catch (error) {
+          if (!current()) return null;
+          throw error;
+        }
+      },
+      lifetime,
+    );
+  }
+  async execute(
+    env: BrowserCommandEnvelope,
+    valid: () => Promise<boolean> = async () => true,
+    signal?: AbortSignal,
+  ): Promise<BrowserToolResult | null> {
     const cmd = env.call.arguments;
     try {
       if (this.bindingTasks.has(env.taskId)) return reply(env, 'DENIED', '正在移交标签');
@@ -368,17 +447,21 @@ export class ExternalBrowsers {
         return reply(env, 'DENIED', '任务授权已变更，请重新共享');
       }
       if (env.authorizationVersion !== undefined) b.version = env.authorizationVersion;
-      const identity = b.ruleProfile;
-      const blocked = (action: 'browse' | 'tools') =>
-        identity !== 'temporary' && this.runtime.library.blocked(identity, b.origin, action);
-      if (blocked('browse')) return reply(env, 'DENIED', '此站点已被阻止');
+      if (this.siteBlocked(b, 'browse')) return reply(env, 'DENIED', '此站点已被阻止');
+      if (
+        (cmd.command === 'click' ||
+          (cmd.command === 'batch' && cmd.actions.some((step) => step.command === 'click'))) &&
+        !b.peer.capabilities.has('guardedClick')
+      )
+        return reply(env, 'ERROR', '请更新并重新加载浏览器连接扩展以使用点击操作', b.alias);
+      if (cmd.command === 'wait') return this.waitOnTab(env, cmd, b, valid, signal);
       if (cmd.command === 'download' || cmd.command === 'upload' || cmd.command === 'history')
         return reply(env, 'DENIED', '请在外部浏览器中手动完成文件或历史操作');
       if (cmd.command === 'diagnose' && !this.runtime.library.preferences.developer)
         return reply(env, 'DENIED', '当前页诊断已关闭');
       if (
         (cmd.command === 'tools' || cmd.command === 'invoke') &&
-        (!this.runtime.library.preferences.siteTools || blocked('tools'))
+        (!this.runtime.library.preferences.siteTools || this.siteBlocked(b, 'tools'))
       )
         return reply(env, 'DENIED', '网站工具已关闭');
       const document =
@@ -402,9 +485,9 @@ export class ExternalBrowsers {
       if (
         Date.parse(env.deadlineAt) <= Date.now() ||
         this.bindings.get(env.taskId) !== b ||
-        blocked('browse') ||
+        this.siteBlocked(b, 'browse') ||
         (cmd.command === 'invoke' &&
-          (!this.runtime.library.preferences.siteTools || blocked('tools')))
+          (!this.runtime.library.preferences.siteTools || this.siteBlocked(b, 'tools')))
       )
         return reply(env, 'DENIED', '站点或任务授权已改变');
       const value = await this.request(b.peer, b.tab, env.taskId, {
@@ -469,7 +552,11 @@ export class ExternalBrowsers {
     if (operation !== 'setup') {
       if (operation === 'disable') {
         this.disabled.add(source);
-        for (const p of this.peers.values()) if (p.source === source) p.socket?.destroy();
+        for (const p of this.peers.values())
+          if (p.source === source) {
+            this.revokePeer(p);
+            p.socket?.destroy();
+          }
       } else this.disabled.delete(source);
       await writeFile(join(this.root, 'disabled.json'), JSON.stringify([...this.disabled]));
       this.runtime.changed();
@@ -531,6 +618,7 @@ export class ExternalBrowsers {
     });
   }
   async close(): Promise<void> {
+    for (const p of this.peers.values()) this.revokePeer(p);
     const servers = this.servers.splice(0);
     const closed = servers.map(
       (server) =>

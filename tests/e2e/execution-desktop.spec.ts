@@ -46,6 +46,8 @@ async function openTaskPanel(page: Page, title: string) {
 
 const stdoutText =
   'OFFLINE PROTOCOL FIXTURE — no container was run.\n<iframe src="app://local/index.html"></iframe>\n' +
+  'Recorded output '.repeat(60) +
+  '\n' +
   'Saved fixture output.\n'.repeat(1000) +
   'END OF FIXTURE OUTPUT\n';
 
@@ -176,7 +178,12 @@ test('offline protocol fixture: recoverable run requests and model log pages rem
         const proposal: WorkProposal = {
           version: 1,
           kind: 'tool',
-          message: `Offline protocol fixture step ${modelCalls}: correct rejected requests, then read saved logs. No container was run.`,
+          message:
+            modelCalls < 3
+              ? '我会用离线记录核对版本和工作目录。'
+              : modelCalls === 3
+                ? '前两次请求都没能启动。我会用修正后的请求检查模拟输出。'
+                : '记录里有两路输出，我再检查日志分页。这里没有启动容器。',
           frontier: {
             summary: 'Explicit synthetic protocol fixture.',
             nextSteps: [],
@@ -302,16 +309,17 @@ test('offline protocol fixture: recoverable run requests and model log pages rem
     await service.handle('desktop.deleteConnection', connection.id);
     await kernel.close();
     kernel = undefined;
+    const packed = process.env.HORAE_E2E_WORKBENCH_APP;
     application = await electron.launch({
-      executablePath: require('electron') as string,
-      args: [resolve('apps/desktop')],
+      executablePath: packed ?? (require('electron') as string),
+      args: packed ? [] : [resolve('apps/desktop')],
       cwd: resolve('.'),
       env: {
         ...process.env,
         HORAE_E2E: '1',
         HORAE_DATA_DIR: dataDir,
         HORAE_ELECTRON_USER_DATA: join(directory, 'chromium'),
-        HORAE_NODE_PATH: process.execPath,
+        ...(!packed && { HORAE_NODE_PATH: process.execPath }),
       },
     });
     processExited = electronProcessExit(application);
@@ -357,6 +365,142 @@ test('offline protocol fixture: recoverable run requests and model log pages rem
         ]),
       ).toEqual([2, 5]);
       await input.fill('');
+    });
+    await test.step('inspect recorded stdout and stderr in their original transcript row', async () => {
+      const record = await page.evaluate(async (taskId) => {
+        const [activity, executions] = await Promise.all([
+          window.horae.listActivity({ taskId, limit: 100 }),
+          window.horae.getUserExecutions({ taskId, limit: 20 }),
+        ]);
+        const request = executions.jobs.find((job) => job.output)?.toolRequestId;
+        return activity.entries.find((entry) => entry.id === request);
+      }, view.task.id);
+      expect(record?.turnId).toBeTruthy();
+      const group = page
+        .locator('.chat-scroll')
+        .locator(
+          '[data-activity-turn-id="' +
+            record!.turnId +
+            '"],[data-activity-turns~="' +
+            record!.turnId +
+            '"]',
+        )
+        .first();
+      const trigger = group.locator(':scope > summary');
+      await expect(group).toHaveAttribute('data-direct-command', 'true');
+      await trigger.click();
+      await expect(group.getByRole('img', { name: /展开查看原因/ })).toHaveCount(0);
+      await expect(group.locator('.command-trigger')).toBeHidden();
+      const output = group.locator('.command-output');
+      await expect(output.locator('.command-outcome')).toHaveText('成功');
+      await expect(output.locator('pre')).toContainText('OFFLINE PROTOCOL FIXTURE');
+      await expect(trigger).toHaveCSS('font-size', '15px');
+      await expect(output.locator('pre')).toHaveCSS('font-size', '15px');
+      await expect(output.locator('pre')).toHaveCSS('font-family', /monospace/i);
+      await expect(
+        group.getByText(/查看原始提议|查看最初提议|结构化提议|查看公开原件/),
+      ).toHaveCount(0);
+      await expect(output.getByRole('button', { name: '复制输出' })).toBeVisible();
+      await expect(output.getByRole('button', { name: '复制命令' })).toBeVisible();
+      const command = output.locator('.command-line code');
+      const log = output.getByRole('region', { name: '命令输出' });
+      await expect(command).toHaveText('node answer.js');
+      const beforeScroll = await command.boundingBox();
+      expect(
+        await log.evaluate((node) => {
+          node.scrollLeft = 100;
+          node.scrollTop = 130;
+          return node.scrollLeft > 0 && node.scrollTop > 0;
+        }),
+      ).toBe(true);
+      expect(await command.boundingBox()).toEqual(beforeScroll);
+      const wrap = output.getByRole('button', { name: '输出自动换行' });
+      await wrap.click();
+      await expect(log).toHaveCSS('white-space', 'pre-wrap');
+      await expect
+        .poll(() => log.evaluate((node) => node.scrollWidth <= node.clientWidth + 1))
+        .toBe(true);
+      await output.getByRole('button', { name: '后续输出' }).click();
+      await expect(output.locator('pre')).toContainText('END OF FIXTURE OUTPUT');
+      await output.getByRole('button', { name: '错误', exact: true }).click();
+      await expect(output.locator('pre')).toContainText('OFFLINE FIXTURE STDERR');
+      await expect(wrap).toHaveAttribute('aria-pressed', 'true');
+      await wrap.click();
+      await expect(log).toHaveCSS('white-space', 'pre');
+      await expect(output.getByRole('button', { name: '错误', exact: true })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+      await expect(output.getByRole('button', { name: '输出', exact: true })).toHaveAttribute(
+        'aria-pressed',
+        'false',
+      );
+      await expect(output.locator('pre')).not.toContainText('END OF FIXTURE OUTPUT');
+      await expect(output.getByRole('button', { name: '复制输出' })).toBeEnabled();
+      await group.scrollIntoViewIfNeeded();
+      const screenshot = await application!.evaluate(async ({ BrowserWindow }) => {
+        const window = BrowserWindow.getAllWindows()[0]!;
+        window.webContents.invalidate();
+        await window.capturePage(undefined, { stayHidden: true });
+        return (await window.capturePage(undefined, { stayHidden: true }))
+          .toPNG()
+          .toString('base64');
+      });
+      writeFileSync(join(evidence, 'chat-command.png'), Buffer.from(screenshot, 'base64'));
+      const bounds = (await group.boundingBox())!;
+      const detail = await application!.evaluate(
+        async ({ BrowserWindow }, rect) =>
+          (await BrowserWindow.getAllWindows()[0]!.capturePage(rect, { stayHidden: true }))
+            .toPNG()
+            .toString('base64'),
+        {
+          x: Math.floor(bounds.x),
+          y: Math.floor(bounds.y),
+          width: Math.ceil(bounds.width),
+          height: Math.ceil(bounds.height),
+        },
+      );
+      writeFileSync(join(evidence, 'chat-command-detail.png'), Buffer.from(detail, 'base64'));
+      const stdout = output.getByRole('button', { name: '输出', exact: true });
+      const stderr = output.getByRole('button', { name: '错误', exact: true });
+      await stdout.press('Enter');
+      await expect(log).toContainText('END OF FIXTURE OUTPUT');
+      await expect(output.getByRole('button', { name: '后续输出' })).toBeDisabled();
+      const previous = output.getByRole('button', { name: '前一段输出' });
+      await previous.press('Enter');
+      await expect(log).toContainText('OFFLINE PROTOCOL FIXTURE');
+      await expect(previous).toBeFocused();
+      await expect(previous).toBeDisabled();
+      const position = await log.evaluate((node) => {
+        node.scrollLeft = 92;
+        node.scrollTop = 117;
+        return [node.scrollLeft, node.scrollTop];
+      });
+      expect(position.every((value) => value > 0)).toBe(true);
+      await stderr.press('Enter');
+      await expect(log).toContainText('OFFLINE FIXTURE STDERR');
+      await stdout.press('Enter');
+      await expect(log).toContainText('OFFLINE PROTOCOL FIXTURE');
+      await expect
+        .poll(() => log.evaluate((node) => [node.scrollLeft, node.scrollTop]))
+        .toEqual(position);
+      await log.press('Escape');
+      await expect(output).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+      const rejected = page.locator('.chat-scroll .flow-burst[data-tone="attention"]').first();
+      await expect(rejected.getByRole('img', { name: /展开查看原因/ })).toBeVisible();
+      await rejected.locator(':scope > summary').click();
+      await expect(rejected.getByRole('img', { name: /展开查看原因/ })).toHaveCount(0);
+      const denied = rejected.locator('.activity-inline-row.is-denied').first();
+      const reason = denied.getByRole('button', { name: /查看拒绝原因/ });
+      await expect(reason).toHaveCSS('font-size', '15px');
+      await reason.click();
+      await expect(denied.locator('.activity-row-explanation')).toBeVisible();
+      await expect(denied.locator('.command-output')).toHaveCount(0);
+      await reason.press('Escape');
+      await expect(reason).toBeFocused();
+      await expect(denied.locator('.activity-row-explanation')).toHaveCount(0);
+      await expect(rejected).toHaveAttribute('open', '');
     });
     await page.getByRole('button', { name: '添加上下文', exact: true }).click();
     await page.getByRole('menuitem', { name: /文件与工作副本/ }).click();

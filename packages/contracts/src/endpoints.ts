@@ -60,6 +60,7 @@ export const LoopbackEndpointSchema = z
 export const ModelEndpointSchema = z.union([RemoteEndpointSchema, LoopbackEndpointSchema]);
 
 export function modelEndpointAllowed(endpoint: string, backend?: ModelBackend): boolean {
+  if (backend?.kind === 'openai-chat') return ModelEndpointSchema.safeParse(endpoint).success;
   if (backend?.kind === 'plugin')
     return URL.parse(endpoint)?.href.replace(/\/$/u, '') === fixedBackendEndpoint(backend);
   return (backend?.kind === 'ollama' ? LoopbackEndpointSchema : RemoteEndpointSchema).safeParse(

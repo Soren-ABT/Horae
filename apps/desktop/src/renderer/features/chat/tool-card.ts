@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import type { ActivityKind } from '../../../../../../packages/contracts/src/activity.js';
 import {
   findCapability,
@@ -7,7 +8,7 @@ import {
   presentToolCall,
   type PresentableCall,
 } from '../../../../../../packages/contracts/src/tool-presentation.js';
-import { TOOL_LABELS } from './activity-format.js';
+import { toolLabel } from './activity-format.js';
 
 /**
  * The proposal card's content, projected from the recorded call.
@@ -42,7 +43,9 @@ const MAX_PATHS = 3;
 const FILE_OPS: Readonly<Record<string, string>> = {
   create: '新增',
   write: '写入',
+  append: '追加',
   replace: '替换',
+  patch: '修改',
   delete: '删除',
 };
 const SECTIONS: Readonly<Record<string, string>> = {
@@ -54,6 +57,11 @@ const SECTIONS: Readonly<Record<string, string>> = {
   unresolved: '未决项',
   checks: '核验',
 };
+
+function sectionName(section: string) {
+  const label = Object.hasOwn(SECTIONS, section) ? SECTIONS[section] : undefined;
+  return label ? t(label) : section;
+}
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -78,15 +86,17 @@ function short(value: string): string {
 }
 
 function shortList(paths: readonly string[]): string {
-  const shown = paths.slice(0, MAX_PATHS).join('、');
-  return paths.length > MAX_PATHS ? shown + ' 等 ' + paths.length + ' 个' : shown;
+  const shown = paths.slice(0, MAX_PATHS).join(t('、'));
+  return paths.length > MAX_PATHS
+    ? t('{paths} 等 {count} 个', { paths: shown, count: paths.length })
+    : shown;
 }
 
 function byteRange(args: Record<string, unknown>, lengthKey: string): string | null {
   const offset = number(args.offsetBytes) ?? 0;
   const length = number(args[lengthKey]);
   if (length === null) return null;
-  return offset + '–' + (offset + length) + ' 字节';
+  return t('{start}–{end} 字节', { start: offset, end: offset + length });
 }
 
 function editFacts(args: Record<string, unknown>): ToolFact[] {
@@ -101,11 +111,11 @@ function editFacts(args: Record<string, unknown>): ToolFact[] {
   }
   const operations = [...counts.entries()]
     .filter(([op]) => FILE_OPS[op])
-    .map(([op, count]) => FILE_OPS[op] + ' ' + count)
+    .map(([op, count]) => t(FILE_OPS[op]!) + ' ' + count)
     .join(' · ');
   const facts: ToolFact[] = [];
-  if (paths.length > 0) facts.push({ label: '文件', value: shortList(paths) });
-  if (operations) facts.push({ label: '操作', value: operations });
+  if (paths.length > 0) facts.push({ label: t('文件'), value: shortList(paths) });
+  if (operations) facts.push({ label: t('操作'), value: operations });
   return facts;
 }
 
@@ -114,7 +124,7 @@ function factsOf(tool: string, raw: unknown): ToolFact[] {
   const facts: ToolFact[] = [];
   const add = (label: string, value: string | number | null) => {
     if (value === null || value === '') return;
-    facts.push({ label, value: String(value) });
+    facts.push({ label: t(label), value: String(value) });
   };
 
   switch (tool) {
@@ -123,12 +133,17 @@ function factsOf(tool: string, raw: unknown): ToolFact[] {
       break;
     case 'workspace.run':
       add('工作目录', text(args.cwdRelative));
-      add('时限', number(args.timeoutMs) === null ? null : number(args.timeoutMs)! / 1000 + ' 秒');
+      add(
+        '时限',
+        number(args.timeoutMs) === null
+          ? null
+          : t('{count} 秒', { count: number(args.timeoutMs)! / 1000 }),
+      );
       add('导出路径', array(args.exportPaths).length || null);
       break;
     case 'workspace.log':
       add('作业', text(args.jobId));
-      add('输出', text(args.stream) === 'stderr' ? '错误输出' : '标准输出');
+      add('输出', text(args.stream) === 'stderr' ? t('错误输出') : t('标准输出'));
       add('范围', byteRange(args, 'maxBytes'));
       break;
     case 'project.read':
@@ -166,7 +181,12 @@ function factsOf(tool: string, raw: unknown): ToolFact[] {
     case 'objects.transform':
       add('语言', text(args.language));
       add('输入对象', array(args.inputs).length || null);
-      add('时限', number(args.timeoutMs) === null ? null : number(args.timeoutMs)! / 1000 + ' 秒');
+      add(
+        '时限',
+        number(args.timeoutMs) === null
+          ? null
+          : t('{count} 秒', { count: number(args.timeoutMs)! / 1000 }),
+      );
       break;
     case 'tools.discover': {
       const names = array(args.names).length;
@@ -190,10 +210,7 @@ function factsOf(tool: string, raw: unknown): ToolFact[] {
       add('输入', array(args.inputs).length || null);
       break;
     case 'research.read':
-      add(
-        '部分',
-        text(args.section) === null ? null : (SECTIONS[text(args.section)!] ?? text(args.section)),
-      );
+      add('部分', text(args.section) === null ? null : sectionName(text(args.section)!));
       add(
         '窗口',
         number(args.limit) === null
@@ -225,10 +242,7 @@ function factsOf(tool: string, raw: unknown): ToolFact[] {
     }
     case 'research.view.read':
       add('证据视图', text(args.viewId));
-      add(
-        '部分',
-        text(args.section) === null ? null : (SECTIONS[text(args.section)!] ?? text(args.section)),
-      );
+      add('部分', text(args.section) === null ? null : sectionName(text(args.section)!));
       add(
         '窗口',
         number(args.limit) === null
@@ -261,7 +275,7 @@ export function projectToolCard(call: PresentableCall | null | undefined): ToolC
   return {
     tool: call.name,
     kind: presentation.kind,
-    label: TOOL_LABELS[call.name] ?? call.name,
+    label: toolLabel(call.name),
     known: !!capability,
     target: presentation.target,
     risk: capability?.risk ?? null,

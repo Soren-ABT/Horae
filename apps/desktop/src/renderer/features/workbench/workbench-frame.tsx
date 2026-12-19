@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon, type IconName } from '../../icons.js';
 import { useWorkbenchLayout } from './project-directory-view.js';
@@ -101,7 +102,7 @@ export function WorkbenchFrame({
   leading,
   actions,
   sidebar,
-  sidebarLabel = '更改的文件',
+  sidebarLabel = t('更改的文件'),
   compactTreeFirst = false,
   children,
 }: {
@@ -155,7 +156,7 @@ export function WorkbenchFrame({
       target?.focus({ preventScroll: true });
     });
   };
-  const label = visible ? '隐藏文件树' : '显示文件树';
+  const label = visible ? t('隐藏文件树') : t('显示文件树');
   return (
     <div
       className="bench-frame"

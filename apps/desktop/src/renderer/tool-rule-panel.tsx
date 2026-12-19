@@ -1,3 +1,4 @@
+import { locale, t } from './i18n.js';
 import { useEffect, useState, type FormEvent } from 'react';
 import type { PermissionStateView } from '../../../../packages/contracts/src/sandbox.js';
 import {
@@ -29,7 +30,7 @@ function RuleEditor({
   return (
     <form onSubmit={submit}>
       <label>
-        {scopeName[layer.scope]}的工具规则
+        {t('{scope}的工具规则', { scope: t(scopeName[layer.scope]) })}
         <textarea
           value={text}
           rows={4}
@@ -40,11 +41,12 @@ function RuleEditor({
         />
       </label>
       <p className="form-note">
-        每行一条规则。可按 path、argv 或 argv-prefix 匹配。ask 为写入或执行增加审批，allow
-        可豁免同一范围的 ask。
+        {t(
+          '每行一条规则。可按 path、argv 或 argv-prefix 匹配。ask 为写入或执行增加审批，allow 可豁免同一范围的 ask。',
+        )}
       </p>
       <button type="submit" className="primary-button" disabled={disabled}>
-        保存工具规则
+        {t('保存工具规则')}
       </button>
     </form>
   );
@@ -66,7 +68,7 @@ export function ToolRulePanel({ taskId }: { taskId: string }) {
         if (active) setView(next);
       },
       (failure: unknown) => {
-        if (active) setError(failure instanceof Error ? failure.message : '无法读取规则。');
+        if (active) setError(failure instanceof Error ? failure.message : t('无法读取规则。'));
       },
     );
     return () => {
@@ -87,20 +89,20 @@ export function ToolRulePanel({ taskId }: { taskId: string }) {
         }),
       );
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : '无法保存规则。');
+      setError(failure instanceof Error ? failure.message : t('无法保存规则。'));
     } finally {
       setSaving(false);
     }
   };
   return (
     <details className="panel-section" onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary>工具规则</summary>
+      <summary>{t('工具规则')}</summary>
       {error && <p role="alert">{error}</p>}
-      {open && !view && !error && <p role="status">正在读取规则…</p>}
+      {open && !view && !error && <p role="status">{t('正在读取规则…')}</p>}
       {view?.toolRules && (
         <>
           <label>
-            规则范围
+            {t('规则范围')}
             <select
               value={scope}
               disabled={saving}
@@ -108,7 +110,7 @@ export function ToolRulePanel({ taskId }: { taskId: string }) {
             >
               {view.toolRules.layers.map((entry) => (
                 <option value={entry.scope} key={entry.scope}>
-                  {scopeName[entry.scope]}
+                  {t(scopeName[entry.scope])}
                 </option>
               ))}
             </select>
@@ -123,7 +125,8 @@ export function ToolRulePanel({ taskId }: { taskId: string }) {
           )}
           {view.toolRules.deniedTools.length > 0 && (
             <p>
-              当前任务禁用 <code>{view.toolRules.deniedTools.join('、')}</code>
+              {t('当前任务禁用')}{' '}
+              <code>{view.toolRules.deniedTools.join(locale() === 'en-US' ? ', ' : '、')}</code>
             </p>
           )}
         </>
@@ -134,7 +137,7 @@ export function ToolRulePanel({ taskId }: { taskId: string }) {
           type="button"
           onClick={() => setRefresh((value) => value + 1)}
         >
-          重新读取规则
+          {t('重新读取规则')}
         </button>
       )}
     </details>

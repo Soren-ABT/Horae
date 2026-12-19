@@ -48,6 +48,30 @@ const anthropic = [
 ];
 
 describe('native model evidence replay', () => {
+  it('keeps a confirmed Google usage receipt while refusing a partial tool protocol', async () => {
+    const usage = { promptTokenCount: 5, candidatesTokenCount: 2, totalTokenCount: 7 };
+    const result = await collectModelEvidence('google', [
+      native('google', {
+        candidates: [
+          {
+            content: {
+              parts: [
+                { functionCall: { id: 'r', name: 'read', partialArgs: [], willContinue: true } },
+              ],
+            },
+          },
+        ],
+      }),
+      native('google', { candidates: [{ finishReason: 'STOP' }], usageMetadata: usage }),
+    ]);
+    expect(result).toMatchObject({
+      terminal: true,
+      nativeUsage: usage,
+      hasErrors: true,
+      toolProtocolError: true,
+      candidateJson: null,
+    });
+  });
   it.each(['openai', 'anthropic', 'google'] as const)(
     'rejects unpriced hosted execution/modalities in a %s text response',
     async (provider) => {
@@ -108,7 +132,7 @@ describe('native model evidence replay', () => {
     },
   );
 
-  it('does not accept text accompanying an Anthropic client tool even with end_turn', async () => {
+  it('rejects both the text and tool when an Anthropic client call ends with end_turn', async () => {
     const events = [...anthropic];
     events.splice(
       3,
@@ -122,7 +146,10 @@ describe('native model evidence replay', () => {
     expect(await collectModelEvidence('anthropic', events)).toMatchObject({
       terminal: true,
       responseShapeSupported: true,
-      reason: 'tool_calls',
+      hasToolCalls: true,
+      toolProtocolError: true,
+      hasErrors: true,
+      reason: 'error',
       candidateJson: null,
     });
   });

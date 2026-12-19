@@ -3,7 +3,6 @@ import { cancelAdmittedOperation } from './operation-yield.js';
 import { settledUserRunOutcome } from './task-run-record.js';
 import { randomUUID } from 'node:crypto';
 import { HoraeError, type Operation, type Task } from '../../contracts/src/index.js';
-import type { CollaborationPlan } from '../../contracts/src/collaboration.js';
 import type { TaskView } from '../../contracts/src/task-view.js';
 import {
   PauseUserTaskInputSchema,
@@ -19,10 +18,9 @@ import {
 } from '../../contracts/src/user-task.js';
 
 interface RunControlRecords {
-  getRecord<T>(kind: 'user-state' | 'runtime-deferred-review', id: string): T | undefined;
+  getRecord<T>(kind: 'user-state', id: string): T | undefined;
   putRecord(
-    kind:
-      'user-run' | 'user-state' | 'runtime-deferred-review' | 'operation' | 'outbox' | 'user-turn',
+    kind: 'user-run' | 'user-state' | 'operation' | 'outbox' | 'user-turn',
     id: string,
     value: unknown,
   ): void;
@@ -38,7 +36,6 @@ export interface RunControlReads {
   operations(taskId: string): Operation[];
   operation(taskId: string, operationId: string): Operation;
   tools(taskId: string): UserToolRequest[];
-  collaboration(taskId: string): CollaborationPlan | null;
   view(taskId: string): TaskView;
 }
 
@@ -53,8 +50,6 @@ export interface RunControlHost {
   advisoryPending(taskId: string): boolean;
   executionsPending(taskId: string): boolean;
   costBoundViolated(taskId: string): boolean;
-  runtimeArchitecture(taskId: string): string | undefined;
-  configureDeferredReview(input: unknown): void;
   requiredBudget(task: Task): number;
   workspaceCheckpoint(task: Task): UserTaskState['rootWorkspaceCheckpoint'];
   freezePolicyAllowsInspection(taskId: string, runId: string): boolean;
@@ -78,11 +73,11 @@ export class UserRunControl {
     private host: RunControlHost,
   ) {}
 
-  stopRun(task: Task, reason: string, cancelAdmitted: boolean): void {
+  stopRun(task: Task, reason: string, cancelAdmitted: boolean, preserveHistory = false): void {
     const state = this.records.getRecord<UserTaskState>('user-state', task.id);
     if (!state?.runId) return;
     const run = this.read.run(state.runId, task.id);
-    if (!settledUserRunOutcome(run)) {
+    if (!preserveHistory && !settledUserRunOutcome(run)) {
       run.state = 'STOPPED';
       run.reason = reason;
       this.records.putRecord('user-run', run.id, run);
@@ -120,12 +115,6 @@ export class UserRunControl {
           'REASONING_DISPOSITION_REQUIRED',
           'Dispose the pending automatic advisory before authorizing a new run',
         );
-      const collaboration = this.read.collaboration(task.id);
-      if (collaboration?.state.phase === 'COMPLETE')
-        fail(
-          'COLLABORATION_COMPLETE',
-          'Review the final candidate, add new input, or explicitly reconfigure collaboration',
-        );
       if (this.host.executionsPending(task.id))
         fail(
           'UNRESOLVED_EXECUTION',
@@ -141,21 +130,6 @@ export class UserRunControl {
         fail('UNRESOLVED_OPERATION', 'Earlier effects or billing must be reconciled');
       if (this.host.costBoundViolated(task.id))
         fail('BUDGET_EXCEEDED', 'A prior cost bound was violated');
-      const deferredReview = this.records.getRecord<{
-        reviewer: unknown;
-        rounds: number;
-        reason: string;
-      }>('runtime-deferred-review', task.id);
-      if (deferredReview && this.host.runtimeArchitecture(task.id) === 'SINGLE') {
-        this.host.configureDeferredReview({
-          taskId: task.id,
-          expectedRevision: task.revision,
-          ...deferredReview,
-        });
-        this.records.putRecord('runtime-deferred-review', task.id, null);
-        Object.assign(task, this.read.task(task.id));
-        Object.assign(state, this.read.state(task.id));
-      }
       if (this.read.view(task.id).budget.available < this.host.requiredBudget(task))
         fail('BUDGET_EXCEEDED', 'Not enough budget for one turn');
       if (
@@ -195,7 +169,7 @@ export class UserRunControl {
     });
   }
 
-  stop(raw: unknown): TaskView {
+  stop(raw: unknown, shutdown = false): TaskView {
     const input = StopUserTaskInputSchema.parse(raw);
     return this.host.write(() => {
       const task = this.read.task(input.taskId),
@@ -215,7 +189,13 @@ export class UserRunControl {
         return state.runId
           ? this.pause({ taskId: task.id, expectedRevision: task.revision })
           : this.read.view(task.id);
-      this.interrupt(task, state.runId, 'USER_INTERRUPTED');
+      const run = shutdown && state.runId ? this.read.run(state.runId, task.id) : undefined;
+      this.interrupt(
+        task,
+        state.runId,
+        'USER_INTERRUPTED',
+        run?.state === 'STOPPED' || run?.state === 'PAUSED',
+      );
       return this.read.view(task.id);
     });
   }
@@ -232,13 +212,16 @@ export class UserRunControl {
     task: Task,
     runId: string | null,
     reason: 'USER_INTERRUPTED' | 'SCHEDULED_TIMEOUT',
+    preserveHistory = false,
   ) {
     this.host.controlTree(task, 'INTERRUPT', reason);
-    this.stopRun(task, reason, true);
+    this.stopRun(task, reason, true, preserveHistory);
     this.host.invalidateTools(task.id, reason);
     task.ownerEpoch++;
-    task.status = 'READY';
-    task.stopReason = reason;
+    if (!preserveHistory) {
+      task.status = 'READY';
+      task.stopReason = reason;
+    }
     this.host.save(task, 'UserRunInterruptRequested', { runId, reason });
   }
 

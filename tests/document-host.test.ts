@@ -14,7 +14,6 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   DOCUMENT_FILE_LIMIT_BYTES,
@@ -385,7 +384,11 @@ describe.skipIf(process.platform !== 'win32')('actual identity-bound parser job 
     };
     await expect.poll(() => stopped(pids.parser), { timeout: 7000 }).toBe(true);
     await expect.poll(() => stopped(pids.guard), { timeout: 7000 }).toBe(true);
-    expect((await observeDocumentProcess(pids.identity)).state).toBe('EXITED');
+    // The Win32 guard can still be completing job teardown when Node's
+    // PID-only probe fails. Require the identity-bound observation too.
+    await expect
+      .poll(async () => (await observeDocumentProcess(pids.identity)).state, { timeout: 5000 })
+      .toBe('EXITED');
   }, 15000);
   it('ends an idle parser at the fixed sixty-second wall deadline', async () => {
     const child = await parser(),

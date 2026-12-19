@@ -108,7 +108,7 @@ describe('workspace revision context', () => {
     const built = buildUserContext(input);
     expect(built.prompt).toContain(candidate.replaceAll('"', '\\"'));
     expect(built.prompt).toContain('model-candidates-and-reviews-not-independent-evidence');
-    expect(built.prompt).toContain('RETAIN|DEFER');
+    expect(built.prompt).not.toContain('RETAIN|DEFER');
     expect(packet(built.prompt).untrustedFrontierProposal).toEqual(input.frontier);
     expect(() =>
       buildUserContext({

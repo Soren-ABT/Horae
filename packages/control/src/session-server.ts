@@ -19,6 +19,10 @@ import {
   MAX_SESSION_EVENT_BYTES,
   type SessionStreamEvent,
 } from '../../contracts/src/session-api.js';
+import {
+  assistantPreviewAdvanced,
+  clearsAssistantPreview,
+} from '../../contracts/src/assistant-preview.js';
 import { ProjectPathSchema } from '../../contracts/src/project.js';
 import type { WorkspaceWatchEvent } from '../../contracts/src/workspace-watch.js';
 import { MAX_SESSION_ARCHIVE_BYTES } from '../../contracts/src/session-archive.js';
@@ -258,9 +262,9 @@ async function streamRun(
             ...(preview && { operationId: preview.operationId }),
             afterSequence: preview?.nextSequence ?? 0,
           });
-          if (current && (current.text || current.reset)) {
+          if (current && assistantPreviewAdvanced(current, preview)) {
             await frame(response, { type: 'output.preview', ...current }, signal);
-            preview = current.text ? current : undefined;
+            preview = clearsAssistantPreview(current) ? undefined : current;
           }
         }
         if (Date.now() >= nextHeartbeat) {

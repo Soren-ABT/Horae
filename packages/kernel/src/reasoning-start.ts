@@ -5,7 +5,6 @@ import type { StartUserReasoningInput } from '../../contracts/src/reasoning-assi
 import type { UserTaskRoot, UserTaskState } from '../../contracts/src/user-task.js';
 import type { ArtifactStore, Store } from '../../storage/src/index.js';
 import type { ReasoningHost } from './reasoning-state.js';
-import { createReasoningPlan } from './reasoning-stages.js';
 
 function fail(code: string, message: string): never {
   throw new HoraeError(code, message);
@@ -69,18 +68,25 @@ export function prepareReasoningStart(
   };
   if (resourceTask && i.execution?.kind === 'SINGLE' && i.execution.model)
     fail('REASONING_POOL_REQUIRED', 'Resource tasks select a frozen reasoning pool member');
-  if (i.execution?.kind === 'SEQUENTIAL_REVIEW' && i.modelEntryId)
-    fail('REASONING_SELECTION_CONFLICT', 'Sequential review selects a member for each stage');
-  const plan = createReasoningPlan(i, freeze, artifacts);
+  // A saved sequential preset now runs its solver once. Existing selection and pool checks still apply.
+  const legacySolver =
+    i.execution?.kind === 'SEQUENTIAL_REVIEW' ? freeze(i.execution.solver, 'SOLVER') : undefined;
+  // Use the first actual seat as the unit binding, avoiding an unused third pool route.
+  const firstSeat = bilateral?.a ?? bilateral?.b;
+  const routeId = bilateral
+    ? `${i.workUnitId}:${!bilateral.a && bilateral.b ? 'B' : 'A'}`
+    : i.workUnitId;
+  const selectedId =
+    firstSeat && 'modelEntryId' in firstSeat ? firstSeat.modelEntryId : i.modelEntryId;
   const poolSlot =
-    !automatic && resourceTask && !plan
-      ? host.poolSlot?.(t.id, i.consumer?.scopeId ?? 'root', i.workUnitId, i.modelEntryId)
+    !automatic && resourceTask && !legacySolver
+      ? host.poolSlot?.(t.id, i.consumer?.scopeId ?? 'root', routeId, selectedId)
       : null;
-  if (!automatic && resourceTask && !plan && !poolSlot)
+  if (!automatic && resourceTask && !legacySolver && !poolSlot)
     fail('REASONING_POOL_EMPTY', 'Configure a reasoning model in the task resource snapshot');
   const slot =
     automatic?.slot ??
-    plan?.solver ??
+    legacySolver ??
     poolSlot ??
     (i.execution?.kind === 'SINGLE' && i.execution.model
       ? freeze(i.execution.model)
@@ -92,7 +98,7 @@ export function prepareReasoningStart(
   if (slot.priceProfile.unit !== t.budgetUnit)
     fail('BUDGET_UNIT_MISMATCH', 'Local reasoning must use the task accounting unit');
 
-  return { targetContent, bilateral, plan, slot, freeze };
+  return { targetContent, bilateral, slot, freeze };
 }
 
 export function rootReasoningConsumer(

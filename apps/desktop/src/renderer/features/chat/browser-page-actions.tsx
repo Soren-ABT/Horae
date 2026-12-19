@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import { useState } from 'react';
 import type { useBrowserWorkspace } from '../../use-browser-workspace.js';
 import { BrowserAnnotation } from './browser-annotation.js';
@@ -26,11 +27,11 @@ export function BrowserPageActions({
       {!!options.length && (
         <>
           <select
-            aria-label="选择填充资料"
+            aria-label={t('选择填充资料')}
             value={choice}
             onChange={(e) => setChoice(e.target.value)}
           >
-            <option value="">选择填充资料</option>
+            <option value="">{t('选择填充资料')}</option>
             {options.map((o) => (
               <option key={o.id} value={o.id}>
                 {o.label}
@@ -49,17 +50,21 @@ export function BrowserPageActions({
                   entry: o.id,
                   kind: o.kind,
                 });
-                setMessage('已填入 ' + r.filled + ' 个字段');
+                setMessage(
+                  r.filled === undefined
+                    ? t('已提交填充请求')
+                    : t('已填入 {count} 个字段', { count: r.filled }),
+                );
               } catch (e) {
                 setMessage(String(e));
               }
             }}
           >
-            填入
+            {t('填入')}
           </button>
         </>
       )}
-      <button onClick={() => setNote(true)}>批注</button>
+      <button onClick={() => setNote(true)}>{t('批注')}</button>
       {view?.preferences.developer && (
         <button onClick={() => void act({ action: 'page', id, operation: 'devtools' })}>
           DevTools

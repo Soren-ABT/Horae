@@ -1,9 +1,11 @@
+import { t } from '../../i18n.js';
 import { useEffect, useState } from 'react';
 import {
   KnowledgeDocumentTextPageSchema,
   type KnowledgeDocumentTextPage,
 } from '../../../../../../packages/contracts/src/pdf-api.js';
 import { type KnowledgeReaderProps, failureText } from './knowledge-reader-types.js';
+import { useReaderPages } from './reader-pages.js';
 export type RegisteredTextBodyProps = KnowledgeReaderProps & {
   pageIndex?: number;
   startBytes?: number;
@@ -23,22 +25,22 @@ export function useRegisteredTextBodyController({
   const [page, setPage] = useState<KnowledgeDocumentTextPage | null>(null);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
+  const chunks = useReaderPages<KnowledgeDocumentTextPage>(scope, 4);
   useEffect(() => {
     let active = true;
     setPage(null);
     setError('');
-    void window.horae
-      .getKnowledgeDocumentTextPage({
-        collectionId,
-        generationHash,
-        documentId: source.id,
-        scope,
-        offsetBytes,
-        maxBytes: 16384,
-        ...(pageIndex !== undefined ? { pageIndex } : {}),
-      })
-      .then((raw) => {
-        if (!active) return;
+    void chunks
+      .read(offsetBytes, async () => {
+        const raw = await window.horae.getKnowledgeDocumentTextPage({
+          collectionId,
+          generationHash,
+          documentId: source.id,
+          scope,
+          offsetBytes,
+          maxBytes: 16384,
+          ...(pageIndex !== undefined ? { pageIndex } : {}),
+        });
         const result = KnowledgeDocumentTextPageSchema.parse(raw);
         if (
           result.collectionId !== collectionId ||
@@ -56,8 +58,11 @@ export function useRegisteredTextBodyController({
             (result.origin?.originalHash !== source.origin.originalHash ||
               result.origin.extractionHash !== source.origin.extractionHash))
         )
-          throw new Error('资料文本与已保存来源或分页范围不一致。');
-        setPage(result);
+          throw new Error(t('资料文本与已保存来源或分页范围不一致。'));
+        return result;
+      })
+      .then((result) => {
+        if (active && result) setPage(result);
       })
       .catch((failure: unknown) => {
         if (active) setError(failureText(failure));
@@ -65,7 +70,7 @@ export function useRegisteredTextBodyController({
     return () => {
       active = false;
     };
-  }, [offsetBytes, retry]);
+  }, [offsetBytes, retry, chunks]);
   const current = page?.offsetBytes === offsetBytes ? page : null;
   const pages = [...new Set(current?.pdfSpans?.map((span) => span.pageIndex) ?? [])];
   return {

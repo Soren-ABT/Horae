@@ -93,6 +93,13 @@ export const McpTaskGrantSchema = McpTaskBindingSchema.extend({
 });
 export type McpTaskGrant = z.infer<typeof McpTaskGrantSchema>;
 
+// Only revisions created by mode changes are eligible for automatic transitions.
+// A subsequent manual grant or revocation always takes precedence.
+export const McpModeDefaultsSchema = z.strictObject({
+  taskId: Id,
+  managed: z.array(McpTaskGrantSchema.pick({ serverId: true, grantRevision: true })).max(16),
+});
+
 export const McpGrantChangeSchema = z.discriminatedUnion('action', [
   z.strictObject({
     action: z.literal('grant'),

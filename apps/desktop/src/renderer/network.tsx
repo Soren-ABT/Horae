@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { UserTaskView } from '../../../../packages/contracts/src/user-task.js';
 import type { UserNetworkView } from '../../../../packages/contracts/src/net.js';
@@ -60,18 +61,18 @@ function useNetworkView(taskId: string, revision: number) {
 function NetworkAttempts({ attempts }: { attempts: UserNetworkView['attempts'] }) {
   const pending = attempts.filter((attempt) => attempt.state !== 'SUCCEEDED');
   return pending.length ? (
-    <ul className="host-exec-records" aria-label="网络请求状态">
+    <ul className="host-exec-records" aria-label={t('网络请求状态')}>
       {pending.map((attempt) => (
         <li key={attempt.id}>
           <code>{attempt.id}</code>
           <span>
             {attempt.state === 'UNKNOWN'
-              ? '结果未确认，保留原请求身份'
+              ? t('结果未确认，保留原请求身份')
               : attempt.state === 'STALE'
-                ? '授权或任务已变化'
+                ? t('授权或任务已变化')
                 : attempt.state === 'RELEASED'
-                  ? '执行中'
-                  : '尚未派发'}
+                  ? t('执行中')
+                  : t('尚未派发')}
           </span>
         </li>
       ))}
@@ -85,16 +86,18 @@ function NetworkHistory({ fetches }: { fetches: UserNetworkView['fetches'] }) {
       {fetches.map((record) => (
         <li key={record.id}>
           <code>{record.finalUrl}</code>
-          <span>{STATUS_LABEL[record.status] ?? record.status}</span>
+          <span>{t(STATUS_LABEL[record.status] ?? String(record.status))}</span>
           <span>{record.contentType}</span>
           <span>{record.bytes} B</span>
-          {record.redirects.length ? <span>跳转 {record.redirects.length} 次</span> : null}
+          {record.redirects.length ? (
+            <span>{t('跳转 {count} 次', { count: record.redirects.length })}</span>
+          ) : null}
           <span title={record.artifactHash}>{record.artifactHash.slice(0, 12)}…</span>
         </li>
       ))}
     </ul>
   ) : (
-    <p className="inline-empty">还没有抓取记录。</p>
+    <p className="inline-empty">{t('还没有抓取记录。')}</p>
   );
 }
 
@@ -117,7 +120,7 @@ export function NetworkPanel({ task }: { task: UserTaskView }) {
       .map((entry) => entry.trim())
       .filter(Boolean);
     if (!parsed.length) {
-      setError('至少填写一个域名');
+      setError(t('至少填写一个域名'));
       return;
     }
     setBusy('enable');
@@ -167,29 +170,39 @@ export function NetworkPanel({ task }: { task: UserTaskView }) {
   };
 
   const grant = state?.grant ?? null;
-  const enabled = grant?.state === 'ACTIVE';
+  const capabilities = task.view.task.allowedCapabilities;
+  const searching = grant?.state === 'ACTIVE' && capabilities.includes('net.search');
+  const enabled = grant?.state === 'ACTIVE' && capabilities.includes('net.fetch');
 
   return (
     <details className="panel-section">
-      <summary>网络抓取 {enabled ? '· 已授权' : '· 未启用'}</summary>
+      <summary>
+        {t('网络访问')} {searching ? t('· 网页搜索已开启') : enabled ? t('· 已授权抓取') : ''}
+      </summary>
       {error && <p role="alert">{error}</p>}
+      {searching && !enabled && (
+        <Button onClick={revoke} busy={busy === 'revoke'} disabled={!!busy}>
+          {t('关闭网页搜索')}
+        </Button>
+      )}
       <NetworkAttempts attempts={state?.attempts ?? []} />
       <p className="form-note">
-        只抓取 https；域名须显式授权，支持 <code>*.example.com</code>。私网地址、IP
-        字面量、跨域跳转和二进制内容一律拒绝。
+        {t('只抓取 https；域名须显式授权，支持')} <code>*.example.com</code>
+        {t('。私网地址、IP 字面量、跨域跳转和二进制内容一律拒绝。')}
       </p>
-      {grant ? (
+      {grant?.domains.length ? (
         <p className="form-note">
-          已授权域名：<code>{grant.domains.join(', ') || '（空）'}</code>
-          {grant.state === 'REVOKED' ? '（已撤销）' : ''}
+          {t('已授权域名：')}
+          <code>{grant.domains.join(', ') || t('（空）')}</code>
+          {grant.state === 'REVOKED' ? t('（已撤销）') : ''}
         </p>
       ) : null}
       {!enabled ? (
         <div className="host-exec-run">
           <label>
-            域名（逗号或空格分隔）
+            {t('域名（逗号或空格分隔）')}
             <input
-              aria-label="授权域名"
+              aria-label={t('授权域名')}
               value={domains}
               maxLength={1_024}
               placeholder="api.example.com, *.docs.example.com"
@@ -197,25 +210,25 @@ export function NetworkPanel({ task }: { task: UserTaskView }) {
             />
           </label>
           <Button variant="primary" onClick={enable} busy={busy === 'enable'} disabled={!!busy}>
-            授权
+            {t('授权')}
           </Button>
         </div>
       ) : (
         <div className="row-actions">
           <Button onClick={revoke} busy={busy === 'revoke'} disabled={!!busy}>
-            撤销授权
+            {searching ? t('关闭搜索与抓取') : t('撤销授权')}
           </Button>
           <Button onClick={() => void load()} disabled={!!busy}>
-            刷新
+            {t('刷新')}
           </Button>
         </div>
       )}
       {enabled ? (
         <div className="host-exec-run">
           <label>
-            地址
+            {t('地址')}
             <input
-              aria-label="抓取地址"
+              aria-label={t('抓取地址')}
               value={url}
               maxLength={2_048}
               onChange={(event) => setUrl(event.target.value)}
@@ -225,7 +238,7 @@ export function NetworkPanel({ task }: { task: UserTaskView }) {
             />
           </label>
           <Button onClick={run} busy={fetching} disabled={!!busy || fetching}>
-            抓取
+            {t('抓取')}
           </Button>
         </div>
       ) : null}

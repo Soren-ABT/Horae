@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AgentMdReadSchema } from './agent-md.js';
 import { ConditionDependencySchema } from './runtime-learning.js';
 import { ProcedureReadSchema, ProcedureApplySchema } from './procedures.js';
 const Id = z
@@ -20,6 +21,7 @@ export const ObjectToolCallSchema = z.discriminatedUnion('name', [
   z.strictObject({
     name: z.literal('context.inspect'),
     arguments: z.strictObject({
+      agentMd: AgentMdReadSchema.optional(),
       offset: z.number().int().nonnegative().default(0),
       limit: z.number().int().min(1).max(16).default(16),
     }),

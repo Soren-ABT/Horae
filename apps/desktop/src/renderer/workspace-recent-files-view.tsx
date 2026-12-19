@@ -1,10 +1,9 @@
+import { locale, t } from './i18n.js';
 import { useId, useState } from 'react';
 import { Icon } from './icons.js';
 import { FileGlyph } from './features/workbench/file-glyph.js';
 import { describeWorkspaceTabs, type WorkspaceFileTab } from './workspace-presentation.js';
 import type { RecentWorkspaceFile } from './workspace-recent-files.js';
-
-const dateLabel = new Intl.DateTimeFormat('zh-CN', { month: 'short', day: 'numeric' });
 
 export function RecentFiles({
   files,
@@ -13,20 +12,21 @@ export function RecentFiles({
   files: RecentWorkspaceFile[];
   onOpen: (file: WorkspaceFileTab) => void;
 }) {
+  const dateLabel = new Intl.DateTimeFormat(locale(), { month: 'short', day: 'numeric' });
   const [expanded, setExpanded] = useState(false);
   const id = useId();
   if (!files.length) return null;
   const tabs = describeWorkspaceTabs(files.map((item) => item.file));
   const visible = expanded ? files : files.slice(0, 6);
   return (
-    <section className="side-recent" aria-label="最近文件">
+    <section className="side-recent" aria-label={t('最近文件')}>
       <header>
-        <h2>最近</h2>
+        <h2>{t('最近')}</h2>
         {files.length > 6 && (
           <button
             className="side-browser-icon"
             type="button"
-            aria-label={expanded ? '收起最近文件' : '展开最近文件'}
+            aria-label={expanded ? t('收起最近文件') : t('展开最近文件')}
             aria-expanded={expanded}
             aria-controls={id}
             onClick={() => setExpanded(!expanded)}
@@ -47,10 +47,10 @@ export function RecentFiles({
                 <small>
                   {file.path.includes('/')
                     ? file.path.slice(0, file.path.lastIndexOf('/'))
-                    : '文件'}
+                    : t('文件')}
                 </small>
               </span>
-              <time dateTime={opened.toISOString()} title={opened.toLocaleString('zh-CN')}>
+              <time dateTime={opened.toISOString()} title={opened.toLocaleString(locale())}>
                 {dateLabel.format(opened)}
               </time>
             </button>

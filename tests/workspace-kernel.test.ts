@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync, unlinkSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -43,11 +43,17 @@ async function setup(
   bound = true,
   maxSteps = 1,
   fileContent = 'export const value = 7;\n// exact immutable evidence\n',
+  direct = false,
 ) {
   const dataDir = mkdtempSync(join(tmpdir(), 'horae-workspace-kernel-'));
   roots.push(dataDir);
   const client = await KernelClient.open(dataDir);
   clients.push(client);
+  const sourceRoot = direct ? join(dataDir, 'project') : 'E:\\ExplicitlySelectedProject';
+  if (direct) {
+    mkdirSync(join(sourceRoot, 'src'), { recursive: true });
+    writeFileSync(join(sourceRoot, 'src', 'main.ts'), fileContent);
+  }
   const file = await client.putArtifact(fileContent);
   const createdAt = new Date().toISOString(),
     manifest = {
@@ -77,7 +83,7 @@ async function setup(
   await client.request('control.projectRegister', {
     id: randomUUID(),
     hash: hash(summary),
-    input: { summary, sourceRoot: 'E:\\ExplicitlySelectedProject' },
+    input: { summary, sourceRoot },
   });
   await client.request('connection.save', {
     expectedRevision: null,
@@ -133,7 +139,7 @@ async function setup(
     })
   ).result;
   view = await mutate(client, 'Start', { taskId, expectedRevision: view.task.revision, maxSteps });
-  return { client, dataDir, taskId, summary, file, view };
+  return { client, dataDir, taskId, summary, file, view, sourceRoot };
 }
 type Env = Awaited<ReturnType<typeof setup>>;
 async function state(env: Env) {
@@ -308,6 +314,37 @@ async function review(env: Env, decision: 'APPROVE' | 'REJECT') {
   });
 }
 describe('working copy actor authority', () => {
+  it('continues an existing project chat and writes to its source without an approval step', async () => {
+    const env = await setup(true, 1, 'export const value = 7;\n', true);
+    let current = await state(env);
+    expect(current.workspace).toBeNull();
+    await modelResult(env, await modelTurn(env), undefined, true);
+    current = await state(env);
+    const { inputVersion, contractVersion, authorizationVersion, ownerEpoch } = current.view.task;
+    const input = {
+      taskId: env.taskId,
+      submissionId: randomUUID(),
+      message: '把结果写入 src/main.ts。',
+      intent: 'ADVANCE',
+      expectedInputVersion: inputVersion,
+      expectedContractVersion: contractVersion,
+      expectedAuthorizationVersion: authorizationVersion,
+      expectedOwnerEpoch: ownerEpoch,
+      expectedRunId: current.run!.id,
+      runPolicy: { maxSteps: 2 },
+      enableProjectEdits: true,
+    };
+    const applied = await env.client.request<{
+      result: { receipt: { status: string; reason: string | null } };
+    }>('control.userSubmit', { id: randomUUID(), hash: hash(input), input });
+    expect(applied.result.receipt).toMatchObject({ status: 'APPLIED', reason: null });
+    expect((await state(env)).workspace?.rootPath).toBe(env.sourceRoot);
+    const updated = 'export const value = 42;\n';
+    const issued = await edit(env, updated);
+    expect(issued.released).toBe(true);
+    await submitTool(env, issued.request!.id, await toolEnvelope(env, issued));
+    expect(readFileSync(join(env.sourceRoot, 'src', 'main.ts'), 'utf8')).toBe(updated);
+  });
   it('closes an exhausted resumed edit run at tool settlement without a further model admission', async () => {
     const env = await setup();
     const workspace = await enable(env);
@@ -445,7 +482,7 @@ describe('working copy actor authority', () => {
           artifactHash: s.messages.at(-1)!.artifactHash,
           decision: 'APPROVE',
         }),
-      ).rejects.toMatchObject({ code: 'STALE_INPUT' });
+      ).rejects.toThrow('UNKNOWN_REQUEST');
       const page = await env.client.request<any>('control.userWorkspaceGet', {
         taskId: env.taskId,
       });
@@ -758,6 +795,7 @@ describe('working copy actor authority', () => {
     expect(s.workspace!.revisionHash).toBe(initial.revisionHash);
     expect(s.workspace!.writtenBytesUsed).toBe(0);
     expect(s.toolRequests.at(-1)!.resultStatus).toBe('CONFLICT');
+    expect(s.toolRequests.at(-1)!.state).toBe('FAILED');
   });
   it('rejects forged child content even when identity, paths and ancestry are valid', async () => {
     const env = await setup();

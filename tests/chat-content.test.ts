@@ -5,6 +5,13 @@ import { ChatContent } from '../apps/desktop/src/renderer/features/chat/chat-ui.
 
 const render = (text: string) => renderToStaticMarkup(createElement(ChatContent, { text }));
 describe('untrusted conversation content reading', () => {
+  it('keeps the long-reply fallback in the prose font and preserves literal text and line breaks', () => {
+    const long = '一'.repeat(131073) + '\n<sample>';
+    const html = render(long);
+    expect(html).toContain('class="chat-content chat-prose"');
+    expect(html).toContain('\n&lt;sample&gt;');
+    expect(html).not.toContain('<pre');
+  });
   it('retains the requested lines and keeps hard breaks, paragraphs and fenced code distinct', () => {
     const html = render('决定：甲先\n交接：十二点  \n待确认：时长\n\n```text\n甲\n乙\n```');
     expect(html.match(/<br\s*\/?\s*>/g)).toHaveLength(2);

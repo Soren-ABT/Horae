@@ -9,6 +9,10 @@ import {
   type DesktopController,
 } from '../../../packages/control/src/index.js';
 import type { UserRunRecord, UserTaskView } from '../../../packages/contracts/src/user-task.js';
+import {
+  assistantPreviewAdvanced,
+  clearsAssistantPreview,
+} from '../../../packages/contracts/src/assistant-preview.js';
 import { IdentifierSchema } from '../../../packages/contracts/src/index.js';
 import { AcpError, AcpTransport, acpParams, invalidParams } from './acp-transport.js';
 import { AcpApprovals } from './acp-approvals.js';
@@ -437,9 +441,8 @@ export class AcpSessions {
       ...(turn.preview && { operationId: turn.preview.operationId }),
       afterSequence: turn.preview?.nextSequence ?? 0,
     });
-    if (!page) return;
-    if (page.reset && !page.text) return this.clearPreview(taskId, runId, turn);
-    if (!page.text && !page.reset && page.operationId === turn.preview?.operationId) return;
+    if (!page || !assistantPreviewAdvanced(page, turn.preview)) return;
+    if (clearsAssistantPreview(page)) return this.clearPreview(taskId, runId, turn);
     turn.preview = { operationId: page.operationId, nextSequence: page.nextSequence };
     await this.peer.notify('_horae/assistant_preview', { sessionId: taskId, runId, ...page });
   }
@@ -452,7 +455,9 @@ export class AcpSessions {
       sessionId,
       runId,
       ...previous,
+      fromSequence: 0,
       reset: true,
+      truncated: false,
       text: '',
     });
   }

@@ -1,0 +1,125 @@
+.st-mcp {
+  container-type: inline-size;
+}
+.st-mcp .st-row-copy {
+  flex: 1 1 auto;
+  overflow-wrap: anywhere;
+}
+.st-mcp .st-row-control {
+  max-width: 100%;
+}
+.mcp-connection {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.mcp-connection span:first-child {
+  flex: none;
+}
+.mcp-connection [data-state='READY'] {
+  color: var(--positive);
+}
+.mcp-connection [data-state='UNREACHABLE'] {
+  color: var(--danger);
+}
+.mcp-connection span:last-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--text-xs);
+}
+.st-mcp .mcp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.st-mcp .mcp-add {
+  align-self: flex-start;
+}
+.st-mcp :is(.st-row-control, .mcp-editor) button:not(.primary-button) {
+  min-height: 30px;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  color: var(--text);
+  background: var(--surface-soft);
+}
+.st-mcp :is(.st-row-control, .mcp-editor) button:not(.primary-button):hover:enabled {
+  background: var(--surface-sunken);
+}
+.st-mcp .mcp-editor {
+  margin: 0;
+  padding-block: 16px;
+  border-block: 1px solid var(--line);
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.mcp-editor h3 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.mcp-editor summary {
+  cursor: pointer;
+  font-size: var(--text-base);
+}
+.mcp-editor details[open] > summary {
+  margin-bottom: 12px;
+}
+.mcp-editor code {
+  display: inline-block;
+  max-width: 100%;
+  margin-inline-end: 14px;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.st-mcp .mcp-editor label {
+  grid-template-columns: minmax(0, 1fr);
+  font-size: var(--text-sm);
+}
+.mcp-editor .mcp-actions {
+  gap: 10px;
+}
+.mcp-grant-target {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 16px;
+  align-items: center;
+  font-size: var(--text-base);
+}
+.st-mcp :is(input, select, textarea) {
+  min-width: 0;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  background: var(--surface);
+  font-size: var(--text-sm);
+}
+.st-mcp textarea {
+  resize: vertical;
+  font-family: var(--font-mono);
+  line-height: 1.65;
+}
+.st-mcp :is([role='status'], small) {
+  display: block;
+  margin-top: 6px;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+@container (max-width: 560px) {
+  .st-mcp .st-row-copy {
+    flex-basis: 100%;
+  }
+  .settings-content .st-mcp .st-row-control {
+    margin-inline-start: 0;
+  }
+  .settings-content .st-mcp .st-row {
+    flex-wrap: wrap;
+  }
+}

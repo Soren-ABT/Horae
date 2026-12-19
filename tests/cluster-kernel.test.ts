@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Engine } from '../packages/kernel/src/engine.js';
+import { restoreAcceptedChat } from './helpers/legacy-user-mode.js';
 import { openStore, ArtifactStore, type Store } from '../packages/storage/src/index.js';
 import { canonicalJson } from '../packages/contracts/src/index.js';
 import type {
@@ -336,9 +337,7 @@ function acceptRoot(e: Env) {
     false,
   );
   const delivered = e.engine.userGet({ taskId: e.taskId })!;
-  // Chat delivery no longer parks a candidate for human review, but ACCEPTED
-  // remains a terminal task state. Reach it through the retained compatibility
-  // APIs: select the delivered candidate index entry, then record the review.
+  // Restore the terminal state from pre-upgrade storage.
   const candidate = new CandidateAuthority(e.store, e.artifacts)
     .versions(e.taskId)
     .find((c) => c.scopeId === null)!;
@@ -349,13 +348,8 @@ function acceptRoot(e: Env) {
     artifactHash: candidate.artifactHash,
     reason: 'Select the delivered candidate for the legacy terminal-state fixture.',
   });
-  return e.engine.userReview({
-    taskId: e.taskId,
-    expectedRevision: selected.task.revision,
-    turnId: candidate.turnId,
-    artifactHash: candidate.artifactHash,
-    decision: 'APPROVE',
-  });
+  restoreAcceptedChat(e.store, selected.task, candidate);
+  return e.engine.view(e.taskId);
 }
 
 describe('durable executable cluster actor', () => {

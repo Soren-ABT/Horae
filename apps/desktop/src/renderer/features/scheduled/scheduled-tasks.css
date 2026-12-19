@@ -10,11 +10,11 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 32px;
+  min-height: 32px;
   padding: 0 5px;
 }
 .scheduled-sidebar-title h1 {
-  font-size: 20px;
+  font-size: var(--text-lg);
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--text);
@@ -40,9 +40,9 @@
   width: 100%;
   height: 34px;
   padding: 0 5px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   text-align: left;
-  font-size: 15px;
+  font-size: var(--text-base);
   color: var(--text);
   white-space: nowrap;
 }
@@ -56,28 +56,25 @@
 .scheduled-sidebar-row.is-create {
   margin: 13px 0 8px;
 }
-.scheduled-sidebar-label {
-  display: flex;
-  align-items: center;
-  height: 34px;
-  padding: 0 5px;
-  font-size: 14px;
-  font-weight: 400;
-  color: var(--text-secondary);
-}
-.scheduled-task {
-  display: flex;
-  flex-direction: column;
+.scheduled-task-open {
+  display: grid;
   gap: 2px;
-  padding: 5px;
-  border-radius: 10px;
+  text-align: left;
+  padding: 0;
+  margin-right: 28px;
+  min-width: 0;
 }
-.scheduled-task:hover {
-  background: var(--surface-sunken);
+.scheduled-task .scheduled-task-open:hover:not(:disabled) {
+  background: transparent;
+}
+.scheduled-group-count {
+  margin-inline-start: auto;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
 }
 .scheduled-task-title {
-  padding-right: 26px;
-  font-size: 15px;
+  min-width: 0;
+  font-size: var(--text-base);
   line-height: 22px;
   color: var(--text);
   white-space: nowrap;
@@ -85,7 +82,7 @@
   text-overflow: ellipsis;
 }
 .scheduled-task-when {
-  font-size: 13px;
+  font-size: var(--text-sm);
   line-height: 20px;
   color: var(--text-secondary);
   white-space: nowrap;
@@ -110,99 +107,103 @@
 
 .scheduled-view {
   container: scheduled-home / inline-size;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: safe center;
   height: 100%;
   overflow: auto;
-  padding: 32px clamp(16px, 3vw, 32px);
+  scrollbar-width: thin;
+  color: var(--text);
+}
+.scheduled-page {
+  margin-inline: auto;
+  width: min(100%, 960px);
+  padding: clamp(24px, 5cqw, 60px) var(--page-inset, clamp(20px, 4.5cqw, 64px)) var(--space-7);
 }
 .scheduled-hero {
   display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-}
-.scheduled-hero-icon {
-  display: grid;
-  place-items: center;
-  color: var(--text-secondary);
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: clamp(30px, 5cqw, 52px);
 }
 .scheduled-hero h2 {
-  margin: 16px 0 0;
-  font-size: 19px;
+  font-size: var(--page-title-size, calc(var(--text-xl) + 4px));
   font-weight: 600;
-  color: var(--text);
+  line-height: 1.35;
 }
-.scheduled-hero p {
-  margin: 8px 0 0;
-  font-size: var(--text-base);
-  line-height: 20px;
+.scheduled-hero p,
+.scheduled-card-body span,
+.scheduled-card-cadence,
+.scheduled-history-intro p {
+  font-size: var(--text-sm);
+  line-height: 1.65;
   color: var(--text-secondary);
 }
+.scheduled-hero p {
+  margin-top: var(--space-2);
+}
+.scheduled-page h3 {
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  font-weight: 500;
+  margin-bottom: var(--space-2);
+}
 .scheduled-suggestions {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-  width: min(800px, 100%);
-  margin-top: 46px;
+  border-top: 1px solid var(--line);
 }
 .scheduled-card {
-  display: flex;
+  display: grid;
+  width: 100%;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: 14px;
-  padding: 16px 20px;
-  min-height: 108px;
-  border: 1px dashed var(--line);
-  border-radius: 20px;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-2);
+  border: 0;
+  border-bottom: 1px solid var(--line);
   background: transparent;
-  text-align: left;
-  transition:
-    border-color 120ms ease,
-    background 120ms ease;
+  text-align: start;
 }
-.scheduled-card:hover {
-  border-color: var(--line-strong);
+.scheduled-card svg {
+  color: var(--text-secondary);
+}
+.scheduled-card svg:last-child {
+  color: var(--text-muted);
+}
+.scheduled-card:hover:not(:disabled) {
   background: var(--surface-soft);
 }
-.scheduled-card-icon {
-  font-size: 19px;
-  line-height: 24px;
-  flex: 0 0 auto;
+.scheduled-card:is(:hover, :focus-visible) > svg {
+  color: var(--accent-strong);
 }
 .scheduled-card-body {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
+  display: grid;
+  gap: var(--space-1);
   overflow-wrap: anywhere;
 }
 .scheduled-card-body strong {
-  font-size: 15px;
-  font-weight: 500;
+  font-size: calc(var(--text-base) + 1px);
+  font-weight: 550;
+  line-height: 1.5;
   color: var(--text);
-  line-height: 22px;
 }
-.scheduled-card-body span {
-  font-size: 13px;
-  line-height: 20px;
-  color: var(--text-secondary);
+.scheduled-card-cadence {
+  white-space: nowrap;
 }
-@container scheduled-home (max-width: 560px) {
-  .scheduled-suggestions {
-    grid-template-columns: minmax(0, 1fr);
-    margin-top: 24px;
-    gap: 10px;
+@container scheduled-home (max-width: 590px) {
+  .scheduled-hero {
+    flex-direction: column;
   }
   .scheduled-card {
-    min-height: 72px;
-    padding: 12px 16px;
-    border-radius: 16px;
+    gap: var(--space-2);
+    padding: var(--space-3) 0;
   }
 }
-
-/* --- menu card, filter and search, measured from the reference states --- */
+@container scheduled-home (max-width: 410px) {
+  .scheduled-card {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+  .scheduled-card svg:first-child {
+    display: none;
+  }
+}
 .scheduled-popover-anchor {
   position: relative;
   display: flex;
@@ -216,17 +217,17 @@
   top: 32px;
   right: 0;
   z-index: 40;
-  width: 232px;
+  width: 158px;
   padding: 8px 6px;
   border: 1px solid var(--line-strong);
   border-radius: 12px;
   background: var(--surface);
-  box-shadow: 0 16px 40px rgb(0 0 0 / 12%);
+  box-shadow: var(--shadow-menu);
 }
 .scheduled-popover-label {
   margin: 0;
   padding: 4px 12px 8px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--text-secondary);
 }
 .scheduled-popover button {
@@ -237,7 +238,7 @@
   height: 34px;
   padding: 0 12px;
   border-radius: 8px;
-  font-size: 14px;
+  font-size: var(--text-base);
   color: var(--text);
   text-align: left;
 }
@@ -246,7 +247,7 @@
 }
 .scheduled-popover button > span {
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--text-base);
 }
 .scheduled-search {
   display: flex;
@@ -273,7 +274,7 @@
   outline: 0;
   background: transparent;
   font: inherit;
-  font-size: 14px;
+  font-size: var(--text-base);
   color: var(--text);
 }
 .scheduled-search input:focus-visible {
@@ -297,7 +298,7 @@
   margin-bottom: 6px;
   padding: 0 5px;
   border-radius: 8px;
-  font-size: 14px;
+  font-size: var(--text-base);
   color: var(--text-secondary);
   text-align: left;
 }
@@ -327,7 +328,7 @@
   flex-direction: column;
   gap: 2px;
   padding: 6px 8px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
 }
 .scheduled-task:hover,
 .scheduled-task:focus-within,
@@ -336,17 +337,15 @@
 }
 .scheduled-task-menu {
   position: absolute;
-  top: 50%;
+  top: 16px;
   right: 4px;
-  transform: translateY(-50%);
+
   width: 24px;
   height: 24px;
   padding: 0;
   border-radius: 7px;
   display: grid;
   place-items: center;
-  font-size: 14px;
-  line-height: 1;
   color: var(--text-secondary);
   opacity: 0;
 }
@@ -382,7 +381,7 @@
   border: 1px solid var(--line-strong);
   border-radius: 12px;
   background: var(--surface);
-  box-shadow: 0 16px 40px rgb(0 0 0 / 12%);
+  box-shadow: var(--shadow-menu);
   flex-direction: column;
   gap: 1px;
 }
@@ -397,7 +396,7 @@
   height: 34px;
   padding: 0 10px;
   border-radius: 8px;
-  font-size: 14px;
+  font-size: var(--text-base);
   color: var(--text);
   text-align: left;
 }
@@ -435,8 +434,6 @@
   opacity: 1;
 }
 
-/* Create/edit dialog mirrors the reference modal: one 720px card, 44px rows,
-   a collapsible 高级 section, and a switch that reads as on/off without colour. */
 .scheduled-dialog-backdrop {
   position: fixed;
   inset: 0;
@@ -449,15 +446,15 @@
   backdrop-filter: blur(1.5px);
 }
 .scheduled-dialog {
-  width: min(720px, 100%);
-  max-height: min(850px, calc(100dvh / var(--app-ui-scale, 1) - 70px));
+  width: min(580px, 100%);
+  max-height: min(780px, calc(100dvh / var(--app-ui-scale, 1) - 70px));
   display: flex;
   flex-direction: column;
   padding: 18px 20px;
-  border-radius: 24px;
+  border-radius: var(--radius-lg);
   border: 1px solid var(--line);
   background: var(--surface);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.18);
+  box-shadow: var(--shadow-overlay);
 }
 .scheduled-dialog-body {
   min-height: 0;
@@ -466,20 +463,22 @@
   scrollbar-width: thin;
   padding: 1px 2px;
 }
-.scheduled-dialog-name {
-  width: 100%;
-  height: 46px;
-  margin: 0 0 12px;
-  padding: 0 16px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--surface);
+.scheduled-dialog .scheduled-dialog-name {
+  height: 36px;
+  margin-bottom: var(--space-2);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
   color: var(--text);
   font-size: var(--text-base);
+  font-weight: 500;
 }
 .scheduled-dialog :is(.scheduled-dialog-name, .scheduled-dialog-text):focus-visible {
   outline: none;
   box-shadow: none;
+  border-color: var(--accent);
   caret-color: var(--accent-strong);
 }
 .scheduled-dialog-head {
@@ -487,7 +486,7 @@
   align-items: center;
   justify-content: space-between;
   flex: none;
-  min-height: 32px;
+  min-min-height: 32px;
   margin-bottom: 12px;
 }
 .scheduled-dialog-head h2 {
@@ -506,48 +505,37 @@
 .scheduled-dialog-close:hover {
   background: var(--surface-soft);
 }
-.scheduled-dialog-text {
+.scheduled-dialog .scheduled-dialog-text {
+  display: block;
   width: 100%;
-  min-height: 104px;
+  min-height: 94px;
   resize: vertical;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface);
-  font-size: 14px;
-  line-height: 1.5;
+  padding: var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: var(--surface-soft);
+  font-size: var(--text-base);
+  line-height: 1.65;
   color: var(--text);
 }
-.scheduled-dialog-text::placeholder {
-  color: var(--text-muted);
-}
 .scheduled-rows {
-  margin-top: 12px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  overflow: hidden;
+  margin-top: var(--space-2);
 }
 .scheduled-row {
   display: flex;
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  min-height: 44px;
-  padding: 0 14px;
-  font-size: 14px;
+  gap: var(--space-3);
+  min-height: 40px;
+  padding: 0 var(--space-1);
+  font-size: var(--text-base);
   color: var(--text);
   border-bottom: 1px solid var(--line);
 }
-.scheduled-row:last-child {
-  border-bottom: 0;
-}
 .scheduled-row.is-wrap {
   flex-wrap: wrap;
-  padding: 8px 14px;
-}
-.scheduled-row > span:first-child {
-  color: var(--text);
+  padding-block: var(--space-1);
 }
 .scheduled-row select {
   appearance: base-select;
@@ -561,7 +549,7 @@
   border: 0;
   border-radius: 8px;
   background: var(--surface);
-  font-size: 14px;
+  font-size: var(--text-base);
   color: var(--text-secondary);
   text-align: end;
 }
@@ -668,7 +656,7 @@
   padding: 0 8px;
   border-radius: 8px;
   border: 1px solid var(--line);
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--text-secondary);
 }
 .scheduled-weekdays button.is-active {
@@ -684,12 +672,12 @@
   height: 36px;
   margin-top: 6px;
   padding: 0 4px;
-  font-size: 14px;
+  font-size: var(--text-base);
   color: var(--text);
 }
 .scheduled-advanced-toggle svg {
   transform: rotate(90deg);
-  transition: transform 120ms ease;
+  transition: transform var(--motion-fast) var(--ease-out);
 }
 .scheduled-advanced-toggle[aria-expanded='true'] svg {
   transform: rotate(-90deg);
@@ -700,7 +688,7 @@
   height: 24px;
   border-radius: 999px;
   background: var(--line-strong);
-  transition: background 120ms ease;
+  transition: background var(--motion-fast) var(--ease-out);
 }
 .scheduled-switch span {
   position: absolute;
@@ -711,7 +699,7 @@
   border-radius: 50%;
   background: var(--surface);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
-  transition: transform 120ms ease;
+  transition: transform var(--motion-fast) var(--ease-out);
 }
 .scheduled-switch.is-on {
   background: var(--accent);
@@ -726,9 +714,7 @@
   gap: 8px;
   margin-top: 14px;
 }
-.scheduled-dialog-actions .scheduled-button {
-  border-radius: 999px;
-}
+
 @media (prefers-reduced-transparency: reduce) {
   .scheduled-dialog-backdrop {
     backdrop-filter: none;
@@ -742,11 +728,15 @@
   }
 }
 .scheduled-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  white-space: nowrap;
   height: 34px;
   padding: 0 16px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--surface-soft);
-  font-size: 14px;
+  font-size: var(--text-base);
   color: var(--text);
 }
 .scheduled-button.is-primary {
@@ -759,12 +749,12 @@
 .scheduled-dialog-error,
 .scheduled-sidebar-error {
   margin: 8px 4px 0;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--danger);
 }
 .scheduled-sidebar-note {
   padding: 4px 6px 6px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--text-secondary);
 }
 /* Dormancy is explained, not hidden: one catch-up ran, N reservations were missed. */
@@ -773,7 +763,7 @@
   padding: 0 6px;
   border-radius: 6px;
   background: var(--warning-soft);
-  font-size: 12px;
+  font-size: var(--text-xs);
   line-height: 18px;
   color: var(--warning);
 }
@@ -783,9 +773,13 @@
   gap: 6px;
   min-width: 0;
   padding: 0 2px;
-  font-size: 12px;
+  flex-wrap: wrap;
+  font-size: var(--text-sm);
   line-height: 18px;
   color: var(--danger);
+}
+.scheduled-task-failure.is-actionable {
+  color: var(--text-secondary);
 }
 .scheduled-task-failure-text {
   min-width: 0;
@@ -798,35 +792,111 @@
   padding: 0 6px;
   border-radius: 6px;
   background: var(--surface-soft);
-  font-size: 11px;
-  line-height: 18px;
+  font-size: inherit;
+  line-height: 22px;
   color: var(--text-secondary);
 }
 .scheduled-task-failure-ack:hover {
   background: var(--line-strong);
 }
 
-.scheduled-history-list {
-  display: grid;
-  gap: 8px;
-  margin: 12px 0;
-  padding: 0;
-  list-style: none;
-  max-height: 55vh;
-  overflow: auto;
+.scheduled-search-key input {
+  min-width: 0;
+  font: inherit;
+  padding: 5px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  color: var(--text);
+  background: var(--surface-soft);
 }
 
+.scheduled-search-description {
+  margin: 0;
+  padding: 8px 10px;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+.scheduled-dialog-actions .scheduled-button {
+  border-radius: var(--radius-md);
+}
+.scheduled-button.is-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 85%, var(--surface));
+}
+.scheduled-row .scheduled-switch.is-on:is(:hover, :focus-visible) {
+  background: var(--accent-strong);
+}
+.scheduled-dialog-error {
+  max-height: 5em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.scheduled-history-intro {
+  overflow-wrap: anywhere;
+  margin-bottom: var(--space-4);
+}
+.scheduled-history-intro h3 {
+  font-size: var(--text-lg);
+  font-weight: 550;
+  margin-bottom: var(--space-1);
+}
+.scheduled-history-intro details {
+  margin-top: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+.scheduled-history-intro summary {
+  list-style: disclosure-closed;
+}
+.scheduled-history-intro details[open] summary {
+  list-style: disclosure-open;
+}
+.scheduled-history-intro details p {
+  margin-top: var(--space-2);
+  white-space: pre-wrap;
+  max-height: 10em;
+  overflow: auto;
+  user-select: text;
+  color: var(--text);
+}
+.scheduled-history-list {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
 .scheduled-history-list li {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 6px 12px;
-  padding: 8px 0;
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-3) 0;
   border-bottom: 1px solid var(--line);
   overflow-wrap: anywhere;
 }
-
+.scheduled-history-list strong {
+  font-size: var(--text-base);
+  font-weight: 500;
+}
+.scheduled-history-list [data-status='FAILED'] strong {
+  color: var(--danger);
+}
+.scheduled-history-list :is([data-status='MISSED'], [data-status='BLOCKED']) strong {
+  color: var(--warning);
+}
+.scheduled-history-list time {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+.scheduled-history-list button:first-of-type {
+  margin-inline-start: auto;
+}
 .scheduled-history-pages {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
+  justify-content: end;
+}
+.scheduled-history-pages:not(:empty) {
+  margin-top: var(--space-3);
 }

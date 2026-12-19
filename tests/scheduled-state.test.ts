@@ -10,7 +10,10 @@ import {
   listScheduledTasks,
   pauseScheduledTask,
   restoreScheduledTask,
+  runScheduledTaskNow,
   resumeScheduledTask,
+  settleScheduledRun,
+  tickScheduledTasks,
   updateScheduledTask,
   viewOf,
   type CreateScheduledTaskState,
@@ -115,6 +118,67 @@ describe('scheduled task state', () => {
     expect(resumed.state).toBe('ACTIVE');
     expect(resumed.nextAt).toBe('2026-11-15T01:00:00.000Z');
     expect(resumed.pauseReason).toBeNull();
+  });
+
+  it('uses the updated instructions and search preference when a waiting schedule resumes', () => {
+    const store = open();
+    const now = new Date('2026-11-08T01:00:00Z');
+    const task = create(store);
+    const run = tickScheduledTasks(store, now).dispatched[0]!;
+    const paused = settleScheduledRun(
+      store,
+      { runId: run.id, status: 'BLOCKED', errorCode: 'NEEDS_INPUT' },
+      now,
+    ).task!;
+    expect(paused).toMatchObject({ state: 'PAUSED', pauseReason: 'NEEDS_INPUT' });
+    const instruction = '汇总公开来源 https://example.org/updates';
+    expect(
+      updateScheduledTask(
+        store,
+        {
+          id: task.id,
+          expectedRevision: paused.revision,
+          instruction,
+          template: { ...template, webSearch: true },
+          resumeAfterUpdate: true,
+        },
+        now,
+      ),
+    ).toMatchObject({
+      instruction,
+      template: { webSearch: true },
+      state: 'ACTIVE',
+      pauseReason: null,
+      nextAt: '2026-11-15T01:00:00.000Z',
+    });
+    expect(tickScheduledTasks(store, now).dispatched).toHaveLength(0);
+  });
+
+  it('keeps a blocked one-time run visible and retries it through the same request identity', () => {
+    const store = open();
+    const at = '2026-11-08T01:00:00Z';
+    const now = new Date(at);
+    const task = create(store, { recurrence: { kind: 'once', at } });
+    const run = tickScheduledTasks(store, now).dispatched[0]!;
+    const blocked = settleScheduledRun(
+      store,
+      { runId: run.id, status: 'BLOCKED', errorCode: 'WEB_SEARCH_NOT_CONFIGURED' },
+      now,
+    ).task!;
+    expect(viewOf(blocked)).toMatchObject({ state: 'COMPLETED', group: 'paused' });
+    const input = { id: task.id, requestId: 'retry-once', retryRunId: run.id };
+    const retried = runScheduledTaskNow(store, input, now);
+    expect(retried).toMatchObject({ retryOf: run.id, status: 'PENDING' });
+    expect(runScheduledTaskNow(store, input, now).id).toBe(retried.id);
+    expect(
+      codeOf(() =>
+        runScheduledTaskNow(
+          store,
+          { id: task.id, requestId: 'bad-retry', retryRunId: retried.id },
+          now,
+        ),
+      ),
+    ).toBe('SCHEDULED_RETRY_INVALID');
   });
 
   it('persists an edited title when no recurrence change was requested', () => {

@@ -7,6 +7,10 @@ import fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createCallProfile } from '../packages/contracts/src/pricing.js';
+import { openStore } from '../packages/storage/src/index.js';
+import type { ModelResultFacts } from '../packages/kernel/src/engine.js';
+import type { Operation, Task } from '../packages/contracts/src/index.js';
 import { KernelClient } from '../dist/packages/kernel/src/index.js';
 import { DesktopService } from '../dist/packages/control/src/service.js';
 import { runUserTask } from '../dist/packages/kernel/src/user-runner.js';
@@ -115,6 +119,7 @@ async function setup(
   fetch: typeof globalThis.fetch = async () => response(proposal('candidate')),
   native = true,
   nativeTools = false,
+  callAccounting = false,
 ) {
   const dataDir = fs.mkdtempSync(join(tmpdir(), 'horae-user-runner-'));
   roots.push(dataDir);
@@ -148,17 +153,24 @@ async function setup(
     connectionRevision: connection.revision,
     budgetMicroUsd: 10_000,
     maxOutputTokens: 32,
-    priceProfile: nativeTools
-      ? {
-          ...price(),
-          requestShape: 'native-client-tools-v1',
-          inputTokenCeiling: 200000,
-          rates: Object.fromEntries(
-            Object.keys(price().rates).map((key) => [key, { numerator: 0, denominator: 1 }]),
-          ),
-          fixedRequestMicroUsd: 1,
-        }
-      : price(),
+    priceProfile: callAccounting
+      ? createCallProfile({
+          id: 'chat-calls',
+          provider: 'openai',
+          model: 'test-model',
+          maxOutputTokens: 32,
+        })
+      : nativeTools
+        ? {
+            ...price(),
+            requestShape: 'native-client-tools-v1',
+            inputTokenCeiling: 200000,
+            rates: Object.fromEntries(
+              Object.keys(price().rates).map((key) => [key, { numerator: 0, denominator: 1 }]),
+            ),
+            fixedRequestMicroUsd: 1,
+          }
+        : price(),
   };
   const view = (await seedHistoricalTask(client, input, 'create-user')) as TaskView;
   return { dataDir, client, service, protect, connection, input, view };
@@ -242,7 +254,11 @@ describe('actor-issued user task turns through native SDK and durable control', 
       'call-B',
     ]);
     for (const result of replay.filter((v) => v.type === 'function_call_output'))
-      expect(String(result.output)).toContain('TOOL_POLICY_DENIED');
+      expect(JSON.parse(String(result.output))).toMatchObject({
+        status: 'TOOL_NOT_ADVERTISED',
+        code: 'TOOL_POLICY_DENIED',
+        tool: 'project.read',
+      });
     expect(current.run?.reason).toBe('DELIVERED');
     expect(current.view.budget.spent).toBe(2);
   });
@@ -447,6 +463,109 @@ describe('actor-issued user task turns through native SDK and durable control', 
     expect(current.view.task.status).toBe('READY');
   });
 
+  it('preserves a stopped chat and its diagnosis when the desktop backend exits', async () => {
+    const {client,service,view} = await setup(async () => new Response(null, {status:401}), true, false, true);
+    await start(service,view);
+    await service.drain();
+    const before = await get(service,view.task.id);
+    expect(before.view.task.status).toBe('READY');
+    await service.stopActive();
+    const after = await client.request<UserTaskView>('control.userTask',{taskId:view.task.id});
+    expect(after.view.task).toEqual(before.view.task);
+    expect(after.run).toEqual(before.run);
+    expect(after.messages).toEqual(before.messages);
+  });
+
+  it('recovers a sealed legacy 401 during two boots with one failed message and one local model call', async () => {
+    const fetch = vi.fn(async () => new Response(null, { status: 401 }));
+    const { dataDir, client, service, view } = await setup(fetch, true, false, true);
+    await start(service, view);
+    await service.drain();
+    const fresh = await get(service, view.task.id);
+    const id = fresh.turns[0]!.operationId;
+    expect(fresh.messages.at(-1)?.failure?.status).toBe(401);
+    await client.close();
+    const store = openStore(dataDir);
+    try {
+      store.transaction(() => {
+        const saved = store.getRecord<ModelResultFacts>('model-result', id)!;
+        const op = store.getRecord<Operation>('operation', id)!;
+        const task = store.getRecord<Task>('task', view.task.id)!;
+        delete saved.failure;
+        delete saved.requestRejected;
+        store.putRecord('model-result', id, {
+          ...saved,
+          billing: {
+            status: 'UNKNOWN',
+            reason: 'USAGE_MISSING',
+            costMicroUsd: null,
+            profileHash: saved.billing.profileHash,
+          },
+        });
+        store.putRecord('operation', id, {
+          ...op,
+          status: 'UNKNOWN',
+          effectOutcome: 'UNKNOWN',
+          actualCost: null,
+        });
+        store.putRecord('task', task.id, {
+          ...task,
+          status: 'BLOCKED',
+          stopReason: 'UNKNOWN_EFFECT_OR_BILL',
+          spent: task.spent - 1,
+        });
+        store.putRecord('user-run', fresh.run!.id, {
+          ...fresh.run,
+          reason: 'UNKNOWN_EFFECT_OR_BILL',
+        });
+      });
+    } finally {
+      store.close();
+    }
+    for (let boot = 0; boot < 2; boot++) {
+      const restored = await KernelClient.open(dataDir);
+      try {
+        const result = await restored.request<UserTaskView>('control.userTask', {
+          taskId: view.task.id,
+        });
+        expect(result.view.task).toMatchObject({ status: 'READY', spent: 1 });
+        expect(result.view.budget.unknown).toBe(0);
+        expect(result.messages.filter((m) => m.kind === 'invalid')).toHaveLength(1);
+        expect(result.messages.at(-1)?.failure?.status).toBe(401);
+        expect(result.run?.reason).toBe('MODEL_REQUEST_REJECTED');
+      } finally {
+        await restored.close();
+      }
+    }
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([401, 429])(
+    'settles a remote HTTP %i rejection and permits a fresh call on the same binding',
+    async (status) => {
+      let attempts = 0;
+      const { client, service, input, view } = await setup(
+        async () => (++attempts === 1 ? new Response(null, { status }) : response('连接已恢复。')),
+        true,
+        false,
+        true,
+      );
+      await start(service, view);
+      await service.drain();
+      const rejected = await get(service, view.task.id);
+      expect(rejected.run?.reason).toBe('MODEL_REQUEST_REJECTED');
+      expect(rejected.messages.at(-1)?.failure?.status).toBe(status);
+      expect(rejected.view.budget).toMatchObject({ reserved: 0, unknown: 0 });
+      const next = await seedHistoricalTask(client, input);
+      await start(service, next);
+      await service.drain();
+      const recovered = await get(service, next.task.id);
+      expect(recovered.run?.reason).toBe('DELIVERED');
+      expect(recovered.messages.at(-1)?.excerpt).toBe('连接已恢复。');
+      expect(attempts).toBe(2);
+    },
+  );
+
   it.each([402, 403])(
     'keeps HTTP %i billing unresolved and only flags a payment refusal for 402',
     async (status) => {
@@ -464,7 +583,11 @@ describe('actor-issued user task turns through native SDK and durable control', 
       expect(current.run?.state).toBe('STOPPED');
       expect(current.view.budget.unknown).toBeGreaterThan(0);
       expect(current.paymentRequired).toBe(status === 402 ? true : undefined);
-      if (status === 402) expect(current.messages).toHaveLength(0);
+      expect(current.messages.at(-1)).toMatchObject({
+        kind: 'invalid',
+        failure: { status },
+        excerpt: expect.stringContaining('HTTP ' + status),
+      });
       expect(JSON.stringify(current)).not.toContain(privateDetail);
     },
   );
@@ -483,6 +606,11 @@ describe('actor-issued user task turns through native SDK and durable control', 
       expect(calls).toBe(count);
       expect(current.state.candidate).toBeNull();
       expect(current.run?.reason).toBe(reason);
+      expect(current.messages.at(-1)).toMatchObject({
+        kind: 'invalid',
+        excerpt: expect.stringContaining('Public deliverable'),
+      });
+      expect(current.messages.at(-1)?.excerpt).not.toContain('frontier');
       expect(current.view.evidence).toHaveLength(0);
       if (reason === 'UNKNOWN_EFFECT_OR_BILL') {
         await expect(start(service, current.view, 1)).rejects.toThrow();
@@ -510,6 +638,21 @@ describe('actor-issued user task turns through native SDK and durable control', 
     expect(current.view.task.status).toBe('READY');
     expect(current.state.candidate).toBeNull();
     expect(current.view.evidence).toHaveLength(0);
+  });
+
+  it('retains long UTF-8 answers past the live preview limit', async () => {
+    const text = '中文流式正文'.repeat(4000);
+    const { service, view } = await setup(async () => response(text));
+    await start(service, view);
+    await service.drain();
+    const current = await get(service, view.task.id);
+    const message = current.messages.at(-1)!;
+    expect(current.run?.reason).toBe('DELIVERED');
+    expect(message).toMatchObject({ kind: 'answer', truncated: true });
+    expect(
+      ((await service.handle('desktop.artifact', message.artifactHash)) as { content: string })
+        .content,
+    ).toBe(text);
   });
 
   it('stops after twelve identical proposals rather than three', async () => {

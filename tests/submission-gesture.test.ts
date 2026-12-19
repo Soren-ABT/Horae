@@ -1,12 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import {
   SubmissionGesture,
+  needsExplicitRetry,
   type SubmissionActionIdentity,
 } from '../apps/desktop/src/renderer/submission-gesture.js';
 
 const retry: SubmissionActionIdentity = { taskId: 'task', pendingSubmissionId: 'old-submission' };
 const fresh: SubmissionActionIdentity = { taskId: 'task', pendingSubmissionId: null };
 describe('composer action identity across asynchronous receipt restoration', () => {
+  it('reserves edited drafts and newer attachments for the next send on Enter', () => {
+    expect(needsExplicitRetry('draft', undefined, true)).toBe(false);
+    expect(needsExplicitRetry('draft \n', 'draft')).toBe(false);
+    expect(needsExplicitRetry('later', 'earlier')).toBe(true);
+    expect(needsExplicitRetry('', 'earlier')).toBe(true);
+    expect(needsExplicitRetry('', '', true)).toBe(true);
+    expect(needsExplicitRetry('question', 'question', true)).toBe(true);
+  });
   it('does not turn a retry pointer press into a fresh send when the real receipt clears pending before mouseup', () => {
     const gesture = new SubmissionGesture();
     gesture.beginPointer(1, retry);

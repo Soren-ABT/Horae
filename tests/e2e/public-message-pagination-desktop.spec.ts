@@ -395,8 +395,8 @@ test('latest public pages survive genuine local reasoning sequence gaps without 
       taskId,
       latest: true,
     })) as UserTaskView;
-    expect(checked.unit.state).toBe('WAITING');
-    expect(checked.unit.waitReason).toBe('CHECK');
+    expect(checked.unit.state).toBe('RETURNED');
+    expect(checked.unit.waitReason).toBeNull();
     expect(checked.unit.callsAllocated).toBe(22);
     expect(checked.unit.checks).toHaveLength(0);
     expect(stable.state.nextMessageSequence).toBe(24);
@@ -520,7 +520,7 @@ test('latest public pages survive genuine local reasoning sequence gaps without 
         )
         .toBeLessThanOrEqual(2);
     });
-    await page.getByRole('button', { name: /^上 \d+ 条消息$/ }).click();
+    await page.getByRole('button', { name: '更早的消息', exact: true }).click();
     await expect(conversation.locator('[data-message-id]').first()).toHaveAttribute(
       'data-message-sequence',
       '1',
@@ -566,6 +566,20 @@ test('latest public pages survive genuine local reasoning sequence gaps without 
     expect(remainingPublicPage.messages.map((message) => message.sequence)).toEqual([
       43, 44, 45, 46, 47,
     ]);
+    await conversation.getByRole('button', { name: '较新的消息', exact: true }).click();
+    await expect(conversation.locator('[data-message-id]')).toHaveCount(20);
+    await expect(conversation.locator('[data-message-id]').first()).toHaveAttribute(
+      'data-message-sequence',
+      '28',
+    );
+    await expect(conversation.locator('[data-message-id]').last()).toHaveAttribute(
+      'data-message-sequence',
+      '47',
+    );
+    await expect(conversation.getByRole('button', { name: '较新的消息' })).toHaveCount(0);
+    await expect(draft).toHaveValue(
+      'Unsent mainline draft survives local reasoning, page changes and exact search.',
+    );
     await page.getByRole('button', { name: '回到最新消息', exact: true }).click();
     await expect(conversation.locator('[data-message-id]')).toHaveCount(20);
     await expect(conversation.locator('[data-message-id]').first()).toHaveAttribute(

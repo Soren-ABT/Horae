@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { t, locale } from '../../i18n.js';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   NAVIGATION_QUERY_LIMITS,
   type NavigationConversationItem,
@@ -11,7 +12,6 @@ import { toast } from '../../ui/toast.js';
 import './archive.css';
 
 const VISIBLE_ROWS = 40;
-const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'long', timeStyle: 'short' });
 
 async function readArchive(
   query: string,
@@ -32,7 +32,7 @@ async function readArchive(
         ...(projectId === undefined ? {} : { projectId }),
         ...(cursor ? { cursor } : {}),
       });
-      if (page.realm !== 'conversations') throw new Error('未能读取已归档的聊天');
+      if (page.realm !== 'conversations') throw new Error(t('未能读取已归档的聊天'));
       items.push(...page.items);
       cursor = page.nextCursor;
       if (!cursor) break;
@@ -74,6 +74,7 @@ function groupArchive(items: NavigationConversationItem[]) {
 export function ArchiveSettings() {
   const [items, setItems] = useState<NavigationConversationItem[]>([]);
   const [projects, setProjects] = useState<NavigationProject[]>([]);
+  const search = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
   const [applied, setApplied] = useState('');
   const [scope, setScope] = useState('all');
@@ -112,7 +113,7 @@ export function ArchiveSettings() {
       })
       .catch((failure) => {
         if (!controller.signal.aborted)
-          setError(failure instanceof Error ? failure.message : '读取已归档的聊天失败');
+          setError(failure instanceof Error ? failure.message : t('读取已归档的聊天失败'));
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -131,11 +132,11 @@ export function ArchiveSettings() {
         archived: false,
       });
       setItems((previous) => previous.filter((row) => row.taskId !== item.taskId));
-      toast({ title: '已取消归档', description: item.title, tone: 'success' });
+      toast({ title: t('已取消归档'), description: item.title, tone: 'success' });
     } catch (failure) {
       toast({
-        title: '取消归档失败',
-        description: failure instanceof Error ? failure.message : '未知错误',
+        title: t('取消归档失败'),
+        description: failure instanceof Error ? failure.message : t('未知错误'),
         tone: 'error',
       });
     } finally {
@@ -148,30 +149,38 @@ export function ArchiveSettings() {
   return (
     <SettingsPage
       className="st-archive"
-      title="已归档的聊天"
-      description="查找已归档的聊天，恢复后即可继续。"
+      title={t('已归档的聊天')}
+      description={t('取消归档后，可以在侧栏继续聊天。')}
     >
-      <div className="archive-tools" role="search" aria-label="筛选已归档的聊天">
+      <div className="archive-tools" role="search" aria-label={t('筛选已归档的聊天')}>
         <label className="archive-search">
           <Icon name="search" size={16} />
           <input
             type="search"
-            aria-label="按标题搜索已归档会话"
+            aria-label={t('按标题搜索已归档会话')}
             value={query}
             maxLength={256}
-            placeholder="搜索已归档的聊天"
+            ref={search}
+            placeholder={t('搜索聊天标题')}
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape' || !query || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              event.stopPropagation();
+              setQuery('');
+              setApplied('');
+            }}
             onChange={(event) => setQuery(event.target.value)}
           />
         </label>
         <label className="archive-project-filter">
           <Icon name="folder" size={16} />
           <select
-            aria-label="按项目筛选已归档会话"
+            aria-label={t('按项目筛选已归档会话')}
             value={scope}
             onChange={(event) => setScope(event.target.value)}
           >
-            <option value="all">所有项目</option>
-            <option value="unfiled">无项目</option>
+            <option value="all">{t('所有项目')}</option>
+            <option value="unfiled">{t('无项目')}</option>
             {projects.map((project) => (
               <option key={project.id} value={'project:' + project.id}>
                 {project.name}
@@ -180,11 +189,25 @@ export function ArchiveSettings() {
           </select>
           <Icon name="chevron-down" size={14} />
         </label>
+        {(query || scope !== 'all') && (
+          <button
+            className="text-button"
+            type="button"
+            onClick={() => {
+              search.current?.focus();
+              setQuery('');
+              setScope('all');
+              setApplied('');
+            }}
+          >
+            {t('清除筛选')}
+          </button>
+        )}
       </div>
       <div className="archive-results" aria-busy={loading}>
         {loading && items.length === 0 ? (
           <p className="archive-status" role="status">
-            正在读取…
+            {t('正在读取…')}
           </p>
         ) : error ? (
           <div className="archive-status" role="alert">
@@ -194,17 +217,17 @@ export function ArchiveSettings() {
               type="button"
               onClick={() => setReload((previous) => previous + 1)}
             >
-              重试
+              {t('重试')}
             </button>
           </div>
         ) : (
           <>
             <span className="sr-only" role="status">
-              共 {items.length} 个聊天
+              {t('共')} {items.length} {t('个聊天')}
             </span>
             {!items.length && (
               <p className="archive-status">
-                {applied || scope !== 'all' ? '没有符合筛选条件的聊天' : '还没有已归档的聊天'}
+                {applied || scope !== 'all' ? t('没有符合筛选条件的聊天') : t('还没有已归档的聊天')}
               </p>
             )}
             {groups.map((rows) => {
@@ -212,7 +235,7 @@ export function ArchiveSettings() {
               const shown = rows.slice(0, remaining);
               remaining -= shown.length;
               const group = rows[0];
-              const label = group.projectLabel ?? '无项目';
+              const label = group.projectLabel ?? t('无项目');
               return (
                 <section className="archive-group" key={group.projectId ?? ''} aria-label={label}>
                   <header>
@@ -220,7 +243,9 @@ export function ArchiveSettings() {
                       <Icon name="folder" size={16} />
                       {label}
                     </h2>
-                    <span>{rows.length} 个聊天</span>
+                    <span>
+                      {rows.length} {t('个聊天')}
+                    </span>
                   </header>
                   <ul>
                     {shown.map((item) => (
@@ -228,7 +253,10 @@ export function ArchiveSettings() {
                         <div>
                           <strong>{item.title}</strong>
                           <time dateTime={item.updatedAt}>
-                            {dateFormat.format(new Date(item.updatedAt))}
+                            {new Date(item.updatedAt).toLocaleString(locale(), {
+                              dateStyle: 'long',
+                              timeStyle: 'short',
+                            })}
                           </time>
                         </div>
                         <button
@@ -238,7 +266,7 @@ export function ArchiveSettings() {
                           aria-label={'取消归档 ' + item.title}
                           onClick={() => void restore(item)}
                         >
-                          {busy === item.taskId ? '处理中…' : '取消归档'}
+                          {busy === item.taskId ? t('处理中…') : t('取消归档')}
                         </button>
                       </li>
                     ))}
@@ -252,7 +280,7 @@ export function ArchiveSettings() {
                 className="st-button archive-more"
                 onClick={() => setVisible((count) => count + VISIBLE_ROWS)}
               >
-                显示更多聊天
+                {t('显示更多聊天')}
               </button>
             )}
           </>

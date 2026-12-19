@@ -178,17 +178,18 @@ function price(provider: ProviderKind = 'openai') {
     provenance: { kind: 'user-configured', reference: 'Explicit synthetic test prices' },
   };
 }
-async function setup(fetch: typeof globalThis.fetch, provider: ProviderKind = 'openai') {
+async function setup(
+  fetch: typeof globalThis.fetch,
+  provider: ProviderKind = 'openai',
+  source = original,
+) {
   const root = fs.mkdtempSync(join(tmpdir(), 'horae-workspace-runner-'));
   directories.push(root);
   const sourceRoot = join(root, 'project'),
     dataDir = join(root, 'state');
   fs.mkdirSync(sourceRoot);
   fs.mkdirSync(join(sourceRoot, 'src'));
-  fs.writeFileSync(
-    join(sourceRoot, 'src', 'math.ts'),
-    'export const answer = 42;\n// unique-evidence-marker\n',
-  );
+  fs.writeFileSync(join(sourceRoot, 'src', 'math.ts'), source);
   fs.writeFileSync(join(sourceRoot, 'README.md'), 'A project for explicit source review.\n');
   fs.writeFileSync(
     join(sourceRoot, 'AGENTS.md'),
@@ -287,56 +288,64 @@ const originalHash = createHash('sha256').update(original).digest('hex');
 
 describe('workspace edits across control, provider and persistence boundaries', () => {
   it('pages past a long tool history and recalls an omitted old-version result through the actual model loop', async () => {
+    // Exceed the historical profile's 96 KiB allocation even with adaptive packing.
+    // A collection of small receipts now fits in its entirety.
+    const source = original + '// ' + 'source evidence '.repeat(650) + '\n';
+    const sourceHash = createHash('sha256').update(source).digest('hex');
     let calls = 0,
       initialHash = '',
       firstToolId = '';
-    const { service, view } = await setup(async (_, init) => {
-      calls++;
-      const prompt = JSON.parse(String(init?.body)).input as string;
-      const body = JSON.parse(
-        prompt.split('\nBEGIN_TASK_PACKET\n')[1]!.split('\nEND_TASK_PACKET\n')[0]!,
-      ) as {
-        projectToolObservations: Array<{
-          requestId: string;
-          content: string;
-          currentVersion: boolean;
-        }>;
-        omittedToolObservations: Array<{ requestId: string }>;
-        historyPages: { tools: { offset: number; total: number } };
-      };
-      if (calls === 1)
-        return response(
-          output('tool', {
-            name: 'workspace.read',
-            arguments: { path: 'src/math.ts', offsetBytes: 0, maxBytes: 16384 },
-          }),
-        );
-      if (calls === 2) {
-        firstToolId = body.projectToolObservations[0]!.requestId;
-        return response(edit(initialHash, originalHash));
-      }
-      if (calls <= 23)
-        return response(
-          output('tool', {
-            name: 'workspace.read',
-            arguments: { path: 'src/math.ts', offsetBytes: 0, maxBytes: 100 + calls },
-          }),
-        );
-      if (calls === 24) {
-        expect(body.projectToolObservations.some((r) => r.requestId === firstToolId)).toBe(false);
-        expect(body.omittedToolObservations.some((r) => r.requestId === firstToolId)).toBe(false);
-        return response({ ...output('recall'), history: { kind: 'tools', offset: 0 } });
-      }
-      if (calls === 25) {
-        expect(body.historyPages.tools).toMatchObject({ offset: 0, total: 23 });
-        expect(body.omittedToolObservations.some((r) => r.requestId === firstToolId)).toBe(true);
-        return response({ ...output('recall'), recallToolRequestIds: [firstToolId] });
-      }
-      const recalled = body.projectToolObservations.find((r) => r.requestId === firstToolId);
-      expect(recalled?.currentVersion).toBe(false);
-      expect(recalled?.content).toContain('answer = 42');
-      return response(output('candidate'));
-    });
+    const { service, view } = await setup(
+      async (_, init) => {
+        calls++;
+        const prompt = JSON.parse(String(init?.body)).input as string;
+        const body = JSON.parse(
+          prompt.split('\nBEGIN_TASK_PACKET\n')[1]!.split('\nEND_TASK_PACKET\n')[0]!,
+        ) as {
+          projectToolObservations: Array<{
+            requestId: string;
+            content: string;
+            currentVersion: boolean;
+          }>;
+          omittedToolObservations: Array<{ requestId: string }>;
+          historyPages: { tools: { offset: number; total: number } };
+        };
+        if (calls === 1)
+          return response(
+            output('tool', {
+              name: 'workspace.read',
+              arguments: { path: 'src/math.ts', offsetBytes: 0, maxBytes: 16384 },
+            }),
+          );
+        if (calls === 2) {
+          firstToolId = body.projectToolObservations[0]!.requestId;
+          return response(edit(initialHash, sourceHash));
+        }
+        if (calls <= 23)
+          return response(
+            output('tool', {
+              name: 'workspace.read',
+              arguments: { path: 'src/math.ts', offsetBytes: 0, maxBytes: 6500 + calls },
+            }),
+          );
+        if (calls === 24) {
+          expect(body.projectToolObservations.some((r) => r.requestId === firstToolId)).toBe(false);
+          expect(body.omittedToolObservations.some((r) => r.requestId === firstToolId)).toBe(false);
+          return response({ ...output('recall'), history: { kind: 'tools', offset: 0 } });
+        }
+        if (calls === 25) {
+          expect(body.historyPages.tools).toMatchObject({ offset: 0, total: 23 });
+          expect(body.omittedToolObservations.some((r) => r.requestId === firstToolId)).toBe(true);
+          return response({ ...output('recall'), recallToolRequestIds: [firstToolId] });
+        }
+        const recalled = body.projectToolObservations.find((r) => r.requestId === firstToolId);
+        expect(recalled?.currentVersion).toBe(false);
+        expect(recalled?.content).toContain('answer = 42');
+        return response(output('candidate'));
+      },
+      'openai',
+      source,
+    );
     const enabled = await enable(service, view);
     initialHash = enabled.workspace!.revisionHash;
     const state = await start(service, enabled.view, 30);
@@ -542,7 +551,7 @@ describe('workspace edits across control, provider and persistence boundaries', 
         artifactHash: state.messages.at(-1)!.artifactHash,
         decision: 'APPROVE',
       }),
-    ).rejects.toMatchObject({ code: 'STALE_INPUT' });
+    ).rejects.toThrow('UNKNOWN_DESKTOP_METHOD');
     const page = (await service.handle('desktop.userWorkspace', {
       taskId: view.task.id,
     })) as UserWorkspacePage;

@@ -65,6 +65,49 @@ const complete = (provider: ProviderKind): unknown[] =>
         ];
 
 describe('provider binding and request boundaries', () => {
+  it.each(['openai', 'anthropic', 'google'] as const)(
+    'preserves split UTF-8, CRLF and a clean EOF without an SSE blank line on %s',
+    async (provider) => {
+      const text = '你好🙂';
+      const frames = complete(provider).map(
+        (raw) => JSON.parse(JSON.stringify(raw).replace('Hello', text)) as Record<string, unknown>,
+      );
+      const raw = frames
+        .map(
+          (frame) =>
+            (provider === 'anthropic' ? 'event: ' + frame.type + '\r\n' : '') +
+            'data: ' +
+            JSON.stringify(frame),
+        )
+        .join('\r\n\r\n');
+      const bytes = new TextEncoder().encode(raw);
+      const adapter = createAdapter(config(provider), {
+        apiKey: 'offline',
+        fetch: async () =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                for (const byte of bytes) controller.enqueue(Uint8Array.of(byte));
+                controller.close();
+              },
+            }),
+            { headers: { 'content-type': 'text/event-stream; charset=utf-8' } },
+          ),
+      });
+      const events = await collect(adapter.stream({ prompt: 'test', maxOutputTokens: 32 }));
+      expect(
+        events
+          .filter((e) => e.type === 'text')
+          .map((e) => e.delta)
+          .join(''),
+      ).toBe(text);
+      expect(events.at(-1)).toMatchObject({
+        type: 'finish',
+        reason: 'complete',
+        usage: { inputTokens: 4, outputTokens: 2 },
+      });
+    },
+  );
   it('separates official, custom HTTPS and explicit local endpoint profiles', () => {
     expect(() => config('openai', { baseUrl: 'https://example.org/v1' })).toThrow();
     expect(
@@ -394,6 +437,71 @@ describe('native stream projections', () => {
     );
     expect(result.at(-1)).toMatchObject({ reason: 'error' });
   });
+
+  it('keeps late wire frames for diagnosis while publishing no late tool or text after failure', async () => {
+    const item = {
+      type: 'function_call',
+      id: 'i',
+      call_id: 'c',
+      name: 'workspace_edit',
+      arguments: '{}',
+    };
+    const events = await collect(
+      normalizeStream(
+        'openai',
+        chunks([
+          { type: 'response.output_text.delta', delta: '已开始。' },
+          { type: 'error', code: 'server_error' },
+          { type: 'response.output_item.done', item },
+          { type: 'response.output_text.delta', delta: '不应显示' },
+          {
+            type: 'response.completed',
+            response: {
+              status: 'completed',
+              output: [item],
+              usage: { input_tokens: 2, output_tokens: 1 },
+            },
+          },
+        ]),
+      ),
+    );
+    expect(events.filter((e) => e.type === 'native')).toHaveLength(5);
+    expect(events.filter((e) => e.type === 'text').map((e) => e.delta)).toEqual(['已开始。']);
+    expect(events.filter((e) => e.type === 'tool')).toEqual([]);
+    expect(events.at(-1)).toMatchObject({
+      type: 'finish',
+      reason: 'error',
+      usage: { inputTokens: 2, outputTokens: 1 },
+    });
+  });
+
+  it.each(['openai', 'anthropic', 'google'] as const)(
+    'never completes a pending SSE data line after a network error on %s',
+    async (provider) => {
+      const frame = complete(provider).at(-1)!;
+      const bytes = new TextEncoder().encode('data: ' + JSON.stringify(frame));
+      let sent = false;
+      const adapter = createAdapter(config(provider), {
+        apiKey: 'offline',
+        fetch: async () =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              pull(controller) {
+                if (sent) controller.error(new TypeError('connection lost'));
+                else {
+                  sent = true;
+                  controller.enqueue(bytes);
+                }
+              },
+            }),
+            { headers: { 'content-type': 'text/event-stream' } },
+          ),
+      });
+      const events = await collect(adapter.stream({ prompt: 'test', maxOutputTokens: 32 }));
+      expect(events.some((e) => e.type === 'tool' && e.complete)).toBe(false);
+      expect(events.at(-1)).toMatchObject({ type: 'finish', reason: 'error' });
+    },
+  );
 
   it('requires explicit continuation and rejects unsupported partial Google function protocol', async () => {
     const paused = await collect(

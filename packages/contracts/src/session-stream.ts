@@ -23,6 +23,7 @@ export const GoalStateSchema = z.enum([
   'BLOCKED',
   'BUDGET_EXHAUSTED',
   'COMPLETE',
+  'CANCELLED',
 ]);
 export const GoalChangedSchema = z.strictObject({
   goalId: id,
@@ -71,7 +72,10 @@ export const SessionStreamEventSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('output.preview'),
     operationId: id,
+    fromSequence: count.optional(),
     nextSequence: count,
+    preparingTools: count.optional(),
+    rateLimitWait: z.object({ attempt: count, retryAt: count }).optional(),
     text: z.string(),
     reset: z.boolean(),
     truncated: z.boolean(),

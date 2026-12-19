@@ -25,6 +25,16 @@ export async function preflightReasoningModels(
   existing?: UserReasoningView,
 ): Promise<void> {
   const execution = start?.execution;
+  if (execution?.kind === 'SINGLE' && start?.modelEntryId) {
+    const snapshot = await ports.snapshot(current.view.task.id);
+    const selected = snapshot?.pools
+      .find((p) => p.role === 'REASONING')
+      ?.members.find((m) => m.modelEntryId === start.modelEntryId);
+    if (!selected) throw new Error(snapshot ? 'REASONING_POOL_REQUIRED' : 'RESOURCE_TASK_REQUIRED');
+    await preflightReasoningBinding(ports, current.root.modelBinding);
+    await preflightReasoningBinding(ports, selected.slot.modelBinding);
+    return;
+  }
   if (execution?.kind === 'BILATERAL_DIALOGUE') {
     const snapshot = await ports.snapshot(current.view.task.id);
     const pool = snapshot?.pools.find((item) => item.role === 'REASONING');
@@ -53,26 +63,15 @@ export async function preflightReasoningModels(
     for (const { modelBinding } of slots) await preflightReasoningBinding(ports, modelBinding);
     return;
   }
-  if (execution?.kind === 'SEQUENTIAL_REVIEW') {
-    const recipients = [execution.solver, execution.critic];
-    if (!('reuse' in execution.synthesis)) recipients.push(execution.synthesis);
-    for (const recipient of recipients) {
-      // Pool membership, frozen parameters and selected stage slots are admitted
-      // atomically by the actor; the broker rechecks each issued binding.
-      if ('modelEntryId' in recipient) continue;
-      await preflightInlineReasoningModel(ports, recipient);
-    }
+  const selected = execution?.kind === 'SEQUENTIAL_REVIEW' ? execution.solver : execution?.model;
+  if (selected) {
+    if (!('modelEntryId' in selected)) await preflightInlineReasoningModel(ports, selected);
     return;
   }
-  const plan = existing?.unit.executionPlan;
-  const bindings = plan
-    ? [plan.solver.modelBinding, plan.critic.modelBinding, plan.synthesis.modelBinding]
-    : [
-        existing?.unit.slot.modelBinding ??
-          current.collaboration?.primary.modelBinding ??
-          current.root.modelBinding,
-      ];
-  for (const binding of bindings) await preflightReasoningBinding(ports, binding);
+  await preflightReasoningBinding(
+    ports,
+    existing?.unit.slot.modelBinding ?? current.root.modelBinding,
+  );
 }
 async function preflightInlineReasoningModel(
   ports: PreflightPorts,

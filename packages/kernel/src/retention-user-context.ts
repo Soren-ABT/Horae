@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { InstructionManifestSchema } from '../../contracts/src/instructions.js';
+import { AgentMdManifestSchema } from '../../contracts/src/agent-md.js';
 import { ReasoningConsumerSchema } from '../../contracts/src/reasoning-assist.js';
 import { BilateralDialogueMarkerSchema } from '../../contracts/src/reasoning-dialogue.js';
 import { USER_CONTEXT_POLICY } from './user-context-types.js';
@@ -125,7 +126,11 @@ function toolSourceRetention(raw: unknown): UserRetentionResult {
   return retentionResult(edges);
 }
 function contextManifestRetention(raw: unknown): UserRetentionResult {
-  const value = closedObject(raw, manifestFields, 'user-context-manifest');
+  const value = closedObject(
+    raw,
+    manifestFields + ' omittedUserMessageIds',
+    'user-context-manifest',
+  );
   z.literal(1).parse(value.version);
   z.literal(USER_CONTEXT_POLICY).parse(value.policyVersion);
   const instructions = InstructionManifestSchema.parse(value.instructions);
@@ -136,6 +141,7 @@ function contextManifestRetention(raw: unknown): UserRetentionResult {
     retentionResult(
       referencedArtifacts(instructions, [
         ['rootSources.*.artifactHash', 'opaque'],
+        ['agentMd.sources.*.hash', 'opaque'],
         ['projectSources.*.artifactHash', 'opaque'],
         ['projectSources.*.manifestHash', 'project-manifest'],
         ['projectSources.*.revisionHash', 'workspace-revision'],
@@ -147,7 +153,12 @@ function contextManifestRetention(raw: unknown): UserRetentionResult {
 const taskPacketFields =
   'version taskId turnId turnOrdinal mode inputVersion contractVersion rootAuthority sessionGoal taskPlan projectInstructions skillCatalog skills projectSnapshotAccess workspaceAccess executionAccess objects procedures procedureProtocol taskMemory coordination availableCompositionReportSchema availableCoordinationProposalSchema projectMemory availableExperienceActionSchema availableMemoryUpdateSchema availableMemoryApplicationSchema availableMemoryFeedbackSchema availableProcedureProposalSchema memoryPolicy knowledgeAccess delegationProtocol mcpAccess availableReadingAnalysesSchema readingPolicy knowledgeSources knowledgeMaterials availableKnowledgeTargetSchema availableKnowledgeRecallSchema knowledgeDocumentProtocol researchAccess researchProtocol toolSurface toolSurfaceProtocol availableToolCallSchema availableProjectToolCallSchema availableWorkspaceToolCallSchema availableKnowledgeToolCallSchema availableResearchToolCallSchema reasoningAutoAdvisory requiredReasoningDisposition availableReasoningDispositionSchema reasoning reasoningHandoffs dialogueReports dialogueRequest ongoingDiscussion cluster availableClusterActionSchema historyPages stageHistory stageRecallPages sourceRecallPages projectToolObservations omittedToolObservations untrustedFrontierProposal collaboration strategyHandoff messages omittedAssistantMessages recalledMessageIds recalledToolRequestIds managedContext documentReadings activeDomains sourceAccess';
 function taskPacketRetention(raw: unknown): UserRetentionResult {
-  const value = closedObject(raw, taskPacketFields, 'task-context-packet');
+  const value = closedObject(
+    raw,
+    taskPacketFields +
+      ' paperWorkflow agentMd personalMemory userHistoryWindow historyDigest continuationPoint',
+    'task-context-packet',
+  );
   z.literal(1).parse(value.version);
   const blocks =
     (
@@ -220,6 +231,7 @@ function taskPacketRetention(raw: unknown): UserRetentionResult {
       ['projectToolObservations.*.research.policyArtifactHash', 'research-policy'],
       ['projectToolObservations.*.revisionHash', 'workspace-revision'],
       ['projectToolObservations.*.resultRevisionHash', 'workspace-revision'],
+      ['omittedToolObservations.*.artifactHash', 'user-tool-result'],
       ['omittedToolObservations.*.receiptArtifactHash', 'user-tool-receipt'],
       ['omittedToolObservations.*.knowledge.generationHash', 'knowledge-generation'],
       ['omittedToolObservations.*.research.policyArtifactHash', 'research-policy'],
@@ -228,7 +240,10 @@ function taskPacketRetention(raw: unknown): UserRetentionResult {
       ['collaboration.review.artifactHash', 'model-output'],
       ['strategyHandoff.artifactHash', 'user-handoff'],
       ['messages.*.artifactHash', 'opaque'],
+      ['omittedAssistantMessages.*.artifactHash', 'opaque'],
       ['omittedAssistantMessages.*.navigation.sourceArtifactHash', 'opaque'],
+      ['userHistoryWindow.entries.*.artifactHash', 'opaque'],
+      ['historyDigest.entries.*.artifactHash', 'opaque'],
       ['managedContext.blocks.*.artifactHash', 'opaque'],
       ['managedContext.blocks.*.derivedFrom.*.artifactHash', 'opaque'],
       ['managedContext.blocks.*.document.generationHash', 'knowledge-generation'],
@@ -264,9 +279,11 @@ export function userContextArtifactRetention(
         consumer: ReasoningConsumerSchema.optional(),
         dialogue: BilateralDialogueMarkerSchema,
         dialogueSources: z.array(z.string()),
+        agentMd: AgentMdManifestSchema.optional(),
       })
       .parse(manifest);
     return retentionResult([
+      ...referencedArtifacts(dialogue, [['agentMd.sources.*.hash', 'opaque']]),
       retentionEdge(
         dialogue.dialogue.snapshotHash,
         'reasoning-dialogue-history',

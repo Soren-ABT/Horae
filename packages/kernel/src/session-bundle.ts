@@ -26,6 +26,7 @@ import {
 } from './session-bundle-manifest.js';
 export { readSessionBundle, type StoredSessionBundle } from './session-bundle-manifest.js';
 
+import { HistoricalToolOutcome } from './historical-tool-outcome.js';
 const Export = z.strictObject({ taskId: IdentifierSchema });
 type SessionBundleContent = Omit<SessionBundleManifest, 'artifacts'>;
 type BundleStore = Pick<ArtifactStore, 'directory' | 'read' | 'put'>;
@@ -99,6 +100,7 @@ export function exportSessionBundle(store: Store, artifacts: BundleStore, raw: u
   const { taskId } = Export.parse(raw);
   const { task, root } = requireUserSession(store, taskId);
   const messages = publicSessionHistory(store, taskId, 'bundle');
+  const projection = new HistoricalToolOutcome(store, artifacts, taskId);
   const imported = importedSessionBundle(store, artifacts, taskId);
   const history = store.getRecord<HistoryImportReport>('history-import', taskId);
   const content: SessionBundleContent = {
@@ -107,11 +109,14 @@ export function exportSessionBundle(store: Store, artifacts: BundleStore, raw: u
     sourceRevision: task.revision,
     mode: task.mode,
     goal: root.goal,
-    messages: messages.map(({ sequence, role, artifactHash }) => ({
-      sequence,
-      role,
-      artifactHash,
-    })),
+    messages: messages.map((row) => {
+      const replacement = projection.message(row);
+      return {
+        sequence: row.sequence,
+        role: row.role,
+        artifactHash: replacement ? artifacts.put(replacement).hash : row.artifactHash,
+      };
+    }),
     attachments: bundleAttachments(store, taskId, messages, imported),
     history: history ? HistoryImportReportSchema.parse(history) : null,
     executionSources: [

@@ -267,6 +267,8 @@ function result(env: Env, issued: UserToolNextResult) {
   return new KnowledgeCorpus(
     join(env.dataDir, 'artifacts'),
     descriptor.knowledge.generationHash,
+    descriptor.knowledge.documentIds,
+    issued.request?.knowledgeRanking,
   ).execute(descriptor.call);
 }
 async function receipt(env: Env, issued: UserToolNextResult, value: KnowledgeToolResult) {

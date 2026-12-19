@@ -2,11 +2,17 @@ import { describe, expect, it } from 'vitest';
 import {
   completedNativeItems,
   buildNativeConversation,
+  NativeCompletionError,
   nativeToolWireName,
 } from '../packages/providers/src/native-conversation.js';
 import { buildRequest } from '../packages/providers/src/adapter.js';
 import { ConnectionConfigSchema, type ProviderKind } from '../packages/providers/src/types.js';
 import { nativeToolProposal } from '../packages/kernel/src/native-session.js';
+import {
+  bindNativeCallGrants,
+  isolatedReadCalls,
+  nativeToolRejection,
+} from '../packages/kernel/src/native-tool-proposal.js';
 import { nativeToolSchemas } from '../packages/kernel/src/tool-registry.js';
 import {
   hasNativeDialogueFunction,
@@ -82,6 +88,212 @@ const frames: Record<ProviderKind, unknown[]> = {
   ],
 };
 describe('native conversation preservation', () => {
+  it('checks both the frozen packet and the actual function declaration, including a legacy wrapper', () => {
+    const call = { name: 'workspace.list', arguments: { cursor: 0, limit: 5 } };
+    const completion = completedNativeItems('openai', [
+      {
+        type: 'native',
+        provider: 'openai',
+        raw: {
+          type: 'response.completed',
+          response: {
+            output: [
+              {
+                type: 'function_call',
+                call_id: 'r',
+                name: 'horae_tool',
+                arguments: JSON.stringify({ call }),
+              },
+            ],
+          },
+        },
+      },
+    ]);
+    const checked = (grant: boolean, wire: string[]) => {
+      const prompt = JSON.stringify({
+        availableToolCallSchema: {
+          oneOf: grant ? [{ properties: { name: { const: call.name } } }] : [],
+        },
+      });
+      const record = bindNativeCallGrants(completion, {
+        prompt,
+        maxOutputTokens: 8,
+        native: {
+          provider: 'openai',
+          body: { tools: wire.map((name) => ({ type: 'function', name })) },
+        },
+      });
+      return nativeToolProposal(record, prompt);
+    };
+    expect(checked(true, ['workspace_list'])?.kind).toBe('tool');
+    expect(checked(true, ['horae_tool'])?.kind).toBe('tool');
+    expect(checked(true, [])?.message).toContain('TOOL_NOT_ADVERTISED');
+    expect(checked(false, ['horae_tool'])?.message).toContain('TOOL_NOT_ADVERTISED');
+  });
+  it('uses the final Responses item for arguments and refuses a merely parseable or contradictory call', () => {
+    const item = {
+      type: 'function_call',
+      id: 'item',
+      call_id: 'call',
+      name: 'workspace_read',
+      arguments: '{}',
+    };
+    const start = { type: 'response.output_item.added', item };
+    const args = {
+      type: 'response.function_call_arguments.done',
+      item_id: 'item',
+      arguments: '{"path":"old"}',
+    };
+    const done = {
+      type: 'response.output_item.done',
+      item: { ...item, arguments: '{"path":"final"}' },
+    };
+    const terminal = (output: unknown[]) => ({
+      type: 'response.completed',
+      response: { status: 'completed', output },
+    });
+    const collect = (...frames: unknown[]) =>
+      completedNativeItems(
+        'openai',
+        frames.map((raw) => ({ type: 'native', provider: 'openai', raw })),
+      );
+    expect(collect(start, args, done, terminal([done.item])).calls[0]?.arguments).toEqual({
+      path: 'final',
+    });
+    expect(collect(start, args, terminal([])).calls[0]?.arguments).toEqual({ path: 'old' });
+    expect(() =>
+      collect(
+        start,
+        { ...args, type: 'response.function_call_arguments.delta', delta: '{}' },
+        terminal([]),
+      ),
+    ).toThrow(NativeCompletionError);
+    expect(() =>
+      collect(start, done, terminal([{ ...item, arguments: '{"path":"conflict"}' }])),
+    ).toThrow(NativeCompletionError);
+    expect(() => collect(start, terminal([{ ...item, status: 'incomplete' }]))).toThrow(
+      NativeCompletionError,
+    );
+    expect(() =>
+      collect({ ...start, item: { ...item, providerExecuted: true } }, terminal([item])),
+    ).toThrow(NativeCompletionError);
+  });
+
+  it('isolates malformed arguments only among authorized reads and preserves original call IDs', () => {
+    const good = {
+      type: 'function_call',
+      call_id: 'r2',
+      name: 'workspace_list',
+      arguments: '{"cursor":0,"limit":5}',
+    };
+    const bad = { ...good, call_id: 'r1', arguments: '{' };
+    const get = (items: unknown[]) =>
+      completedNativeItems('openai', [
+        {
+          type: 'native',
+          provider: 'openai',
+          raw: {
+            type: 'response.completed',
+            response: { output: items },
+          },
+        },
+      ]);
+    const batch = get([bad, good]);
+    const grants = ['workspace.list'];
+    expect(isolatedReadCalls(batch, grants)?.map((call) => call.id)).toEqual(['r2']);
+    expect(nativeToolProposal(batch, undefined, false, grants)).toMatchObject({
+      kind: 'tool',
+      tool: { name: 'workspace.list', arguments: { cursor: 0, limit: 5 } },
+    });
+    expect(JSON.parse(nativeToolRejection(batch.calls[0]!, grants, undefined))).toMatchObject({
+      status: 'INVALID_ARGUMENTS',
+    });
+    const { toolBatchMode: _, ...historical } = batch;
+    expect(nativeToolProposal(historical, undefined, false, grants)?.kind).toBe('progress');
+    expect(nativeToolProposal(batch, undefined, false, [])?.kind).toBe('progress');
+    expect(
+      nativeToolProposal(get([bad, { ...good, name: 'workspace_edit' }]), undefined, false, [
+        'workspace.list',
+        'workspace.edit',
+      ])?.kind,
+    ).toBe('progress');
+  });
+
+  it('deduplicates repeated Google call IDs, distinguishes idless calls, and rejects partial or hosted calls', () => {
+    const call = { id: 'a', name: 'workspace_list', args: { cursor: 0, limit: 2 } };
+    const collect = (...calls: unknown[]) =>
+      completedNativeItems('google', [
+        {
+          type: 'native',
+          provider: 'google',
+          raw: {
+            candidates: [
+              {
+                content: { parts: calls.map((functionCall) => ({ functionCall })) },
+                finishReason: 'STOP',
+              },
+            ],
+          },
+        },
+      ]);
+    expect(collect(call, call).calls).toHaveLength(1);
+    const { id: _, ...noId } = call;
+    expect(collect(noId, noId).calls.map((item) => item.id)).toEqual([
+      'local-call-0',
+      'local-call-1',
+    ]);
+    expect(() => collect(call, { ...call, args: { cursor: 1, limit: 2 } })).toThrow(
+      NativeCompletionError,
+    );
+    expect(() => collect({ ...call, partialArgs: [] })).toThrow(NativeCompletionError);
+    expect(() => collect({ ...call, providerExecuted: true })).toThrow(NativeCompletionError);
+  });
+  it('rejects incomplete, repeated and malformed streamed tool blocks before dispatch', () => {
+    const start = {
+      type: 'content_block_start',
+      index: 0,
+      content_block: { type: 'tool_use', id: 'single', name: 'horae_tool', input: {} },
+    };
+    const delta = (partial_json: string) => ({
+      type: 'content_block_delta',
+      index: 0,
+      delta: { type: 'input_json_delta', partial_json },
+    });
+    const stop = { type: 'content_block_stop', index: 0 };
+    const collect = (events: unknown[]) =>
+      completedNativeItems(
+        'anthropic',
+        events.map((raw) => ({ type: 'native', provider: 'anthropic', raw })),
+      );
+    expect(
+      collect([start, delta('{"call":'), delta(JSON.stringify(call) + '}'), stop]).calls[0],
+    ).toMatchObject({ id: 'single', arguments: { call } });
+    for (const events of [
+      [start, delta('{}')],
+      [delta('{}'), stop],
+      [start, stop, start, stop],
+      [start, stop, delta('{}')],
+      [
+        start,
+        stop,
+        {
+          ...start,
+          index: 1,
+          content_block: { ...start.content_block, input: { conflicting: true } },
+        },
+        { ...stop, index: 1 },
+      ],
+    ]) {
+      expect(() => collect(events)).toThrow(NativeCompletionError);
+    }
+    const malformed = collect([start, delta('{'), stop]);
+    expect(malformed.calls[0]?.arguments).toBe('{');
+    expect(nativeToolProposal(malformed)?.kind).toBe('progress');
+    const repeated = collect([start, stop, { ...start, index: 1 }, { ...stop, index: 1 }]);
+    expect(repeated.calls).toHaveLength(1);
+    expect(repeated.items).toHaveLength(1);
+  });
+
   it('carries work acceptance and decisions on the normal native tool return and rejects contradictory metadata', () => {
     const coordination = {
       decision: {

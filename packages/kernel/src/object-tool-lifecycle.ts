@@ -39,7 +39,7 @@ type LocalObjectResult = {
 };
 interface ObjectApproval {
   approval: ApprovalDescriptor | null;
-  approvalError: string | null;
+  approvalError: { code: string; feedback?: string } | null;
   approvalBypassed: boolean;
   waiting: boolean;
 }
@@ -65,7 +65,7 @@ export interface ObjectToolHost {
   ):
     | { status: 'ALLOW'; bypassed: boolean }
     | { status: 'WAIT'; approvalId: string }
-    | { status: 'DENY'; code: string };
+    | { status: 'DENY'; code: string; feedback?: string };
   pauseForApproval(
     task: Task,
     request: UserToolRequest,
@@ -140,7 +140,7 @@ export class ObjectToolAuthority {
 
     try {
       if (compileError) throw compileError;
-      if (approvalError) fail(approvalError, 'This exact transform was denied or superseded');
+      if (approvalError) fail(approvalError.code, 'This exact transform was denied or superseded');
       if (call.name === 'objects.transform' || call.name === 'workspace.run')
         return this.dispatch(task, request, call, budget, objects, approval, approvalBypassed);
       result = this.observe(task, request, call, scopeId, capability.allowedTools, objects);
@@ -152,6 +152,7 @@ export class ObjectToolAuthority {
           kind: 'error',
           code: error instanceof HoraeError ? error.code : 'OBJECT_OPERATION_FAILED',
           message: error instanceof Error ? error.message.slice(0, 512) : 'Object operation failed',
+          ...(approvalError?.feedback ? { userFeedback: approvalError.feedback } : {}),
         },
       };
     }
@@ -160,7 +161,7 @@ export class ObjectToolAuthority {
   }
   private approval(task: Task, request: UserToolRequest, call: CompiledObjectCall): ObjectApproval {
     let approval: ApprovalDescriptor | null = null,
-      approvalError: string | null = null,
+      approvalError: ObjectApproval['approvalError'] = null,
       /**
        * True when the sandbox, not a person, authorised this effect.
        *
@@ -197,7 +198,7 @@ export class ObjectToolAuthority {
       } else if (decision.status === 'WAIT') {
         this.host.pauseForApproval(task, request, run, decision.approvalId);
         return { approval, approvalError, approvalBypassed, waiting: true };
-      } else approvalError = decision.code;
+      } else approvalError = decision;
     }
 
     return { approval, approvalError, approvalBypassed, waiting: false };
@@ -287,6 +288,7 @@ export class ObjectToolAuthority {
         request.sourceOperationId,
         call.arguments.offset,
         call.arguments.limit,
+        call.arguments.agentMd,
       );
     else if (call.name === 'objects.read') result = objects.read(task, scopeId, call);
     else if (call.name === 'objects.list') result = objects.list(task, scopeId, call);

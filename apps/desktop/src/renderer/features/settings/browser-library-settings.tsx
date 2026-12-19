@@ -1,3 +1,4 @@
+import { locale, t } from '../../i18n.js';
 import { useState, type ReactNode } from 'react';
 import type {
   Bookmark,
@@ -8,7 +9,7 @@ import type {
 import { sideBrowserUrl } from '../../../../../../packages/contracts/src/side-browser.js';
 import { Icon } from '../../icons.js';
 import { Select, SettingsCard, SettingsRow, SettingsSection, Switch } from '../../ui/index.js';
-import { openBrowserLink } from '../../use-browser-workspace.js';
+import { browserProfileLabel, openBrowserLink } from '../../use-browser-workspace.js';
 import { BrowserSitePermissions } from './browser-site-permissions.js';
 
 type Props = {
@@ -110,12 +111,12 @@ function BrowsingHistory({ view, act }: Props) {
     <>
       <div className="browser-panel-rows">
         <SettingsRow
-          label="助手查询历史"
-          description="由你选择提供哪些记录。"
+          label={t('助手查询历史')}
+          description={t('由你选择提供哪些记录。')}
           control={
             <Select
-              label="历史查询授权"
-              options={historyChoices}
+              label={t('历史查询授权')}
+              options={historyChoices.map((item) => ({ ...item, label: t(item.label) }))}
               value={view.preferences.historyAccess}
               onChange={(historyAccess) =>
                 void act({ action: 'preferences', values: { historyAccess } })
@@ -127,13 +128,13 @@ function BrowsingHistory({ view, act }: Props) {
       {view.history.length > 0 && (
         <div className="browser-controls browser-history-filters">
           <input
-            aria-label="搜索历史"
-            placeholder="标题或站点"
+            aria-label={t('搜索历史')}
+            placeholder={t('标题或站点')}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
           <input
-            aria-label="访问日期"
+            aria-label={t('访问日期')}
             type="date"
             value={date}
             onChange={(event) => setDate(event.target.value)}
@@ -154,8 +155,8 @@ function BrowsingHistory({ view, act }: Props) {
                   {visit.title || visit.url}
                 </button>
                 <small title={visit.taskId ?? visit.url}>
-                  {new URL(visit.url).host} · {new Date(visit.at).toLocaleString()}
-                  {visit.taskId ? ' · 助手' : ''}
+                  {new URL(visit.url).host} · {new Date(visit.at).toLocaleString(locale())}
+                  {visit.taskId ? t(' · 助手') : ''}
                 </small>
               </span>
               <button
@@ -170,14 +171,14 @@ function BrowsingHistory({ view, act }: Props) {
                   })
                 }
               >
-                删除
+                {t('删除')}
               </button>
             </li>
           ))}
         </ul>
       ) : (
         <p className="browser-settings-note">
-          {view.history.length ? '无匹配记录。' : '暂无历史。'}
+          {view.history.length ? t('无匹配记录。') : t('暂无历史。')}
         </p>
       )}
     </>
@@ -185,12 +186,12 @@ function BrowsingHistory({ view, act }: Props) {
 }
 
 function Downloads({ view, act }: Props) {
-  const directory = view.preferences.downloadDirectory || '系统下载文件夹';
+  const directory = view.preferences.downloadDirectory || t('系统下载文件夹');
   return (
     <>
       <div className="browser-panel-rows">
         <SettingsRow
-          label="保存位置"
+          label={t('保存位置')}
           description={
             <span className="browser-path" title={directory}>
               {directory}
@@ -202,15 +203,15 @@ function Downloads({ view, act }: Props) {
               className="st-button"
               onClick={() => void act({ action: 'directory' })}
             >
-              更改
+              {t('更改设置')}
             </button>
           }
         />
         <SettingsRow
-          label="下载前询问位置"
+          label={t('下载前询问位置')}
           control={
             <Switch
-              label="下载前询问保存位置"
+              label={t('下载前询问保存位置')}
               checked={view.preferences.askSave}
               onChange={(askSave) => void act({ action: 'preferences', values: { askSave } })}
             />
@@ -226,11 +227,14 @@ function Downloads({ view, act }: Props) {
                   {download.name}
                 </span>
                 <small title={download.url}>
-                  {downloadStates[download.state] ?? download.state} · {new URL(download.url).host}
+                  {downloadStates[download.state]
+                    ? t(downloadStates[download.state]!)
+                    : download.state}{' '}
+                  · {new URL(download.url).host}
                 </small>
                 {download.state === 'progressing' && (
                   <progress
-                    aria-label={download.name + ' 下载进度'}
+                    aria-label={t('{name} 下载进度', { name: download.name })}
                     max={download.total > 0 ? download.total : undefined}
                     value={download.total > 0 ? download.received : undefined}
                   />
@@ -244,7 +248,7 @@ function Downloads({ view, act }: Props) {
                     void act({ action: 'locate', profile: view.profile, id: download.id })
                   }
                 >
-                  定位
+                  {t('定位')}
                 </button>
                 <button
                   type="button"
@@ -259,14 +263,14 @@ function Downloads({ view, act }: Props) {
                     })
                   }
                 >
-                  移除记录
+                  {t('移除记录')}
                 </button>
               </div>
             </li>
           ))}
         </ul>
       ) : (
-        <p className="browser-settings-note">暂无下载。</p>
+        <p className="browser-settings-note">{t('暂无下载。')}</p>
       )}
     </>
   );
@@ -292,12 +296,12 @@ function ClearBrowserData({ view, act }: Props) {
                 );
               }}
             />
-            {kinds[kind]}
+            {t(kinds[kind])}
           </label>
         ))}
       </div>
       {selected.includes('storage') && (
-        <p className="browser-settings-note">此身份的网站需重新登录。</p>
+        <p className="browser-settings-note">{t('此身份的网站需重新登录。')}</p>
       )}
       <div className="browser-controls">
         {confirm ? (
@@ -312,10 +316,10 @@ function ClearBrowserData({ view, act }: Props) {
                 }
               }}
             >
-              确认清除
+              {t('确认清除')}
             </button>
             <button type="button" onClick={() => setConfirm(false)}>
-              取消
+              {t('取消')}
             </button>
           </>
         ) : (
@@ -325,7 +329,7 @@ function ClearBrowserData({ view, act }: Props) {
             disabled={!selected.length}
             onClick={() => setConfirm(true)}
           >
-            清除所选
+            {t('清除所选')}
           </button>
         )}
       </div>
@@ -343,9 +347,9 @@ function BookmarkSettings({ view, act }: Props) {
     <>
       <label className="st-button browser-bookmark-import">
         <Icon name="download" size={15} />
-        导入 HTML
+        {t('导入 HTML')}
         <input
-          aria-label="导入 HTML 书签"
+          aria-label={t('导入 HTML 书签')}
           type="file"
           accept=".html,.htm"
           onChange={async (event) => {
@@ -355,9 +359,9 @@ function BookmarkSettings({ view, act }: Props) {
             setPreview([]);
             setError('');
             try {
-              if (file.size > 4 * 1024 * 1024) throw Error('书签文件超过 4 MiB');
+              if (file.size > 4 * 1024 * 1024) throw Error(t('书签文件超过 4 MiB'));
               const items = parseBookmarks(await file.text());
-              if (!items.length) throw Error('文件中没有可导入的书签');
+              if (!items.length) throw Error(t('文件中没有可导入的书签'));
               setPreview(items);
             } catch (cause) {
               setError(cause instanceof Error ? cause.message : String(cause));
@@ -374,7 +378,8 @@ function BookmarkSettings({ view, act }: Props) {
       {preview.length > 0 && (
         <div className="browser-import-preview">
           <p>
-            {preview.length} 条{duplicates > 0 ? ' · ' + duplicates + ' 条重复' : ''}
+            {t('{count} 条', { count: preview.length })}
+            {duplicates > 0 ? ' · ' + t('{count} 条重复', { count: duplicates }) : ''}
           </p>
           <ul className="browser-records browser-bookmark-preview">
             {preview.slice(0, 10).map((bookmark, index) => (
@@ -393,10 +398,10 @@ function BookmarkSettings({ view, act }: Props) {
                   setPreview([]);
               }}
             >
-              导入书签
+              {t('导入书签')}
             </button>
             <button type="button" onClick={() => setPreview([])}>
-              取消
+              {t('取消')}
             </button>
           </div>
         </div>
@@ -426,7 +431,7 @@ function BookmarkSettings({ view, act }: Props) {
                   })
                 }
               >
-                移除
+                {t('移除')}
               </button>
             </li>
           ))}
@@ -466,7 +471,7 @@ function ExtensionSettings({ view, act }: Props) {
                   })
                 }
               >
-                {item.enabled ? '停用' : item.installed ? '启用' : '安装'}
+                {item.enabled ? t('停用') : item.installed ? t('启用') : t('安装')}
               </button>
               {item.enabled && (
                 <button
@@ -483,7 +488,7 @@ function ExtensionSettings({ view, act }: Props) {
                       .catch((cause) => setError(String(cause)));
                   }}
                 >
-                  配置
+                  {t('配置')}
                 </button>
               )}
               {item.installed && (
@@ -499,7 +504,7 @@ function ExtensionSettings({ view, act }: Props) {
                     })
                   }
                 >
-                  移除
+                  {t('移除')}
                 </button>
               )}
             </div>
@@ -532,8 +537,8 @@ function SavedPasswords({ view, act }: Props) {
         {accountFields.map(({ key, label, type }) => (
           <input
             key={key}
-            aria-label={label}
-            placeholder={label}
+            aria-label={t(label)}
+            placeholder={t(label)}
             type={type}
             autoComplete="off"
             required
@@ -542,10 +547,10 @@ function SavedPasswords({ view, act }: Props) {
           />
         ))}
         <div className="browser-controls">
-          <button className="st-button">保存账号</button>
+          <button className="st-button">{t('保存账号')}</button>
           {account.id && (
             <button type="button" onClick={() => setAccount(emptyAccount)}>
-              取消
+              {t('取消')}
             </button>
           )}
         </div>
@@ -564,7 +569,7 @@ function SavedPasswords({ view, act }: Props) {
                   className="st-button"
                   onClick={() => setAccount({ ...entry, password: '' })}
                 >
-                  编辑
+                  {t('编辑')}
                 </button>
                 <button
                   type="button"
@@ -578,7 +583,7 @@ function SavedPasswords({ view, act }: Props) {
                     })
                   }
                 >
-                  删除
+                  {t('删除')}
                 </button>
               </div>
             </li>
@@ -609,8 +614,8 @@ function SavedContacts({ view, act }: Props) {
         {contactFields.map(({ key, label, inputMode }) => (
           <input
             key={key}
-            aria-label={label}
-            placeholder={label}
+            aria-label={t(label)}
+            placeholder={t(label)}
             inputMode={inputMode}
             required={key === 'name'}
             value={contact[key]}
@@ -618,10 +623,10 @@ function SavedContacts({ view, act }: Props) {
           />
         ))}
         <div className="browser-controls">
-          <button className="st-button">保存联系人</button>
+          <button className="st-button">{t('保存联系人')}</button>
           {contact.id && (
             <button type="button" onClick={() => setContact(emptyContact)}>
-              取消
+              {t('取消')}
             </button>
           )}
         </div>
@@ -636,7 +641,7 @@ function SavedContacts({ view, act }: Props) {
               </span>
               <div className="browser-controls">
                 <button type="button" className="st-button" onClick={() => setContact(entry)}>
-                  编辑
+                  {t('编辑')}
                 </button>
                 <button
                   type="button"
@@ -650,7 +655,7 @@ function SavedContacts({ view, act }: Props) {
                     })
                   }
                 >
-                  删除
+                  {t('删除')}
                 </button>
               </div>
             </li>
@@ -665,22 +670,22 @@ function AdvancedSettings({ view, act }: Props) {
   return (
     <div className="browser-panel-rows">
       <SettingsRow
-        label="批注截图"
+        label={t('批注截图')}
         control={
           <Select
-            label="批注截图"
-            options={annotationChoices}
+            label={t('批注截图')}
+            options={annotationChoices.map((item) => ({ ...item, label: t(item.label) }))}
             value={view.preferences.annotation}
             onChange={(annotation) => void act({ action: 'preferences', values: { annotation } })}
           />
         }
       />
       <SettingsRow
-        label="开发者诊断"
-        description="仅限获准页面。"
+        label={t('开发者诊断')}
+        description={t('仅限获准页面。')}
         control={
           <Switch
-            label="当前页开发者诊断"
+            label={t('当前页开发者诊断')}
             checked={view.preferences.developer}
             onChange={(developer) => void act({ action: 'preferences', values: { developer } })}
           />
@@ -692,39 +697,39 @@ function AdvancedSettings({ view, act }: Props) {
 
 export function BrowserLibrarySettings(props: Props) {
   const { view } = props;
-  const managedProfile = view.profiles.find(({ id }) => id === view.profile)?.name;
+  const managedProfile = view.profiles.find(({ id }) => id === view.profile);
   const title =
     view.preferences.profile === 'temporary' && managedProfile
-      ? '管理 · ' + managedProfile
-      : '管理';
+      ? t('管理 · {name}', { name: browserProfileLabel(managedProfile) })
+      : t('管理');
   return (
     <SettingsSection title={title}>
       <SettingsCard key={view.profile}>
-        <BrowserPanel title="网站权限">
+        <BrowserPanel title={t('网站权限')}>
           <BrowserSitePermissions {...props} />
         </BrowserPanel>
-        <BrowserPanel title="下载" count={view.downloads.length}>
+        <BrowserPanel title={t('下载')} count={view.downloads.length}>
           <Downloads {...props} />
         </BrowserPanel>
-        <BrowserPanel title="浏览历史" count={view.history.length}>
+        <BrowserPanel title={t('浏览历史')} count={view.history.length}>
           <BrowsingHistory {...props} />
         </BrowserPanel>
-        <BrowserPanel title="书签" count={view.bookmarks.length}>
+        <BrowserPanel title={t('书签')} count={view.bookmarks.length}>
           <BookmarkSettings {...props} />
         </BrowserPanel>
-        <BrowserPanel title="密码" count={view.passwords.length}>
+        <BrowserPanel title={t('密码')} count={view.passwords.length}>
           <SavedPasswords {...props} />
         </BrowserPanel>
-        <BrowserPanel title="联系人" count={view.contacts.length}>
+        <BrowserPanel title={t('联系人')} count={view.contacts.length}>
           <SavedContacts {...props} />
         </BrowserPanel>
-        <BrowserPanel title="内置扩展">
+        <BrowserPanel title={t('内置扩展')}>
           <ExtensionSettings {...props} />
         </BrowserPanel>
-        <BrowserPanel title="高级">
+        <BrowserPanel title={t('高级')}>
           <AdvancedSettings {...props} />
         </BrowserPanel>
-        <BrowserPanel title="清除浏览数据">
+        <BrowserPanel title={t('清除浏览数据')}>
           <ClearBrowserData {...props} />
         </BrowserPanel>
       </SettingsCard>

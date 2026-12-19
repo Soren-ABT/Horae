@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
 import { branchFixture, addBranchProject, proposal } from './helpers/backend-branches.js';
 import { Engine } from '../packages/kernel/src/engine.js';
+import * as contextCompiler from '../packages/kernel/src/user-context.js';
+import { AGENT_MD_GUIDANCE } from '../packages/kernel/src/root-instructions.js';
 import { Engine as BaselineEngine } from '../research/lifecycle-architecture-audit-20261110/context-requests-baseline/engine-oracle.js';
 import { canonicalJson } from '../packages/contracts/src/index.js';
 import { projectReadReceipt } from '../packages/kernel/src/project-read-protocol.js';
@@ -53,7 +56,7 @@ async function observe(Constructor: EngineConstructor, scenario: Scenario) {
   });
   const capture = (next: UserNextTurnResult | null, error: unknown = null) => ({
     error,
-    context: next?.execution
+    context: next?.execution?.contextArtifactHash
       ? JSON.parse(e.artifacts.read(next.execution.contextArtifactHash).toString('utf8'))
       : null,
     request: next?.execution
@@ -140,8 +143,62 @@ describe('request construction matches the frozen pre-migration Engine', () => {
     '%s preserves prompt/manifest/request bytes, hashes, budget and failure boundaries',
     async (scenario) => {
       const before = await observe(BaselineEngine, scenario);
+      // The captured engine predates AgentMD and delivery guidance. Exercise the
+      // legacy compiler inputs, then verify the modern instructions and tools separately.
+      const build = contextCompiler.buildUserContext;
+      const legacy = vi
+        .spyOn(contextCompiler, 'buildUserContext')
+        .mockImplementation(({ deliveryGuide: _guide, ...source }) => build(source));
+      try {
+        expect(await observe(Engine, scenario)).toEqual(before);
+      } finally {
+        legacy.mockRestore();
+      }
       const after = await observe(Engine, scenario);
-      expect(after).toEqual(before);
+      if (after.context && before.context) {
+        const packet = (prompt: string) =>
+          JSON.parse(prompt.split('BEGIN_TASK_PACKET\n')[1]!.split('\nEND_TASK_PACKET')[0]!);
+        const { agentMd, ...data } = packet(after.context.prompt);
+        expect(data).toEqual(packet(before.context.prompt));
+        expect(agentMd.layers).toHaveLength(1);
+        expect(
+          after.context.manifest.instructions.agentMd.loaded.map((part: { id: string }) => part.id),
+        ).toEqual(['core', 'mode-general']);
+        expect(after.context.prompt).toContain(AGENT_MD_GUIDANCE);
+        expect(after.context.manifest.promptHash).toBe(
+          createHash('sha256').update(after.context.prompt).digest('hex'),
+        );
+        expect(after.context.manifest.byteLength).toBe(Buffer.byteLength(after.context.prompt));
+        expect(after.execution!.contextArtifactHash).toBe(
+          createHash('sha256').update(canonicalJson(after.context)).digest('hex'),
+        );
+        expect(after.execution!.requestArtifactHash).toBe(
+          createHash('sha256').update(canonicalJson(after.request)).digest('hex'),
+        );
+        if (scenario === 'native-first') {
+          const currentNative = after.request.request.native.body;
+          const baselineNative = before.request.request.native.body;
+          const { agentMd: nativeAgentMd, ...nativeInput } = JSON.parse(
+            currentNative.input[0].content,
+          );
+          expect(nativeAgentMd).toEqual(agentMd);
+          expect(nativeInput).toEqual(JSON.parse(baselineNative.input[0].content));
+          expect(currentNative.instructions).toContain(AGENT_MD_GUIDANCE);
+          const controls = currentNative.tools.filter(
+            (tool: { name: string }) => tool.name === 'horae_request_workspace',
+          );
+          expect(controls).toHaveLength(1);
+          expect(controls[0].parameters.required).toEqual(['question']);
+          expect(currentNative.instructions).toContain('horae_request_workspace');
+          expect(
+            currentNative.tools.filter(
+              (tool: { name: string }) => tool.name !== 'horae_request_workspace',
+            ),
+          ).toEqual(baselineNative.tools ?? []);
+        }
+      } else {
+        expect(after).toEqual(before);
+      }
       if (scenario === 'required-result') {
         expect(JSON.stringify(after.context)).toContain('source-token: read-only project content');
         expect(after.consumed[0]!.consumedByTurn).toBe(after.turn!.id);

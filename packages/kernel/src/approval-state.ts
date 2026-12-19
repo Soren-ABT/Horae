@@ -28,6 +28,10 @@ import type { ClusterPlan, ClusterScope, ClusterTurn } from '../../contracts/src
 import { ArtifactStore, type Store } from '../../storage/src/index.js';
 
 const digest = (value: unknown) => createHash('sha256').update(canonicalJson(value)).digest('hex');
+export const approvalRequestId = (taskId: string, actionId: string) =>
+  'approval-' + digest({ taskId, actionId });
+export const approvalDenialCode = (request: ApprovalRequest | null) =>
+  request?.reason === 'APPROVAL_TIMEOUT' ? 'APPROVAL_TIMEOUT' : 'APPROVAL_DENIED';
 const now = () => new Date().toISOString();
 function fail(code: string, message: string): never {
   throw new HoraeError(code, message);
@@ -89,9 +93,6 @@ export class ApprovalAuthority {
       .recordsForTask<ApprovalRequest>('approval-request', taskId)
       .map((record) => ApprovalRequestSchema.parse(record))
       .sort((a, b) => a.sequence - b.sequence);
-  }
-  private identity(taskId: string, actionId: string) {
-    return 'approval-' + digest({ taskId, actionId });
   }
   private event(taskId: string, type: string, payload: unknown) {
     this.store.appendEvent({ taskId, type, payload });
@@ -331,7 +332,7 @@ export class ApprovalAuthority {
     const descriptor = ApprovalDescriptorSchema.parse(raw),
       policy = this.getPolicy(task.id),
       run = this.run(task.id, descriptor.runId),
-      id = this.identity(task.id, descriptor.actionId);
+      id = approvalRequestId(task.id, descriptor.actionId);
     const mustAsk = options.pending === true || policy.mode === 'ASK';
     if (!run) fail('APPROVAL_SOURCE_INVALID', 'Effect has no existing bounded run');
     const binding = this.binding(task, descriptor, policy, run.runtimeOwnerEpoch),
@@ -421,7 +422,7 @@ export class ApprovalAuthority {
     const run = this.run(task.id, descriptor.runId)!,
       binding = this.binding(task, descriptor, policy, run.runtimeOwnerEpoch);
     const request = verdict.request ?? {
-      id: this.identity(task.id, descriptor.actionId),
+      id: approvalRequestId(task.id, descriptor.actionId),
       taskId: task.id,
       sequence: (this.all(task.id).at(-1)?.sequence ?? 0) + 1,
       status: 'APPROVED' as const,
@@ -454,7 +455,7 @@ export class ApprovalAuthority {
   revalidateReleased(taskId: string, actionId: string): boolean {
     const raw = this.store.getRecord<ApprovalRequest>(
       'approval-request',
-      this.identity(taskId, actionId),
+      approvalRequestId(taskId, actionId),
     );
     if (!raw) return this.getPolicy(taskId).source === 'legacy-grants';
     const request = ApprovalRequestSchema.parse(raw);
@@ -481,7 +482,12 @@ export class ApprovalAuthority {
       fingerprint = digest(reviewId ? { input, reviewId } : input);
     if (request.decision && request.decision.fingerprint !== fingerprint)
       fail('APPROVAL_DECISION_CONFLICT', 'An approval decision is immutable');
-    if (request.decision && request.status === 'RELEASED') return { policy, request, resume: null };
+    // A denial remains a terminal receipt even if its scope is now blocked or
+    // a later turn changed the workspace. A replay must not rewrite it as stale.
+    if (request.decision && (request.status === 'RELEASED' || request.status === 'DENIED'))
+      return { policy, request, resume: null };
+    if (!reviewId && this.expire(request).reason === 'APPROVAL_TIMEOUT')
+      return { policy, request, resume: null };
     let sourceValid = true;
     try {
       this.validateSource(this.host.task(input.taskId), request.descriptor);
@@ -526,14 +532,20 @@ export class ApprovalAuthority {
           : null,
     };
   }
-  list(raw: unknown): UserApprovalView {
+  list(raw: unknown, onTimeout?: (request: ApprovalRequest) => void): UserApprovalView {
     const input = GetUserApprovalsInputSchema.parse(raw),
       policy = this.getPolicy(input.taskId),
       all = this.all(input.taskId).map((request) => {
-        if (!['PENDING', 'APPROVED'].includes(request.status)) return request;
-        // A pending request that outlived its wait budget settles here, so the
-        // page the user is already polling reflects it without any timer.
+        // A preview can discover the expiry before this poll. Reconcile the
+        // matching wait even if the expired entry is outside this history page.
         const settled = this.expire(request);
+        if (
+          onTimeout &&
+          settled.status === 'DENIED' &&
+          settled.reason === 'APPROVAL_TIMEOUT' &&
+          this.current(settled)
+        )
+          onTimeout(settled);
         if (settled.status !== 'PENDING') return settled;
         return this.current(settled)
           ? settled

@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { createResearchStateReader } from './research-read-driver.js';
 import { createResearchSourceReader } from './research-source-driver.js';
 import { taskReadIdentity } from './task-read-identity.js';
@@ -123,7 +124,7 @@ export function useResearchSourcePreview(
         task.knowledgeCollection?.id !== source.knowledge.collectionId ||
         task.knowledgeCollection.generationHash !== source.knowledge.generationHash
       )
-        throw new Error('来源已不属于当前资料授权，请重新核对。');
+        throw new Error(t('来源已不属于当前资料授权，请重新核对。'));
       const page =
         registered.mediaType === 'application/pdf'
           ? await window.horae.getKnowledgeDocumentTextPage({

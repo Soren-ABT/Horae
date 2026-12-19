@@ -1,3 +1,5 @@
+import { toolIcons } from './workspace-presentation.js';
+import { locale, t } from './i18n.js';
 import { useEffect } from 'react';
 import { type SideTab } from './features/chat/side-panel.js';
 import type { UserWorkspaceController } from './user-workspace.js';
@@ -12,6 +14,7 @@ export function useWorkspaceCommands({
   view,
   candidate,
 }: Ports): void {
+  const language = locale();
   useEffect(() => {
     if (!onCommandsChange) return;
     const panels = [
@@ -34,17 +37,19 @@ export function useWorkspaceCommands({
     onCommandsChange([
       ...panels.map((name) => ({
         id: 'task-panel-' + name,
-        label: panelNames[name],
-        keywords: ['当前任务', 'task'],
+        label: t(panelNames[name]),
+        icon: toolIcons[name],
+        keywords: ['当前任务', 'task', name, panelNames[name]],
         invoke: () => commandActions.current.openPanel(name),
       })),
       ...sidePanels.map((item) => ({
         id: 'side-panel-' + item.id,
-        label: panelNames[item.id],
-        keywords: item.keywords,
+        label: t(panelNames[item.id]),
+        icon: toolIcons[item.id],
+        keywords: [...item.keywords, 'sidebar', item.id, panelNames[item.id]],
         invoke: () => commandActions.current.openSide(item.id),
       })),
     ]);
     return () => onCommandsChange([]);
-  }, [onCommandsChange, view.task.id, !!candidate]);
+  }, [onCommandsChange, view.task.id, !!candidate, language, panelNames, commandActions]);
 }

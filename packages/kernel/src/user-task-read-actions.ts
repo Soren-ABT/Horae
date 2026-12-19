@@ -19,8 +19,6 @@ export interface UserReadActionGates {
   reasoningBlocked(): boolean;
   automaticReasoningPending(): boolean;
   inboxPending(): boolean;
-  collaborationComplete(): boolean;
-  collaborationAllowsReview(): boolean;
   workspaceState(): NonNullable<UserTaskView['workspace']>['state'] | undefined;
   knowledgeActive(): boolean;
 }
@@ -43,7 +41,14 @@ export function userReadActions(
   } = facts;
   const closed = ['ACCEPTED', 'CANCELLED'].includes(task.status);
   return {
-    configureCollaboration: canMigrate,
+    configureCluster:
+      !closed &&
+      !overBudget &&
+      !unknown &&
+      !pendingExecution &&
+      !pendingReserved &&
+      !pendingTools &&
+      (!run || (run.state !== 'ACTIVE' && run.state !== 'PAUSING')),
     migrate: canMigrate,
     append: task.status !== 'CANCELLED',
     start:
@@ -51,7 +56,6 @@ export function userReadActions(
       !gates.reasoningBlocked() &&
       !gates.automaticReasoningPending() &&
       !gates.inboxPending() &&
-      !gates.collaborationComplete() &&
       !unknown &&
       !bounded &&
       !pendingExecution &&
@@ -66,14 +70,7 @@ export function userReadActions(
       !overBudget &&
       (!bounded || pendingReserved || pendingTools) &&
       run?.state === 'PAUSED',
-    review:
-      !closed &&
-      !gates.inboxPending() &&
-      !unknown &&
-      !pendingExecution &&
-      !overBudget &&
-      facts.candidate &&
-      gates.collaborationAllowsReview(),
+    review: false,
     reconcile: pendingExecution || unknown || facts.recoveryRequired,
     bindProject: task.status !== 'CANCELLED',
     revokeProject: task.status !== 'CANCELLED' && facts.projectActive,

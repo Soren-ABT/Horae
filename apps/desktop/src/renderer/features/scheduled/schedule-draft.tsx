@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import type {
   ScheduledRecurrence,
   ScheduledTaskView,
@@ -7,6 +8,8 @@ import type {
   ModelEntrySummary,
 } from '../../../../../../packages/contracts/src/model-resources.js';
 import { systemTimeZone } from './scheduled-presentation.js';
+import { scheduledSearchProvider } from '../../../../../../packages/contracts/src/scheduled-task.js';
+import type { WebSearchProvider } from '../../../../../../packages/contracts/src/web-search.js';
 
 export const TIME_OPTIONS = Array.from({ length: 96 }, (_, index) => {
   const hour = String(Math.floor(index / 4)).padStart(2, '0');
@@ -58,6 +61,7 @@ export interface Draft {
   dayOfMonth: number;
   monthOfYear: number;
   runOnDevice: boolean;
+  webSearch: WebSearchProvider | 'off';
   notify: 'ALL' | 'IMPORTANT' | 'FAILED_ONLY';
   newChat: boolean;
   intensity: 'LOW' | 'MEDIUM' | 'HIGH';
@@ -86,6 +90,7 @@ export function emptyDraft(instruction = ''): Draft {
     dayOfMonth: 1,
     monthOfYear: 1,
     runOnDevice: true,
+    webSearch: 'public',
     notify: 'IMPORTANT',
     newChat: false,
     intensity: 'MEDIUM',
@@ -111,6 +116,7 @@ export function draftForTask(task?: ScheduledTaskView, preset?: SchedulePreset):
     timeZone: task.timeZone,
     maxRuns: task.maxRuns,
     runOnDevice: task.runOnDevice,
+    webSearch: scheduledSearchProvider(task.template.webSearch) ?? 'off',
     notify: task.notifyPolicy,
     newChat: task.newConversationPerRun,
     intensity: task.intensity,
@@ -156,7 +162,7 @@ export function recurrenceOf(draft: Draft): ScheduledRecurrence {
   if (!draft.repeats) {
     const at = new Date(draft.localStart);
     if (!Number.isFinite(at.getTime()) || localDateTime(at) !== draft.localStart)
-      throw new Error('请选择有效的本机日期和时间');
+      throw new Error(t('请选择有效的本机日期和时间'));
     return { kind: 'once', at: at.toISOString() };
   }
   if (draft.frequency === 'interval') return { kind: 'interval', everyMinutes: draft.everyMinutes };
@@ -232,7 +238,7 @@ export function scheduleModelOptions(catalog: ChoiceCatalog, pinnedId?: string |
     entry,
     label: entry.label?.trim() || entry.model || entry.id,
   }));
-  const duplicates = repeatedLabels(['默认模型', ...entries.map((item) => item.label)]);
+  const duplicates = repeatedLabels([t('默认模型'), ...entries.map((item) => item.label)]);
   const options = entries.map(({ entry, label }) => {
     if (!duplicates.has(label)) return { id: entry.id, label };
     const connection = connectionLabels.get(entry.apiConnectionId) ?? entry.apiConnectionId;
@@ -242,10 +248,10 @@ export function scheduleModelOptions(catalog: ChoiceCatalog, pinnedId?: string |
     return { id: entry.id, label: [label, ...qualifiers].join(' · ') };
   });
   if (pinnedId && !byId.has(pinnedId))
-    options.push({ id: pinnedId, label: '已保存的模型 · ' + pinnedId });
-  const remaining = repeatedLabels(['默认模型', ...options.map((item) => item.label)]);
+    options.push({ id: pinnedId, label: t('已保存的模型 · {id}', { id: pinnedId }) });
+  const remaining = repeatedLabels([t('默认模型'), ...options.map((item) => item.label)]);
   const used = new Set([
-    '默认模型',
+    t('默认模型'),
     ...options.filter((item) => !remaining.has(item.label)).map((item) => item.label),
   ]);
   for (const item of options) {

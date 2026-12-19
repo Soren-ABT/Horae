@@ -1,9 +1,13 @@
+import { t } from './i18n.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   BrowserWorkspaceInput,
   BrowserWorkspaceView,
 } from '../../../../packages/contracts/src/browser-workspace.js';
 import { toast } from './ui/toast.js';
+export function browserProfileLabel({ id, name }: { id: string; name: string }) {
+  return id === 'work' && name === '默认工作身份' ? t('默认工作身份') : name;
+}
 export function useBrowserWorkspace(profile?: string) {
   const [view, setView] = useState<BrowserWorkspaceView | null>(null),
     [error, setError] = useState('');

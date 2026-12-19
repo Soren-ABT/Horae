@@ -4,7 +4,7 @@
 :root {
   color-scheme: light;
 
-  --canvas: #f3f3f2;
+  --canvas: #f8f8f8;
   --surface: #ffffff;
   --surface-soft: #f6f6f5;
   --surface-sunken: #efefee;
@@ -15,7 +15,7 @@
   --workspace-paper: #ffffff;
   --user-bubble: #e7f2ff;
   --font-reading: var(--font-sans);
-  --chat-reading-width: 810px;
+  --chat-reading-width: 840px;
 
   --line: #ededeb;
   --line-strong: #dededb;
@@ -43,6 +43,10 @@
   --radius-sm: 6px;
   --radius-md: 8px;
   --radius-lg: 12px;
+  --radius-sheet: 18px;
+  --radius-composer: 25px;
+  --curve-control: superellipse(1.45);
+  --curve-sheet: superellipse(1.65);
   --radius-pill: 999px;
 
   --space-1: 4px;
@@ -53,6 +57,8 @@
   --space-6: 24px;
   --space-7: 32px;
   --space-8: 40px;
+  --page-inset: clamp(20px, 4.5cqw, 64px);
+  --page-title-size: calc(var(--text-xl) + 4px);
 
   /*
    * Latin from the platform UI face; CJK named explicitly so the fallback is the
@@ -66,8 +72,14 @@
   --font-sans: var(--font-system);
   --font-reading-default: var(--font-system);
   --font-source-han: 'Horae Source Han Sans SC', 'Microsoft YaHei UI', 'PingFang SC', sans-serif;
+  --font-claude-sans:
+    'Anthropic Sans Text', 'Anthropic Sans', Poppins, Arial, var(--font-source-han);
+  --font-claude-serif:
+    'Anthropic Serif Text', 'Anthropic Serif', Lora, Georgia, 'Noto Serif SC', 'Noto Serif CJK SC',
+    'Source Han Serif SC', 'Songti SC', SimSun, serif;
   --font-mono:
-    ui-monospace, 'SFMono-Regular', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+    ui-monospace, 'SFMono-Regular', 'SF Mono', Menlo, Consolas, 'Liberation Mono',
+    'Microsoft YaHei UI', 'PingFang SC', 'Noto Sans CJK SC', monospace;
 
   --text-xs: 12px;
   --text-sm: 13px;
@@ -75,6 +87,11 @@
   --text-lg: 16px;
   --text-xl: 20px;
   --text-2xl: 26px;
+  --chat-font: var(--font-sans);
+  --chat-text-size: var(--app-content-size, 16px);
+  --chat-detail-size: min(var(--chat-text-size), max(14px, calc(var(--chat-text-size) - 1px)));
+  --chat-code-size: var(--app-code-size, var(--chat-detail-size));
+  --chat-leading: 1.72;
 
   --leading-tight: 1.25;
   --leading-base: 1.55;

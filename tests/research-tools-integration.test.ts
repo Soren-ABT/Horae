@@ -120,7 +120,7 @@ function packet(init?: RequestInit): Record<string, unknown> {
     body.input.split('\nBEGIN_TASK_PACKET\n')[1]!.split('\nEND_TASK_PACKET\n')[0]!,
   ) as Record<string, unknown>;
 }
-async function setup(budgetMicroUsd = 1000) {
+async function setup(budgetMicroUsd = 1000, grouped = false) {
   const dir = mkdtempSync(join(tmpdir(), 'horae-research-tools-')),
     client = await KernelClient.open(dir);
   fixtures.push({ dir, client });
@@ -139,14 +139,25 @@ async function setup(budgetMicroUsd = 1000) {
   });
   // Trusted immutable project capture fixture. All subsequent source reads and
   // receipts use the real actor/project executor; no tool receipt is invented.
-  const text = canonicalJson({
-    version: 1,
-    kind: 'paired-observations',
-    rows: [
-      { id: 'a', baseline: 3, candidate: 2 },
-      { id: 'b', baseline: 5, candidate: 2 },
-    ],
-  });
+  const text = canonicalJson(
+    grouped
+      ? {
+          version: 1,
+          kind: 'grouped-accuracy',
+          rows: [
+            { id: 'minus-2', n: 100, baselineCorrect: 60, candidateCorrect: 70 },
+            { id: 'plus-6', n: 900, baselineCorrect: 846, candidateCorrect: 810 },
+          ],
+        }
+      : {
+          version: 1,
+          kind: 'paired-observations',
+          rows: [
+            { id: 'a', baseline: 3, candidate: 2 },
+            { id: 'b', baseline: 5, candidate: 2 },
+          ],
+        },
+  );
   const data = await client.putArtifact(text),
     createdAt = new Date().toISOString();
   const manifest = await client.putArtifact(
@@ -192,7 +203,7 @@ async function setup(budgetMicroUsd = 1000) {
     expectedRevision: (await get()).view.task.revision,
     reason: 'User explicitly opts into provenance review.',
   });
-  return { dir, client, taskId, get, research, data, manifest };
+  return { dir, client, taskId, get, research, data, manifest, grouped };
 }
 type Env = Awaited<ReturnType<typeof setup>>;
 async function start(e: Env, maxSteps = 16) {
@@ -300,13 +311,33 @@ async function pipeline(e: Env, badSource = false) {
       reply(proposal('tool', `Step ${count}: ${name}`, { tool: { name, arguments: args } }));
     if (count === 1)
       return tool('project.read', { path: 'observations.json', offsetBytes: 0, maxBytes: 16384 });
-    if (count === 2)
+    if (count === 2) {
+      const proposal = draft(e, badSource, p);
+      if (e.grouped) {
+        proposal.title = 'Two aggregation protocols';
+        proposal.claims[0]!.text = 'Candidate scores higher under equal weighting.';
+        proposal.claims[0]!.comparison = {
+          baseline: { split: 'dev' },
+          candidate: { split: 'dev' },
+          direction: 'HIGHER',
+        };
+        proposal.claims[0]!.qualifiedConclusion =
+          'Higher only when weighting the two groups equally.';
+        proposal.analyses[0] = {
+          id: 'metrics',
+          kind: 'grouped-accuracy-v1',
+          dataSourceId: 'data',
+          protocol: { metric: 'EQUAL_GROUP_ACCURACY', missing: 'REJECT' },
+          reported: { n: 2, baselineMean: 77, candidateMean: 80, meanDifference: 3 },
+        };
+      }
       return tool('research.propose', {
         expectedPolicyRevision: 1,
         dossierId: 'dossier',
         expectedDossierRevision: 0,
-        draft: draft(e, badSource, p),
+        draft: proposal,
       });
+    }
     if (count === 3)
       return tool('research.patch', {
         expectedPolicyRevision: 1,
@@ -320,7 +351,9 @@ async function pipeline(e: Env, badSource = false) {
         expectedPolicyRevision: 1,
         dossier: dossierRef(await e.research()),
       });
-    if (count === 6)
+    if (count === 6 && e.grouped)
+      return tool('research.read', { section: 'assessments', offset: 0, limit: 8 });
+    if (count === (e.grouped ? 7 : 6))
       return reply(
         proposal(
           'candidate',
@@ -350,6 +383,46 @@ function ack(view: UserResearchView) {
 }
 
 describe('research through actor-issued tools and real offline SDK calls', () => {
+  it('returns both accuracy protocols and the scope of a comparison through actual research tools', async () => {
+    const e = await setup(1000, true);
+    const { fetch, packets } = await pipeline(e);
+    expect(fetch).toHaveBeenCalledTimes(7);
+    const view = await e.research();
+    expect(view.check?.deliveryEligible).toBe(true);
+    expect(
+      view.check?.items.find((i) => i.targetKind === 'ANALYSIS')?.recomputed?.grouped,
+    ).toMatchObject({
+      directionChanges: true,
+      samples: 1000,
+      pooled: { meanDifference: expect.closeTo(-2.6, 10) },
+    });
+    const last = packets.at(-1)!.projectToolObservations as Array<{
+      name: string;
+      content: string;
+    }>;
+    const payloads = last
+      .filter((o) => o.name.startsWith('research.'))
+      .map((o) => ResearchToolResultSchema.parse(JSON.parse(o.content)).payload);
+    expect(payloads.find((p) => p.kind === 'check')).toMatchObject({
+      claimReview: { checked: true, limited: 1, pendingIds: ['sample'] },
+    });
+    expect(
+      payloads.find((p) => p.kind === 'page' && p.page.section === 'assessments'),
+    ).toMatchObject({
+      page: {
+        items: [
+          {
+            claimId: 'sample',
+            status: 'LIMITED',
+            semanticEntailment: 'NOT_CHECKED',
+            dossierSubmittedBy: 'ROOT_MODEL',
+            program: { direction: 'MATCH', aggregationReversal: true },
+            qualifiedConclusion: 'Higher only when weighting the two groups equally.',
+          },
+        ],
+      },
+    });
+  });
   it('reads real source receipts, incrementally proposes/checks, and delivers the result without a human review gate', async () => {
     const e = await setup(),
       { fetch, packets, runId } = await pipeline(e),
@@ -438,7 +511,7 @@ describe('research through actor-issued tools and real offline SDK calls', () =>
         decision: 'APPROVE',
         researchAcknowledgment: ack(research),
       }),
-    ).rejects.toMatchObject({ code: 'STALE_INPUT' });
+    ).rejects.toThrow('UNKNOWN_REQUEST');
     expect((await e.get()).view.task.status).toBe('READY');
     expect((await e.get()).reviews).toEqual([]);
     expect(fetch).toHaveBeenCalledTimes(6);
@@ -471,7 +544,7 @@ describe('research through actor-issued tools and real offline SDK calls', () =>
         decision: 'APPROVE',
         researchAcknowledgment: ack(research),
       }),
-    ).rejects.toMatchObject({ code: 'STALE_INPUT' });
+    ).rejects.toThrow('UNKNOWN_REQUEST');
     const final = await e.get();
     expect(final.view.task.status).toBe('READY');
     expect(final.run).toMatchObject({ state: 'STOPPED', reason: 'DELIVERED' });
@@ -541,7 +614,7 @@ describe('research through actor-issued tools and real offline SDK calls', () =>
         decision: 'APPROVE',
         researchAcknowledgment: ack(proposed),
       }),
-    ).rejects.toMatchObject({ code: 'STALE_INPUT' });
+    ).rejects.toThrow('UNKNOWN_REQUEST');
     expect((await e.get()).reviews).toHaveLength(0);
     expect((await e.get()).state.candidate).toBeNull();
     const corrected = structuredClone(proposed.draft!);

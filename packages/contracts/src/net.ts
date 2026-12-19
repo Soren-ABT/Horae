@@ -24,6 +24,7 @@ export const NetDomainSchema = z
 export const NetGrantSchema = z.strictObject({
   taskId: z.string().min(1).max(128),
   domains: z.array(NetDomainSchema).max(NET_LIMITS.domains),
+  searchHost: NetDomainSchema.optional(),
   authorizationVersion: z.number().int().min(1),
   state: z.enum(['ACTIVE', 'REVOKED']),
   policyVersion: z.literal('network-v1'),

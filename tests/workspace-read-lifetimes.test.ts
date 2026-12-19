@@ -2,13 +2,43 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 type Effect = { deps: readonly unknown[] | undefined; cleanup?: (() => void) | undefined };
 const hooks = vi.hoisted(() => ({
+  state: [] as unknown[],
+  stateIndex: 0,
   refs: [] as Array<{ current: unknown }>,
+  memos: [] as Array<{ value: unknown; deps: readonly unknown[] }>,
   effects: [] as Effect[],
   queued: [] as Array<() => void>,
   refIndex: 0,
+  memoIndex: 0,
   effectIndex: 0,
 }));
 vi.mock('react', () => ({
+  useState(initial: unknown) {
+    const index = hooks.stateIndex++;
+    if (index >= hooks.state.length) hooks.state[index] = initial;
+    return [
+      hooks.state[index],
+      (next: unknown) => {
+        hooks.state[index] = next;
+      },
+    ];
+  },
+  useCallback(callback: unknown) {
+    return callback;
+  },
+  useMemo(make: () => unknown, deps: readonly unknown[]) {
+    const index = hooks.memoIndex++;
+    const previous = hooks.memos[index];
+    if (
+      previous &&
+      previous.deps.length === deps.length &&
+      deps.every((value, n) => Object.is(value, previous.deps[n]))
+    )
+      return previous.value;
+    const value = make();
+    hooks.memos[index] = { value, deps };
+    return value;
+  },
   useRef(value: unknown) {
     const index = hooks.refIndex++;
     return (hooks.refs[index] ??= { current: value });
@@ -38,15 +68,22 @@ import { useWorkspaceHistoryRead } from '../apps/desktop/src/renderer/workspace-
 import { useWorkspacePermissionRead } from '../apps/desktop/src/renderer/workspace-permission-read.js';
 import { useWorkspaceSubmissionReads } from '../apps/desktop/src/renderer/workspace-submission-reads.js';
 import { useSelectedTaskReads } from '../apps/desktop/src/renderer/selected-task-reads.js';
+import {
+  useMessagePage,
+  type MessagePageCursor,
+} from '../apps/desktop/src/renderer/message-page-controller.js';
 
-function render(run: () => void) {
-  hooks.refIndex = hooks.effectIndex = 0;
-  run();
+function render<T>(run: () => T) {
+  hooks.stateIndex = hooks.refIndex = hooks.memoIndex = hooks.effectIndex = 0;
+  const result = run();
   for (const commit of hooks.queued.splice(0)) commit();
+  return result;
 }
 function unmount() {
   for (const effect of hooks.effects.splice(0)) effect.cleanup?.();
   hooks.refs.length = 0;
+  hooks.state.length = 0;
+  hooks.memos.length = 0;
 }
 afterEach(async () => {
   unmount();
@@ -64,6 +101,7 @@ function readFixture(resource: Resource) {
     view: {
       task: {
         id: 'task-a',
+        mode: resource === 'research' ? 'research' : 'general',
         revision: 1,
         inputVersion: 1,
         contractVersion: 1,
@@ -88,6 +126,7 @@ function readFixture(resource: Resource) {
     setRunEvents: published,
     setRunEventsError: vi.fn(),
     setPermission: published,
+    isPending: (_label: string) => false,
     pendingSubmission:
       resource === 'receipt' ? { taskId: 'task-a', submissionId: 'submission-a' } : null,
     submissionReceipt: null,
@@ -98,6 +137,8 @@ function readFixture(resource: Resource) {
     setInbox: resource === 'receipt' ? vi.fn() : published,
     setInboxError: vi.fn(),
     selected: 'task-a',
+    resources: null,
+    connections: [],
     latestView: { current: task.view },
     shutdown: { current: false },
     selectedReader: { current: null },
@@ -139,8 +180,8 @@ function readFixture(resource: Resource) {
               ...(await slow()),
               afterSequence: input.afterSequence,
             })
-          : async () => ({}),
-      getUserTask: slow,
+          : async () => ({ items: [] }),
+      getUserTask: vi.fn(slow),
       getTaskModelResources: async () => null,
       getUserCluster: async () => null,
       submitUserMessage,
@@ -166,6 +207,74 @@ function readFixture(resource: Resource) {
 }
 
 describe('production workspace hook read lifetimes', () => {
+  it('reads the public tail together with the selected run', async () => {
+    vi.useFakeTimers();
+    const fixture = readFixture('selected-task');
+    fixture.update();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(window.horae.getUserTask).toHaveBeenCalledWith({
+      taskId: 'task-a',
+      latest: true,
+      limit: 20,
+    });
+  });
+
+  it('commits a terminal message with its run and preserves explicit historical pages', async () => {
+    vi.useFakeTimers();
+    type Snapshot = Parameters<typeof useMessagePage>[0];
+    const snapshot = (revision: number, latest: boolean, state: string, kind: string) =>
+      ({
+        view: { task: { id: 'task-a', revision } },
+        messages: [{ role: 'assistant', kind }],
+        messagePage: { latest },
+        run: { id: 'run-a', state },
+      }) as unknown as Snapshot;
+    const active = snapshot(1, true, 'ACTIVE', 'progress');
+    const rejected = snapshot(2, true, 'STOPPED', 'invalid');
+    const older = snapshot(2, false, 'STOPPED', 'answer');
+    const next = snapshot(3, true, 'ACTIVE', 'progress');
+    const getUserTask = vi.fn(async () => older);
+    vi.stubGlobal('window', { horae: { getUserTask } });
+    const page = (task: Snapshot, cursor: MessagePageCursor) =>
+      render(() => useMessagePage(task, cursor, null)).page;
+    expect(page(active, 'latest')).toBe(active);
+    expect(page(rejected, 'latest')).toBe(rejected);
+    expect(getUserTask).not.toHaveBeenCalled();
+    const previous = { beforeSequence: 21 };
+    expect(page(rejected, previous)).toBe(rejected);
+    expect(getUserTask).toHaveBeenCalledWith({ taskId: 'task-a', beforeSequence: 21, limit: 20 });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(page(rejected, previous)).toBe(older);
+    expect(page(next, previous)).toBe(older);
+    expect(page(next, 'latest')).toBe(next);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(page(next, 'latest')).toBe(next);
+    expect(getUserTask).toHaveBeenCalledTimes(2);
+  });
+
+  it('avoids ordinary research reads and discards late responses after changing mode', async () => {
+    vi.useFakeTimers();
+    const f = readFixture('research');
+    f.task.view.task.mode = 'general';
+    f.update();
+    await vi.advanceTimersByTimeAsync(25);
+    expect(f.counts().started).toBe(0);
+    f.task.view.task.mode = 'research';
+    f.update();
+    await vi.advanceTimersByTimeAsync(25);
+    expect(f.counts().started).toBe(1);
+    f.task.view.task.mode = 'coding';
+    f.update();
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(f.counts().started).toBe(1);
+    expect(f.values()).toHaveLength(0);
+    expect(f.ports.setResearchLoading).toHaveBeenLastCalledWith(false);
+    Object.assign(f.task, { priorResearchPolicy: true });
+    f.update();
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(f.values()).toHaveLength(1);
+  });
+
   it('publishes an eight-second research read under three-second ordinary task revisions', async () => {
     vi.useFakeTimers();
     let started = 0,
@@ -175,6 +284,7 @@ describe('production workspace hook read lifetimes', () => {
       view: {
         task: {
           id: 'task-a',
+          mode: 'research',
           revision: 1,
           inputVersion: 1,
           contractVersion: 1,
@@ -288,6 +398,24 @@ describe('production workspace hook read lifetimes', () => {
     expect(f.values()).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(4_000);
     expect(f.values()).toHaveLength(1);
+  });
+
+  it('refreshes a remounted receipt once when submit settles without a new task revision', async () => {
+    vi.useFakeTimers();
+    const f = readFixture('receipt');
+    f.ports.isPending = (label) => label === 'submit-user';
+    f.update();
+    await vi.advanceTimersByTimeAsync(4_000);
+    f.ports.isPending = () => false;
+    f.update();
+    await vi.advanceTimersByTimeAsync(12_000);
+    // A fresh callback with the same pending state must not trigger another read.
+    f.ports.isPending = () => false;
+    f.update();
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(f.counts()).toEqual({ started: 2, active: 0, maximum: 1 });
+    expect(f.values()).toHaveLength(2);
+    expect(f.submitUserMessage).not.toHaveBeenCalled();
   });
 
   it.each<Resource>(['receipt', 'inbox'])(

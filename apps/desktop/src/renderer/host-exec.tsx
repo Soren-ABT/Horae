@@ -1,9 +1,11 @@
+import { t } from './i18n.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { UserTaskView } from '../../../../packages/contracts/src/user-task.js';
 import type { UserHostExecView } from '../../../../packages/contracts/src/host-exec-grant.js';
 import { parseHostCommand } from '../../../../packages/contracts/src/host-command.js';
 import type {
   BackgroundJobRecord,
+  BackgroundJobTail,
   UserBackgroundJobsView,
 } from '../../../../packages/contracts/src/background-job.js';
 import { Button } from './design/primitives.js';
@@ -30,15 +32,15 @@ const JOB_STATUS_LABEL: Record<string, string> = {
 
 /** A job with no settlement has no end and no verdict; say so instead of guessing. */
 function jobDetail(job: BackgroundJobRecord): string {
-  if (job.status === 'COMPLETED') return '退出码 ' + String(job.exitCode ?? 0);
+  if (job.status === 'COMPLETED') return t('退出码 ') + String(job.exitCode ?? 0);
   if (job.status === 'FAILED')
-    return job.reason ? '失败 · ' + job.reason : '退出码 ' + String(job.exitCode ?? '—');
-  if (job.status === 'KILLED') return job.stopCause ? '已停止 · ' + job.stopCause : '已停止';
+    return job.reason ? t('失败 · ') + job.reason : t('退出码 ') + String(job.exitCode ?? '—');
+  if (job.status === 'KILLED') return job.stopCause ? t('已停止 · ') + job.stopCause : t('已停止');
   if (job.status === 'UNKNOWN')
     return job.adopted
-      ? '内核重启后接管；进程结束未被观测到，未写结束时间'
-      : '没有结算记录；进程结束时未被观测到，未写结束时间';
-  return job.launchedAt ? '进程 ' + String(job.pid ?? '') : '等待进程';
+      ? t('内核重启后接管；进程结束未被观测到，未写结束时间')
+      : t('没有结算记录；进程结束时未被观测到，未写结束时间');
+  return job.launchedAt ? t('进程 ') + String(job.pid ?? '') : t('等待进程');
 }
 
 const commandErrors = {
@@ -51,7 +53,7 @@ const commandErrors = {
 function commandArgv(input: string, showError: (message: string) => void): string[] | null {
   const parsed = parseHostCommand(input);
   if (!parsed.ok) {
-    showError(commandErrors[parsed.reason]);
+    showError(t(commandErrors[parsed.reason]));
     return null;
   }
   return [parsed.command.executable, ...parsed.command.args];
@@ -63,20 +65,51 @@ interface JobOutput {
   offset: number;
   total: number;
   more: boolean;
+  integrity: BackgroundJobTail['integrity'];
+}
+
+export function appendJobPage(
+  current: JobOutput | null,
+  page: BackgroundJobTail,
+  append: boolean,
+): JobOutput | null {
+  if (append && current?.jobId !== page.jobId) return current;
+  if (page.integrity === 'MISSING_LOG')
+    return {
+      jobId: page.jobId,
+      text: '',
+      offset: 0,
+      total: 0,
+      more: false,
+      integrity: page.integrity,
+    };
+  if (append && current?.offset !== page.offsetBytes) return current;
+  return {
+    jobId: page.jobId,
+    text: (append && current ? current.text : '') + page.content,
+    offset: page.nextOffsetBytes ?? page.totalBytes,
+    total: page.totalBytes,
+    more: page.nextOffsetBytes !== null,
+    integrity: page.integrity,
+  };
 }
 
 function BackgroundJobOutput({ tail, loadMore }: { tail: JobOutput; loadMore: () => void }) {
   return (
     <div className="host-exec-output-wrap">
       <p className="form-note">
-        {tail.jobId} 的输出（已读 {tail.offset} / {tail.total} 字节）
+        {t('{id} 的输出（已读 {read} / {total} 字节）', {
+          id: tail.jobId,
+          read: tail.offset,
+          total: tail.total,
+        })}
       </p>
-      <pre className="host-exec-output">{tail.text || '（暂无输出）'}</pre>
-      {tail.more && (
-        <Button size="sm" onClick={loadMore}>
-          继续读取
-        </Button>
-      )}
+      <pre className="host-exec-output">
+        {tail.integrity === 'MISSING_LOG' ? t('日志文件缺失') : tail.text || t('（暂无输出）')}
+      </pre>
+      <Button size="sm" onClick={loadMore}>
+        {tail.more ? t('继续读取') : t('刷新输出')}
+      </Button>
     </div>
   );
 }
@@ -101,6 +134,8 @@ export function HostExecution({
   const [tail, setTail] = useState<JobOutput | null>(null);
   const generation = useRef(0);
   const jobGeneration = useRef(0);
+  const outputGeneration = useRef(0);
+  const tailGeneration = useRef(0);
 
   const load = useCallback(async () => {
     const request = ++generation.current;
@@ -179,11 +214,15 @@ export function HostExecution({
   };
 
   const showOutput = async (recordId: string) => {
+    const request = ++outputGeneration.current;
+    setOutput(null);
     try {
       const result = await window.horae.hostExecOutput({ taskId, recordId });
-      setOutput({ recordId, text: result.text, live: result.live });
+      if (request === outputGeneration.current)
+        setOutput({ recordId, text: result.text, live: result.live });
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
+      if (request === outputGeneration.current)
+        setError(failure instanceof Error ? failure.message : String(failure));
     }
   };
 
@@ -250,17 +289,15 @@ export function HostExecution({
   };
 
   const readTail = async (jobId: string, offsetBytes: number, append: boolean) => {
+    const request = ++tailGeneration.current;
+    if (!append) setTail(null);
     try {
       const page = await window.horae.jobTail({ taskId, jobId, offsetBytes, maxBytes: 16_384 });
-      setTail((current) => ({
-        jobId,
-        text: append && current?.jobId === jobId ? current.text + page.content : page.content,
-        offset: page.nextOffsetBytes ?? page.totalBytes,
-        total: page.totalBytes,
-        more: page.nextOffsetBytes !== null,
-      }));
+      if (request !== tailGeneration.current || page.jobId !== jobId) return;
+      setTail((current) => appendJobPage(current, page, append));
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
+      if (request === tailGeneration.current)
+        setError(failure instanceof Error ? failure.message : String(failure));
     }
   };
 
@@ -269,38 +306,31 @@ export function HostExecution({
 
   return (
     <details className="panel-section" open={initiallyOpen}>
-      <summary>宿主执行 {enabled ? '· 已授权' : '· 未启用'}</summary>
+      <summary>
+        {t('宿主执行')} {enabled ? t('· 已授权') : t('· 未启用')}
+      </summary>
       {error && <p role="alert">{error}</p>}
-      <p className="form-note">
-        授权一个目录后，可在其中运行允许列表内的命令（git、node、rg、python）。命令不经 shell
-        解释，管道与重定向不可用。
-      </p>
-      {grant ? (
-        <p className="form-note">
-          当前目录：<code>{grant.rootPath}</code>
-          {grant.state === 'REVOKED' ? '（已撤销）' : ''}
-        </p>
-      ) : null}
+      <HostAccessNote grant={grant} />
       <div className="row-actions">
         {enabled ? (
           <Button onClick={revoke} busy={busy === 'revoke'} disabled={!!busy}>
-            撤销授权
+            {t('撤销授权')}
           </Button>
         ) : (
           <Button variant="primary" onClick={enable} busy={busy === 'enable'} disabled={!!busy}>
-            选择目录并授权
+            {t('选择目录并授权')}
           </Button>
         )}
         <Button onClick={() => void load()} disabled={!!busy}>
-          刷新
+          {t('刷新')}
         </Button>
       </div>
       {enabled ? (
         <div className="host-exec-run">
           <label>
-            命令
+            {t('命令')}
             <input
-              aria-label="宿主命令"
+              aria-label={t('宿主命令')}
               value={command}
               maxLength={4_096}
               onChange={(event) => setCommand(event.target.value)}
@@ -310,10 +340,10 @@ export function HostExecution({
             />
           </label>
           <Button onClick={run} busy={busy === 'run'} disabled={!!busy}>
-            运行
+            {t('运行')}
           </Button>
           <Button onClick={runBackground} busy={busy === 'background'} disabled={!!busy}>
-            后台运行
+            {t('后台运行')}
           </Button>
         </div>
       ) : null}
@@ -322,12 +352,14 @@ export function HostExecution({
           {state.records.map((record) => (
             <li key={record.id}>
               <code>{record.argv.join(' ')}</code>
-              <span>{STATUS_LABEL[record.status] ?? record.status}</span>
-              {record.exitCode !== null ? <span>退出码 {record.exitCode}</span> : null}
-              {record.truncated ? <span>输出已截断</span> : null}
+              <span>{t(STATUS_LABEL[record.status] ?? String(record.status))}</span>
+              {record.exitCode !== null ? (
+                <span>{t('退出码 {code}', { code: record.exitCode })}</span>
+              ) : null}
+              {record.truncated ? <span>{t('输出已截断')}</span> : null}
               {record.reason ? <span>{record.reason}</span> : null}
               <Button size="sm" onClick={() => void showOutput(record.id)} disabled={!!busy}>
-                输出
+                {t('输出')}
               </Button>
               {record.status === 'RUNNING' || record.status === 'ADMITTED' ? (
                 <Button
@@ -336,34 +368,35 @@ export function HostExecution({
                   busy={busy === record.id}
                   disabled={!!busy}
                 >
-                  停止
+                  {t('停止')}
                 </Button>
               ) : null}
             </li>
           ))}
         </ul>
       ) : (
-        <p className="inline-empty">还没有宿主执行记录。</p>
+        <p className="inline-empty">{t('还没有宿主执行记录。')}</p>
       )}
       {output ? (
         <div className="host-exec-output-wrap">
           <p className="form-note">
-            {output.recordId} 的输出{output.live ? '（实时，未结束）' : '（已结束）'}
+            {t('{id} 的输出', { id: output.recordId })}
+            {output.live ? t('（实时，未结束）') : t('（已结束）')}
           </p>
-          <pre className="host-exec-output">{output.text || '（暂无输出）'}</pre>
+          <pre className="host-exec-output">{output.text || t('（暂无输出）')}</pre>
         </div>
       ) : null}
-      <section className="host-exec-jobs" aria-label="后台作业">
-        <h3 className="form-note">后台作业</h3>
+      <section className="host-exec-jobs" aria-label={t('后台作业')}>
+        <h3 className="form-note">{t('后台作业')}</h3>
         {jobs?.jobs.length ? (
           <ul className="host-exec-records">
             {jobs.jobs.map((job) => (
               <li key={job.id}>
                 <code>{job.argv.join(' ')}</code>
-                <span>{JOB_STATUS_LABEL[job.status] ?? job.status}</span>
+                <span>{t(JOB_STATUS_LABEL[job.status] ?? String(job.status))}</span>
                 <span>{jobDetail(job)}</span>
                 <Button size="sm" onClick={() => void readTail(job.id, 0, false)} disabled={!!busy}>
-                  输出
+                  {t('输出')}
                 </Button>
                 {job.status === 'RUNNING' || job.status === 'STOPPING' ? (
                   <Button
@@ -372,14 +405,14 @@ export function HostExecution({
                     busy={busy === job.id}
                     disabled={!!busy}
                   >
-                    停止
+                    {t('停止')}
                   </Button>
                 ) : null}
               </li>
             ))}
           </ul>
         ) : (
-          <p className="inline-empty">还没有后台作业。后台作业在任务结束时继续运行。</p>
+          <p className="inline-empty">{t('还没有后台作业。后台作业在任务结束时继续运行。')}</p>
         )}
         {tail && (
           <BackgroundJobOutput
@@ -389,5 +422,24 @@ export function HostExecution({
         )}
       </section>
     </details>
+  );
+}
+
+function HostAccessNote({ grant }: { grant: UserHostExecView['grant'] | null }) {
+  return (
+    <>
+      <p className="form-note">
+        {t(
+          '授权一个目录后，可在其中运行允许列表内的命令（git、node、rg、python）。命令不经 shell 解释，管道与重定向不可用。',
+        )}
+      </p>
+      {grant ? (
+        <p className="form-note">
+          {t('当前目录：')}
+          <code>{grant.rootPath}</code>
+          {grant.state === 'REVOKED' ? t('（已撤销）') : ''}
+        </p>
+      ) : null}
+    </>
   );
 }

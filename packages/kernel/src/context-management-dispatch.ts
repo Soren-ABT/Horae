@@ -39,6 +39,9 @@ import {
   type ContextPreparation,
 } from './context-management-state.js';
 import { ContextManagementReads } from './context-management-reads.js';
+import { agentMdPacket, taskAgentMd, projectedAgentMdManifest } from './agent-md-context.js';
+import { agentMdHash } from './agent-md-parser.js';
+import { managerJobGuides } from './context-manager-instructions.js';
 /** Owns management call issuance and pending read advancement, never external effects. */
 export class ContextManagementDispatch {
   constructor(
@@ -200,6 +203,10 @@ export class ContextManagementDispatch {
         this.artifacts.read(job.contextArtifactHash).toString('utf8'),
       ) as CompiledContext;
       const { packet } = contextParts(context);
+      const agentMd = taskAgentMd(this.store,this.artifacts,task.id,{
+        role:'context',mode:task.mode,tools:[],paths:[],
+        question:packet.userSupplements?.at(-1) ?? packet.messages?.filter((m:{role:string})=>m.role==='user').at(-1)?.text ?? packet.rootAuthority?.goal ?? '',
+      },job.consumer.runId);
       const directory: ContextBlock[] = [];
       for (const block of [...job.blocks].sort((a, b) => Number(b.required) - Number(a.required))) {
         if (directory.length >= limits.maxCandidateCount) break;
@@ -209,6 +216,7 @@ export class ContextManagementDispatch {
       }
       const payload = {
         version: 1,
+        agentMd:agentMdPacket(agentMd),
         jobId: job.id,
         snapshotHash: job.snapshotHash,
         consumer: job.consumer,
@@ -242,8 +250,15 @@ export class ContextManagementDispatch {
           ),
         ),
       };
+      const guides=managerJobGuides(files,{
+        retrieval:!!(job.knowledgeBindings.length || job.reads.length || payload.sequentialReading.length || payload.evidenceGaps.length),
+        memory:!!(job.maintenance || job.blocks.some(b=>['memory','project-memory','memory-case'].includes(b.kind))),
+        compaction:!!(context.manifest?.omittedMessageIds?.length || context.manifest?.omittedToolRequestIds?.length ||
+          Buffer.byteLength(context.prompt) >= job.executionMaxBytes * 0.75),
+        maintenance:!!job.maintenance,
+      });
       const prompt =
-        files.map((f) => `# ${f.name}\n${f.content}`).join('\n\n') +
+        guides.map((f) => `# ${f.name}\n${f.content}`).join('\n\n') +
         (() => {
           const policy = new HarnessPolicyAuthority(this.store, this.artifacts).get(
             job.policyHash,
@@ -267,7 +282,8 @@ export class ContextManagementDispatch {
           'Management inputs exceed the selected model capacity',
         );
       const contextArtifactHash = this.artifacts.put(
-        canonicalJson({ prompt, packet: payload, manifest: {} }),
+        canonicalJson({ prompt, packet: payload, manifest: {agentMd:projectedAgentMdManifest(agentMd,payload.agentMd),
+          managerGuides:guides.map(f=>({name:f.name,hash:agentMdHash(f.content),bytes:Buffer.byteLength(f.content)}))} }),
       ).hash;
       const turnKey = `context-${job.id.slice(8)}-${job.calls + 1}`;
       const operationId = modelTurnOperationId(task, turnKey);

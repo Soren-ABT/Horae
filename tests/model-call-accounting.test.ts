@@ -329,7 +329,7 @@ describe('unpriced model request accounting', () => {
     expect(current.usage.spent).toBe(1);
     expect(current.unit.state).toBe('ACTIVE');
   });
-  it('rejects mixed accounting in handoff, reviewer, workers and local reasoning before state changes', () => {
+  it('rejects mixed accounting in handoff, workers and local reasoning before state changes', () => {
     const e = setup(),
       other = monetary(e.alternate),
       before = e.engine.view(e.taskId).task;
@@ -342,15 +342,6 @@ describe('unpriced model request accounting', () => {
         reason: 'No unit conversion',
       }),
     ).toThrow(/accounting unit/);
-    expect(() =>
-      e.engine.userCollaborationConfigure({
-        taskId: e.taskId,
-        expectedRevision: before.revision,
-        reviewer: other,
-        rounds: 1,
-        reason: 'No unit conversion',
-      }),
-    ).toThrow(/accounting/);
     expect(() =>
       e.engine.userClusterConfigure({
         taskId: e.taskId,
@@ -376,8 +367,8 @@ describe('unpriced model request accounting', () => {
     expect(() =>
       beginReasoning(e, {
         kind: 'SEQUENTIAL_REVIEW',
-        solver: e.primary,
-        critic: other,
+        solver: other,
+        critic: e.primary,
         synthesis: { reuse: 'SOLVER' },
         rounds: 1,
         reason: 'No unit conversion',
@@ -435,7 +426,7 @@ describe('unpriced model request accounting', () => {
       }),
     ).toMatchObject({ status: 'UNPRICED', costMicroUsd: null });
   });
-  it('runs a three-role local review on the shared request ledger', () => {
+  it('charges only the solver when a historical three-role preset uses the shared request ledger', () => {
     const e = setup();
     start(e);
     const begun = beginReasoning(e, {
@@ -452,36 +443,16 @@ describe('unpriced model request accounting', () => {
       assumptions: ['A'],
       unresolved: ['B'],
     };
-    const solve = next(e),
-      solved = settle(e, solve.execution!, proposal('candidate', { reasoningReport: report }));
-    const critique = next(e);
-    expect(critique.execution!.binding.connectionId).toBe('local');
-    const reviewed = settle(
-      e,
-      critique.execution!,
-      proposal('review', {
-        review: {
-          candidateTurnId: solve.turn!.id,
-          candidateArtifactHash: solved.candidate.hash,
-          findings: [],
-        },
-      }),
-    );
-    settle(
-      e,
-      next(e).execution!,
-      proposal('candidate', {
-        reasoningReport: report,
-        reviewResponse: { reviewArtifactHash: reviewed.candidate.hash, responses: [] },
-      }),
-    );
+    const solve = next(e);
+    settle(e, solve.execution!, proposal('candidate', { reasoningReport: report }));
+    expect(next(e).execution).toBeNull();
     const finished = e.engine.userReasoningGet({
       taskId: e.taskId,
       workUnitId: begun.unit.workUnitId,
     });
-    expect(finished.unit).toMatchObject({ state: 'WAITING', waitReason: 'CHECK' });
-    expect(finished.usage).toEqual({ spent: 3, reserved: 0, unknown: 0 });
-    expect(e.engine.view(e.taskId).budget.spent).toBe(3);
+    expect(finished.unit).toMatchObject({ state: 'RETURNED', waitReason: null });
+    expect(finished.usage).toEqual({ spent: 1, reserved: 0, unknown: 0 });
+    expect(e.engine.view(e.taskId).budget.spent).toBe(1);
   });
   it('charges worker requests once and protects two remaining root integration requests', () => {
     const e = setup(4);

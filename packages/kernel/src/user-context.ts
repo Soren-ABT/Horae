@@ -18,8 +18,11 @@ import { renderContext } from './context-render.js';
 import { buildContextManifest } from './context-manifest.js';
 
 /** Deterministic projection only. Caller authenticates task ownership and artifact bytes. */
-export function buildUserContext(source: UserContextSource): UserContextPackage {
-  const material = prepareContext(source);
+export function buildUserContext(
+  source: UserContextSource,
+  selectedAgentMd?: UserContextSource['agentMd'],
+): UserContextPackage {
+  const material = prepareContext(source, selectedAgentMd);
   const history = prepareContextHistory(material);
   const allocation = allocateContext(material, history, () => renderContext(material, history));
   return {

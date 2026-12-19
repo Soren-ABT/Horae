@@ -1,0 +1,157 @@
+/* The two buttons share a silhouette but never a submit handler. */
+.composer-bottom:has(> .composer-delivery) {
+  --delivery-gap: clamp(3px, 5% - 12px, var(--space-2));
+  column-gap: var(--delivery-gap);
+}
+.composer-bottom > .composer-send:has(+ .composer-delivery) {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+  padding-inline: 10px 6px;
+  min-width: 38px;
+  transform-origin: right center;
+}
+.composer-delivery {
+  flex: none;
+  margin-inline-start: calc(-1 * var(--delivery-gap));
+  position: relative;
+}
+.composer-delivery-trigger {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: var(--space-7);
+  padding: 0 4px 0 0;
+  border-start-end-radius: var(--radius-pill);
+  border-end-end-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--text-inverse);
+  transition: background var(--motion-fast);
+}
+.composer-delivery-trigger::before {
+  position: absolute;
+  content: '';
+  inset: 24% auto 24% 0;
+  border-inline-start: 1px solid currentColor;
+  opacity: 0.32;
+}
+.composer-delivery .composer-delivery-trigger:is(:hover, [aria-expanded='true']) {
+  background: var(--accent-strong);
+}
+.composer-send:disabled + .composer-delivery .composer-delivery-trigger {
+  color: var(--text-secondary);
+  background: var(--surface-soft);
+}
+.composer-send:disabled + .composer-delivery .composer-delivery-trigger:hover {
+  color: var(--text);
+  background: var(--surface-sunken);
+}
+.composer-bottom > .composer-send[data-delivery='interrupt']:not(:disabled),
+.composer-send[data-delivery='interrupt']:not(:disabled)
+  + .composer-delivery
+  .composer-delivery-trigger {
+  background: var(--text);
+  color: var(--surface);
+}
+.composer-bottom > .composer-send[data-delivery='interrupt']:hover:not(:disabled),
+.composer-send[data-delivery='interrupt']:not(:disabled)
+  + .composer-delivery
+  .composer-delivery-trigger:hover {
+  background: var(--text-secondary);
+}
+.composer-bottom > .composer-send:focus-visible,
+.composer-delivery-trigger:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+  z-index: 1;
+}
+.composer-delivery-trigger > svg {
+  transition: transform var(--motion-base) var(--ease-out);
+}
+.composer-delivery-trigger[aria-expanded='true'] > svg {
+  transform: rotate(180deg);
+}
+.composer-delivery .composer-delivery-menu {
+  inset-inline-end: 0;
+  min-width: 0;
+  width: min(322px, 100cqi);
+  border-radius: var(--radius-sheet);
+  corner-shape: var(--curve-sheet);
+  transform-origin: right bottom;
+  animation: composer-delivery-in var(--motion-base) var(--ease-out);
+}
+@keyframes composer-delivery-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.985);
+  }
+}
+.composer-delivery .composer-delivery-menu button:is(:hover, :focus-visible) {
+  background: var(--surface-soft);
+  outline: none;
+}
+.composer-delivery-menu button[aria-checked='true'] .composer-menu-check {
+  color: var(--accent-strong);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .composer-send:not(:disabled):hover > [data-icon='arrow-up'] {
+    transform: translateY(-1.5px);
+  }
+  .composer-bottom .composer-send > [data-icon='arrow-up'] {
+    transition: transform var(--motion-base) var(--ease-out);
+  }
+  .composer-bottom .composer-stop:disabled .stop-square {
+    animation: stop-pulse 1.5s ease-in-out infinite;
+  }
+}
+@keyframes stop-pulse {
+  50% {
+    opacity: 0.55;
+    transform: scale(0.8);
+  }
+}
+@container composer-toolbar (width < 485px) {
+  .composer-bottom > .composer-send.with-caption:has(+ .composer-delivery) > span {
+    display: none;
+  }
+}
+@container composer-toolbar (width < 392px) {
+  .composer-bottom:has(.composer-delivery) .composer-model-controls .composer-option-mode {
+    font-size: 0;
+    gap: 0;
+    padding-inline: 4px;
+  }
+}
+.composer-model-controls .composer-option-model [data-icon='small-model'] {
+  display: none;
+}
+@container composer-toolbar (width < 312px) {
+  .composer-bottom:has(.composer-delivery)
+    .composer-model-controls
+    .composer-option-model
+    [data-icon='small-model'] {
+    display: block;
+    color: var(--text-secondary);
+  }
+  .composer-bottom:has(.composer-delivery) .composer-selected-model {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  .composer-delivery-trigger {
+    width: 44px;
+    height: 44px;
+  }
+  .composer-bottom:has(> .composer-delivery) {
+    flex-wrap: wrap;
+    row-gap: var(--space-1);
+    justify-content: flex-end;
+  }
+  @container composer-toolbar (width < 420px) {
+    .composer-bottom:has(> .composer-delivery) > .composer-options {
+      flex-basis: 100%;
+    }
+    .composer-bottom:has(> .composer-delivery) .composer-model-controls .composer-option-mode {
+      font-size: var(--text-sm);
+    }
+  }
+}

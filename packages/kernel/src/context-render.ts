@@ -1,4 +1,5 @@
 import { TOOL_SURFACE_PROTOCOL } from '../../contracts/src/tool-surface.js';
+import { GLOBAL_MEMORY_USAGE } from '../../contracts/src/global-memory.js';
 import { canonicalJson } from '../../contracts/src/index.js';
 import type { ContextMaterial } from './context-materials.js';
 import type { ContextHistory } from './context-history.js';
@@ -27,9 +28,15 @@ export function renderContext(material: ContextMaterial, history: ContextHistory
     inputVersion: input.inputVersion,
     contractVersion: input.contractVersion,
     rootAuthority: input.root,
+    ...(input.personalMemory ? { personalMemory: {
+      ...input.personalMemory,
+      usage: GLOBAL_MEMORY_USAGE,
+    } } : {}),
     ...(input.sessionGoal ? { sessionGoal: input.sessionGoal } : {}),
     ...(input.taskPlan ? { taskPlan: input.taskPlan } : {}),
+    ...(input.deliveryProgress ? { deliveryProgress: input.deliveryProgress } : {}),
     projectInstructions,
+    ...(material.agentMd ? { agentMd:material.agentMd } : {}),
     ...(input.skillCatalog ? { skillCatalog: input.skillCatalog } : {}),
     ...(input.skills ? { skills: input.skills } : {}),
     ...reasoningPayload(material),

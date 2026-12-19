@@ -57,6 +57,11 @@ const ACTOR_SETTLED: ReadonlySet<string> = new Set([
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 
+/** Frozen reads can run outside the actor without changing a sibling's grant or view. */
+export function isIndependentRead(name: string): boolean {
+  return toolDefinition(name)?.concurrency === 'read' && !ACTOR_SETTLED.has(name);
+}
+
 function concurrencyOf(request: UserToolRequest): ToolConcurrency {
   return toolDefinition(request.call.name)?.concurrency ?? 'exclusive';
 }
@@ -124,15 +129,16 @@ function emptyPlan(): UserToolBatchPlan {
  */
 export function toolBatchLane(requests: readonly UserToolRequest[]): UserToolBatchPlan {
   const queued = requests.filter((request) => request.state === 'QUEUED');
-  const head = queued[0];
-  if (!head) return emptyPlan();
+  const first = queued[0];
+  if (!first) return emptyPlan();
   const batch = queued
     .filter(
       (request) =>
-        request.sourceOperationId === head.sourceOperationId &&
-        request.sourceTurnId === head.sourceTurnId,
+        request.sourceOperationId === first.sourceOperationId &&
+        request.sourceTurnId === first.sourceTurnId,
     )
     .sort((a, b) => (a.batchIndex ?? 0) - (b.batchIndex ?? 0));
+  const head = batch[0]!;
   const identity = {
     sourceTurnId: head.sourceTurnId,
     sourceOperationId: head.sourceOperationId,
@@ -160,17 +166,14 @@ export function toolBatchLane(requests: readonly UserToolRequest[]): UserToolBat
   }
   const members: UserToolBatchMember[] = [toolBatchMember(head)];
   const held: UserToolBatchHeld[] = [];
-  // Once an effect appears, every later call waits: a read could see it.
-  let awaitsEffect = false;
+  // Do not jump across a write or an actor-local settlement (e.g. a changed discovery grant).
+  let barrier: 'ACTOR_LOCAL' | 'AWAITS_EFFECT' | undefined;
   for (const request of batch.slice(1)) {
     const concurrency = concurrencyOf(request);
-    if (awaitsEffect || concurrency !== 'read') {
-      held.push(heldOf(request, 'AWAITS_EFFECT'));
-      awaitsEffect = awaitsEffect || concurrency !== 'read';
-      continue;
-    }
-    if (ACTOR_SETTLED.has(request.call.name)) {
-      held.push(heldOf(request, 'ACTOR_LOCAL'));
+    if (!barrier && concurrency !== 'read') barrier = 'AWAITS_EFFECT';
+    if (!barrier && ACTOR_SETTLED.has(request.call.name)) barrier = 'ACTOR_LOCAL';
+    if (barrier) {
+      held.push(heldOf(request, barrier));
       continue;
     }
     if (members.length >= TOOL_BATCH_LIMITS.maxParallelReads) {
@@ -223,6 +226,15 @@ export async function runToolBatch<T>(input: ToolBatchRun<T>): Promise<ToolBatch
       throw new HoraeError('TOOL_BATCH_DUPLICATE', 'One batch cannot release a request twice');
     seen.add(member.requestId);
   }
+  if (
+    members.length > TOOL_BATCH_LIMITS.maxParallelReads ||
+    (members.length > 1 &&
+      members.some((member) => member.concurrency !== 'read' || member.serialKey !== null))
+  )
+    throw new HoraeError(
+      'TOOL_BATCH_UNSAFE',
+      'Only a bounded lane of independent reads may execute together',
+    );
   // Every call starts before the first one finishes: that is the whole point.
   const outcomes = await Promise.all(
     members.map((member) => attempt(member, input.run, input.signal)),

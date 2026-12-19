@@ -8,14 +8,16 @@ import { RuntimeAuthority } from '../packages/kernel/src/runtime-state.js';
 import { ArtifactStore, openStore, type Store } from '../packages/storage/src/index.js';
 import { canonicalJson } from '../packages/contracts/src/index.js';
 import type { WorkProposal, UserNextTurnResult } from '../packages/contracts/src/user-task.js';
-import type {
-  ReasoningStage,
-  UserReasoningView,
-} from '../packages/contracts/src/reasoning-assist.js';
+import type { ReasoningStage } from '../packages/contracts/src/reasoning-assist.js';
 import {
   localReasoningHistory,
   localReasoningPages,
 } from '../packages/kernel/src/reasoning-stages.js';
+import {
+  reasoningHistoryReads,
+  validateReasoningHistory,
+} from '../packages/kernel/src/reasoning-history-window.js';
+import { reasoningWorkContext } from '../packages/kernel/src/reasoning-work-view.js';
 import { estimateReservation } from '../packages/providers/src/billing.js';
 import { executeProjectTool } from '../packages/projects/src/index.js';
 
@@ -222,7 +224,7 @@ function settle(e: Env, n: UserNextTurnResult, body: WorkProposal, unknown = fal
         ? {
             status: 'UNKNOWN',
             costMicroUsd: null,
-            reason: 'USAGE_MISSING',
+            reason: 'MISSING_OR_INVALID_USAGE',
             profileHash: estimateReservation(execution.priceProfile).profileHash,
           }
         : {
@@ -249,19 +251,6 @@ function turn(e: Env, body: WorkProposal) {
   release(e, n);
   settle(e, n, body);
   return n;
-}
-function check(e: Env, status: 'PASS' | 'FAIL' | 'INCONCLUSIVE' | 'HARNESS_ERROR' = 'PASS') {
-  const u = unit(e).unit;
-  return e.engine.userReasoningCheck({
-    taskId: e.taskId,
-    workUnitId: e.unitId,
-    expectedRevision: u.revision,
-    expectedEpoch: u.epoch,
-    candidateTurnId: u.candidate!.turnId,
-    candidateArtifactHash: u.candidate!.artifactHash,
-    status,
-    reason: 'Explicit independent user judgement, not an automated proof.',
-  });
 }
 function handoff(e: Env) {
   const u = unit(e).unit;
@@ -305,7 +294,7 @@ describe('manual SINGLE complete local proposal recall', () => {
     const rootBefore = user(e).state;
     start(e, { maxCalls: 12 });
     const original = proposal('progress', {
-      message: 'An early local derivation is incomplete.',
+      message: 'An early local derivation is incomplete.' + 'x'.repeat(14_000),
       frontier: {
         summary: 'For e(t+1) <= rho*e(t)+delta, rho is in [0,1).',
         nextSteps: ['Establish the finite geometric bound.'],
@@ -313,8 +302,9 @@ describe('manual SINGLE complete local proposal recall', () => {
       },
     });
     const first = turn(e, original);
+    // Put real pressure on the context. Short turns may all fit an adaptive window.
     for (let index = 0; index < 5; index++)
-      turn(e, proposal('progress', { message: `Later local step ${index}.` }));
+      turn(e, proposal('progress', { message: `Later local step ${index}.` + 'y'.repeat(16_000) }));
     const recall = turn(
       e,
       proposal('recall', { recallReasoningStages: [stageRequest(e, first.turn!.id)] }),
@@ -341,8 +331,7 @@ describe('manual SINGLE complete local proposal recall', () => {
     expect(unit(e).usage).toEqual({ spent: 80, reserved: 0, unknown: 0 });
     expect(unit(e).unit.callsAllocated).toBe(8);
     expect(user(e).run!.stepsAllocated).toBe(8);
-    expect(() => handoff(e)).toThrow('independent current-candidate check');
-    check(e);
+    expect(unit(e).allowedActions.handoff).toBe(true);
     handoff(e);
     adopt(e, 'INCLUDE');
     expect(user(e).state.candidate).toBeNull();
@@ -350,11 +339,79 @@ describe('manual SINGLE complete local proposal recall', () => {
     expect(user(e).reviews).toEqual([]);
   });
 
+  it('recalls an older local answer and an accepted stage without exposing another unit', () => {
+    const e = setup();
+    start(e, { maxCalls: 12 });
+    const answers = Array.from(
+      { length: 6 },
+      (_, i) => `参数${i}。` + '图🌿'.repeat(2550) + '限制条件保持不变。',
+    );
+    const stages = answers.map((text) => {
+      const issued = turn(e, proposal('needs_input'));
+      control(e, 'ANSWER', text);
+      return stageRequest(e, issued.turn!.id);
+    });
+    const issued = next(e);
+    const local = packet(e, issued).reasoning;
+    const ref = local.localHistoryWindow.inputs[0];
+    expect(ref.artifactHash).toBe(unit(e).unit.userMessages![0]!.artifactHash);
+    expect(local.userMessages.at(-1).text).toBe(answers.at(-1));
+    expect(ref.excerpts[0].content).toMatch(/^参数0/);
+    expect(ref.excerpts[1].content).toMatch(/限制条件保持不变。$/);
+    const request = {
+      stageId: ref.stageId,
+      expectedArtifactHash: ref.artifactHash,
+      offsetBytes: 0,
+      maxBytes: 16384,
+    };
+    const frozen = unit(e).unit;
+    const issuedFrame = reasoningWorkContext(
+      { ...frozen, recallReasoningStages: [request] },
+      e.store,
+      e.artifacts,
+    );
+    validateReasoningHistory(issuedFrame);
+    issuedFrame.localHistoryWindow!.inputPages[0]!.content = 'Changed answer.';
+    expect(() => validateReasoningHistory(issuedFrame)).toThrow(/authorized original/);
+    for (const other of [
+      { ...frozen, workUnitId: randomUUID() },
+      { ...frozen, taskId: randomUUID() },
+      { ...frozen, origin: 'AUTO' as const },
+      { ...frozen, singlePass: true as const },
+    ])
+      expect(() => reasoningHistoryReads(other, e.artifacts, [request])).toThrow();
+    for (const variant of [
+      { ...request, offsetBytes: 1 },
+      { ...request, expectedArtifactHash: 'f'.repeat(64) },
+      { ...request, offsetBytes: Buffer.byteLength(answers[0]!) },
+    ])
+      expect(() => reasoningHistoryReads(frozen, e.artifacts, [variant])).toThrow();
+    release(e, issued);
+    settle(e, issued, proposal('recall', { recallReasoningStages: [stages[0], request] }));
+    const recalled = next(e);
+    const body = packet(e, recalled).reasoning;
+    expect(body.localStageRecallPages[0].stageId).toBe(stages[0]!.stageId);
+    const page = body.localHistoryWindow.inputPages[0];
+    expect(page.content).not.toContain('�');
+    expect(page.nextOffsetBytes).toBe(Buffer.byteLength(page.content));
+    release(e, recalled);
+    settle(
+      e,
+      recalled,
+      proposal('recall', {
+        recallReasoningStages: [{ ...request, offsetBytes: page.nextOffsetBytes }],
+      }),
+    );
+    const rest = packet(e, next(e)).reasoning.localHistoryWindow.inputPages[0];
+    expect(rest.nextOffsetBytes).toBeNull();
+    expect(page.content + rest.content).toBe(answers[0]);
+    expect(unit(e).unit.userMessages!.map((m) => m.text)).toEqual(answers);
+  });
+
   it('retains an old-epoch full report after changed assumptions without inheriting its check', () => {
     const e = setup();
     start(e);
     const first = turn(e, report());
-    check(e);
     control(e, 'PAUSE');
     control(e, 'ANSWER', 'Remove connectedness: the graph may be disconnected. Recheck the bound.');
     const epoch = unit(e).unit.epoch;
@@ -375,8 +432,7 @@ describe('manual SINGLE complete local proposal recall', () => {
     expect(body.checks).toEqual([]);
     release(e, n);
     settle(e, n, report('PARTIAL'));
-    expect(() => handoff(e)).toThrow('independent current-candidate check');
-    check(e, 'INCONCLUSIVE');
+    expect(unit(e).allowedActions.handoff).toBe(true);
     expect(handoff(e).handoffs.at(-1)!.producerEpoch).toBe(epoch);
   });
 
@@ -448,6 +504,21 @@ describe('manual SINGLE complete local proposal recall', () => {
       ).toThrow(/UTF-8 boundary/);
   });
 
+  it('keeps a local reasoning page byte-identical when a U+FEFF falls on a page boundary', () => {
+    const e = setup();
+    start(e);
+    const first = turn(e, proposal('progress', { message: '检查\uFEFF保留原文。' }));
+    const request = stageRequest(e, first.turn!.id);
+    const bytes = e.artifacts.read(request.expectedArtifactHash);
+    const offsetBytes = bytes.indexOf(Buffer.from('\uFEFF'));
+    expect(offsetBytes).toBeGreaterThan(0);
+    const [page] = localReasoningPages(unit(e).unit, e.store, e.artifacts, [
+      { ...request, offsetBytes, maxBytes: 4 },
+    ]);
+    expect(page!.content).toBe('\uFEFF');
+    expect(page!.nextOffsetBytes).toBe(offsetBytes + 3);
+  });
+
   it('cannot admit a pending local recall after the root source version changes', () => {
     const e = setup();
     start(e);
@@ -511,7 +582,7 @@ describe('R1 authoritative single-executor reasoning work units', () => {
     expect(packet(e, n).messages.some((m: { id: string }) => m.id === ownMessage.id)).toBe(true);
     release(e, n);
     settle(e, n, report());
-    expect(unit(e).unit).toMatchObject({ state: 'WAITING', waitReason: 'CHECK' });
+    expect(unit(e).unit).toMatchObject({ state: 'RETURNED', waitReason: null });
     expect(user(e).state.frontier).toEqual(before.state.frontier);
     expect(user(e).state.candidate).toBeNull();
     expect(user(e).state.recallMessageIds).toEqual(before.state.recallMessageIds);
@@ -519,7 +590,6 @@ describe('R1 authoritative single-executor reasoning work units', () => {
     const count = user(e).view.operations.length;
     expect(next(e).turn).toBeNull();
     expect(user(e).view.operations).toHaveLength(count);
-    check(e);
     handoff(e);
     adopt(e, 'INCLUDE');
     const resumed = next(e);
@@ -560,7 +630,6 @@ describe('R1 authoritative single-executor reasoning work units', () => {
       }
       turn(e, proposal());
       turn(e, report());
-      check(e);
       expect(user(e).run!.state).toBe('STOPPED');
       if (architecture) {
         expect(user(e).runtime!.state).toHaveProperty('reasoningWorkUnitId', null);
@@ -585,32 +654,23 @@ describe('R1 authoritative single-executor reasoning work units', () => {
       });
     },
   );
-  it('keeps root paired phase intact while the reasoning primary has a distinct frame', () => {
+  it('keeps a separate root execution while the reasoning primary has a distinct frame', () => {
     const e = setup(300, 0);
-    e.engine.userCollaborationConfigure({
-      taskId: e.taskId,
-      expectedRevision: user(e).view.task.revision,
-      reviewer: e.model,
-      rounds: 1,
-      reason: 'Explicit root pair.',
-    });
     e.engine.userStart({
       taskId: e.taskId,
       expectedRevision: user(e).view.task.revision,
       maxSteps: 16,
     });
-    const before = user(e).collaboration!;
     start(e);
     const n = turn(e, report());
     expect(n.turn!.collaboration).toBeUndefined();
     expect(n.turn!.reasoning).toBeDefined();
     expect(packet(e, n).collaboration).toBeUndefined();
-    expect(user(e).collaboration!.state).toEqual(before.state);
-    check(e);
+    expect(user(e).collaboration).toBeNull();
     handoff(e);
     adopt(e, 'REJECT');
     const root = next(e);
-    expect(root.turn!.collaboration!.phase).toBe('SOLVE');
+    expect(root.turn!.collaboration).toBeUndefined();
     expect(root.turn!.reasoning).toBeUndefined();
   });
   it.each(['PARTIAL', 'NEEDS_DATA'] as const)(
@@ -619,7 +679,6 @@ describe('R1 authoritative single-executor reasoning work units', () => {
       const e = setup();
       start(e);
       turn(e, report(result));
-      check(e, 'INCONCLUSIVE');
       handoff(e);
       adopt(e, 'INCLUDE');
       expect(next(e).turn).toBeNull();
@@ -631,15 +690,43 @@ describe('R1 authoritative single-executor reasoning work units', () => {
       expect(next(e).turn).not.toBeNull();
     },
   );
-  it('does not let a later check rewrite a consumed check history', () => {
+  it('recovers an archived report waiting for human review exactly once, without another model call', () => {
     const e = setup();
     start(e);
     turn(e, report());
-    check(e);
+    const original = unit(e).unit;
+    e.store.putRecord('reasoning-work-unit', original.workUnitId, {
+      ...original,
+      state: 'WAITING',
+      waitReason: 'CHECK',
+      reason: 'INDEPENDENT_CHECK_REQUIRED',
+    });
+    const operations = user(e).view.operations.length;
+    e.engine.recoverUserRuns();
+    const recovered = unit(e);
+    expect(recovered.unit).toMatchObject({
+      state: 'RETURNED',
+      waitReason: null,
+      checks: [],
+      epoch: original.epoch,
+      revision: original.revision + 1,
+      candidate: original.candidate,
+    });
+    expect(recovered.allowedActions.handoff).toBe(true);
+    e.engine.recoverUserRuns();
+    expect(unit(e).unit).toEqual(recovered.unit);
+    expect(user(e).view.operations).toHaveLength(operations);
+    expect(handoff(e).handoffs[0]!.reportArtifactHash).toBe(original.candidate!.reportArtifactHash);
+  });
+  it('rejects a second handoff after adoption without creating a human check', () => {
+    const e = setup();
+    start(e);
+    turn(e, report());
     handoff(e);
     adopt(e, 'INCLUDE');
-    expect(unit(e).allowedActions.check).toBe(false);
-    expect(() => check(e, 'FAIL')).toThrow('immutable');
+    expect(unit(e).unit.checks).toEqual([]);
+    expect(() => handoff(e)).toThrow('already consumed');
+    expect(e.engine).not.toHaveProperty('userReasoningCheck');
   });
   it('returns only unused ADMITTED allocations on pause, retains ordinals and prevents old release', () => {
     const e = setup(100, 0);
@@ -721,7 +808,6 @@ describe('R1 authoritative single-executor reasoning work units', () => {
     expect(user(exact).view.budget).toMatchObject({ reserved: 10, available: 10 });
     release(exact, n);
     settle(exact, n, report());
-    check(exact);
     handoff(exact);
     adopt(exact, 'INCLUDE');
     const root = next(exact);
@@ -821,18 +907,18 @@ describe('R1 authoritative single-executor reasoning work units', () => {
       }),
     ).not.toThrow();
   });
-  it('requires a new exact epoch check after pause and keeps old handoffs visibly stale', () => {
+  it('requires a new report after pause and keeps old handoffs visibly stale', () => {
     const e = setup();
     start(e);
     turn(e, report());
-    check(e);
     const old = handoff(e).handoffs[0]!;
     control(e, 'PAUSE');
     expect(unit(e).allowedActions.handoff).toBe(false);
     expect(unit(e).handoffs[0]!.freshness).toBe('STALE');
-    expect(() => handoff(e)).toThrow('independent current-candidate check');
+    expect(() => handoff(e)).toThrow('current local report');
     expect(() => adopt(e, 'INCLUDE')).toThrow('changed');
-    check(e);
+    control(e, 'ANSWER', 'Please recompute for the new epoch.');
+    turn(e, report());
     const fresh = handoff(e).handoffs.at(-1)!;
     expect(fresh.producerEpoch).toBe(unit(e).unit.epoch);
     expect(fresh.producerEpoch).toBeGreaterThan(old.producerEpoch);
@@ -842,7 +928,6 @@ describe('R1 authoritative single-executor reasoning work units', () => {
     const e = setup();
     start(e);
     turn(e, report());
-    check(e);
     handoff(e);
     adopt(e, 'INCLUDE');
     const delivered = turn(e, proposal('candidate'));
@@ -870,7 +955,6 @@ describe('R1 authoritative single-executor reasoning work units', () => {
     const e = setup();
     start(e);
     turn(e, report());
-    check(e);
     handoff(e);
     const adopted = adopt(e, 'INCLUDE');
     const delivered = turn(e, proposal('candidate'));
@@ -887,15 +971,7 @@ describe('R1 authoritative single-executor reasoning work units', () => {
     expect(candidate.turnId).toBe(delivered.turn!.id);
     expect(ready.allowedActions.review).toBe(false);
     unlinkSync(e.artifacts.pathFor(adopted.unit.candidate!.reportArtifactHash));
-    expect(() =>
-      e.engine.userReview({
-        taskId: e.taskId,
-        expectedRevision: ready.view.task.revision,
-        turnId: candidate.turnId,
-        artifactHash: candidate.artifactHash,
-        decision: 'APPROVE',
-      }),
-    ).toThrow('current candidate');
+    expect(e.engine).not.toHaveProperty('userReview');
     expect(e.store.listRecords('human-review')).toEqual([]);
     e.engine.userStop({
       taskId: e.taskId,

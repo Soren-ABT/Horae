@@ -10,6 +10,8 @@ import {
   ResearchDossierRefSchema,
   ResearchUnknownCoverageSchema,
   ResearchReadUsageShape,
+  ResearchSectionSchema,
+  ClaimReviewSummarySchema,
 } from './research.js';
 
 export const RESEARCH_TOOL_NAMES = [
@@ -26,7 +28,7 @@ export type ResearchBinding = z.infer<typeof ResearchBindingSchema>;
 export const ResearchReadPageSchema = z.strictObject({
   taskId: Id,
   dossier: ResearchDossierRefSchema.nullable(),
-  section: z.enum(['summary', 'claims', 'sources', 'analyses', 'links', 'unresolved', 'checks']),
+  section: ResearchSectionSchema,
   items: z.array(JsonValueSchema).max(16),
   total: z.number().int().min(0).max(1024),
   nextOffset: z.number().int().min(1).max(1024).nullable(),
@@ -52,6 +54,7 @@ export const ResearchToolResultSchema = z
         checkArtifactHash: Hash,
         dossier: ResearchDossierRefSchema,
         deliveryEligible: z.boolean(),
+        claimReview: ClaimReviewSummarySchema.optional(),
         unknownCoverage: z.array(ResearchUnknownCoverageSchema).max(6),
       }),
       z.strictObject({

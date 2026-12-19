@@ -143,6 +143,49 @@ function fixture(initial: FirstSendInput | null = null) {
 }
 
 describe('window first-send lifecycle', () => {
+  it('replays the initial solver exactly and clears it only for an unchanged draft', async () => {
+    const f = fixture();
+    f.context.selections = [];
+    f.context.draft.initialReasoning = { kind: 'SINGLE', modelEntryId: 'solver' };
+    vi.mocked(f.ports.attemptResource).mockRejectedValueOnce(new Error('lost receipt'));
+    await f.controller.send(f.context);
+    const first = vi.mocked(f.ports.attemptResource).mock.calls[0]![0];
+    expect(f.read()).toMatchObject({
+      initialReasoning: { kind: 'SINGLE', modelEntryId: 'solver' },
+    });
+    const save = vi.fn((_draft: typeof f.context.draft) => '');
+    completeFirstSendDraft(f.context.draft, first, save, vi.fn());
+    expect(save.mock.calls[0]![0]).not.toHaveProperty('initialReasoning');
+    f.context.draft.initialReasoning = { kind: 'BILATERAL_DIALOGUE' };
+    await f.controller.send(f.context);
+    expect(vi.mocked(f.ports.attemptResource).mock.calls[1]![0]).toEqual(first);
+    completeFirstSendDraft(f.context.draft, first, save, vi.fn());
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+  it('persists the choice to skip memory from the first request and resets it for the next chat', async () => {
+    const f = fixture();
+    f.context.draft.pauseGlobalMemory = true;
+    await f.controller.send(f.context);
+    const first = vi.mocked(f.ports.attemptResource).mock.calls[0]![0];
+    expect(first).toMatchObject({ desktopMemory: 'PAUSE' });
+    const saved = vi.fn(() => '');
+    completeFirstSendDraft(f.context.draft, first, saved, vi.fn());
+    expect(saved).toHaveBeenCalledWith(expect.not.objectContaining({pauseGlobalMemory: true}));
+  });
+  it('opens a project chat from an attachment alone and requests editing for the selected project', async () => {
+    const f = fixture();
+    f.context.draft.rootGoal = '';
+    await f.controller.send(f.context);
+    expect(f.ports.attemptResource).toHaveBeenCalledWith(
+      expect.objectContaining({
+        goal: '请查看附件。',
+        attachments: f.context.selections,
+        projectId: f.context.project!.id,
+        enableProjectEdits: true,
+      }),
+    );
+    expect(f.ports.consumeAttachments).toHaveBeenCalledWith(f.context.selections);
+  });
   it('persists before RPC, joins double clicks and replays the exact identity after a lost ACK despite new resources/draft/attachments', async () => {
     const f = fixture(),
       ack = deferred<FirstSendAttemptResult>();

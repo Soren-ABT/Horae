@@ -1,15 +1,13 @@
-import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { t } from '../../i18n.js';
+import { useEffect, useId, useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { UserTaskView } from '../../../../../../packages/contracts/src/user-task.js';
-import {
-  readPendingSubmission,
-  readSideChat,
-  saveSideChat,
-  type SideChatDraft,
-} from '../../draft-storage.js';
+import { readSideChat, saveSideChat, type SideChatDraft } from '../../draft-storage.js';
 import { Icon } from '../../icons.js';
 import { PanelReadOwner } from '../../panel-read-owner.js';
 import { budgetAmount } from '../../presentation.js';
+import { RequestContext } from '../../request-context.js';
 import { TaskStopControls } from '../../task-stop-controls.js';
+import { needsExplicitRetry } from '../../submission-gesture.js';
 import { sendSideChat } from './side-chat-actions.js';
 import { SideChatTranscript } from './side-chat-transcript.js';
 import './side-chat.css';
@@ -26,9 +24,9 @@ function useSideChatPage(taskId: string | null) {
         () => window.horae.getUserTask({ taskId, latest: true }),
         (value) => {
           setTask(value);
-          setError(value ? '' : '无法读取侧聊分支。');
+          setError(value ? '' : t('无法读取侧聊分支。'));
         },
-        (failure) => setError(failure instanceof Error ? failure.message : '侧聊读取失败。'),
+        (failure) => setError(failure instanceof Error ? failure.message : t('侧聊读取失败。')),
       );
     };
     const unsubscribe = window.horae.onChange(refresh);
@@ -39,6 +37,48 @@ function useSideChatPage(taskId: string | null) {
     };
   }, [taskId]);
   return { task: task?.view.task.id === taskId ? task : null, error };
+}
+
+export function SideChatContext({
+  branch,
+}: {
+  branch: Pick<UserTaskView['view']['task'], 'id' | 'revision'>;
+}) {
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const label = t('侧聊上下文');
+  return (
+    <>
+      <button
+        type="button"
+        className="side-chat-open"
+        popoverTarget={id}
+        aria-label={label}
+        aria-expanded={open}
+        aria-controls={id}
+        title={label}
+      >
+        <Icon name="context" size={16} />
+      </button>
+      <section
+        id={id}
+        popover="auto"
+        aria-label={label}
+        className="side-chat-context"
+        tabIndex={0}
+        onToggle={(event) => {
+          const visible = event.newState === 'open';
+          setOpen(visible);
+          if (visible) event.currentTarget.focus({ preventScroll: true });
+        }}
+      >
+        <strong>{label}</strong>
+        {open && (
+          <RequestContext branch key={branch.id} taskId={branch.id} revision={branch.revision} />
+        )}
+      </section>
+    </>
+  );
 }
 
 export function SideChatPanel({
@@ -61,10 +101,10 @@ export function SideChatPanel({
   const [draft, setDraft] = useState(stored.value);
   const [error, setError] = useState(stored.error);
   const branchId = draft.branch?.opened ? draft.branch.input.forkTaskId : null;
-  const [retryPending, setRetryPending] = useState(false);
+  const retryPending = !!draft.pending;
+  const edited = needsExplicitRetry(draft.message, draft.pending?.message);
   const page = useSideChatPage(branchId);
   const sending = isPending('side-chat-send');
-
   useEffect(() => {
     if (!sending) {
       const last = readSideChat(parentId);
@@ -72,25 +112,23 @@ export function SideChatPanel({
     }
   }, [parentId, sending]);
 
-  useEffect(() => {
-    setRetryPending(branchId !== null && !!readPendingSubmission(branchId).value);
-  }, [branchId, sending]);
-
   const save = (next: SideChatDraft) => {
     const failure = saveSideChat(parentId, next);
-    if (failure) throw new Error(failure);
+    if (failure) throw new Error(t(failure));
     setDraft(next);
   };
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if ((!draft.message.trim() && !retryPending) || sending) return;
-    setError('');
+    // A failed save must not trigger the post-send reload of older text.
+    const failure = saveSideChat(parentId, draft);
+    setError(failure);
+    if (failure) return;
     void perform('side-chat-send', async () => {
       try {
-        save(draft);
         await sendSideChat(parentId, draft, save);
       } catch (failure) {
-        setError(failure instanceof Error ? failure.message : '侧聊发送失败。');
+        setError(failure instanceof Error ? failure.message : t('侧聊发送失败。'));
       }
     });
   };
@@ -98,30 +136,36 @@ export function SideChatPanel({
   const budget = budgetAmount(task.view, task.view.budget.limit);
   const running = page.task?.run?.state === 'ACTIVE';
   const status = sending
-    ? '正在发送…'
+    ? t('正在发送…')
     : page.task?.run?.state === 'PAUSING'
-      ? '正在收束…'
+      ? t('正在收束…')
       : running
-        ? '侧聊执行中'
+        ? t('侧聊执行中')
         : '';
   return (
-    <section className="side-chat-panel" aria-label="侧边聊天">
+    <section className="side-chat-panel" aria-label={t('侧边聊天')}>
       <header className="side-chat-header">
         <div className="side-chat-column side-chat-header-row">
-          <div className="side-chat-origin" title={'原会话 · ' + conversationTitle}>
-            <Icon name="branch" size={15} />
+          <div
+            className="side-chat-origin"
+            title={t('原会话 · {title}', { title: conversationTitle })}
+          >
+            <Icon name="branch-chat" size={15} />
             <span>{conversationTitle}</span>
           </div>
+          {page.task && (
+            <SideChatContext key={page.task.view.task.id} branch={page.task.view.task} />
+          )}
           {branchId && (
             <button
               className="side-chat-open"
               type="button"
-              aria-label="在主窗口打开分支"
-              title="在主窗口打开分支"
+              aria-label={t('在主窗口打开分支')}
+              title={t('在主窗口打开分支')}
               onClick={() => openBranch(branchId)}
             >
               <Icon name="external" size={14} />
-              <span>打开分支</span>
+              <span>{t('打开分支')}</span>
             </button>
           )}
         </div>
@@ -135,20 +179,20 @@ export function SideChatPanel({
         {(error || page.error) && (
           <p className="side-chat-error" role="alert">
             <Icon name="alert" size={15} />
-            <span>{error || page.error}</span>
+            <span>{t(error || page.error)}</span>
           </p>
         )}
         <form className="side-chat-composer" onSubmit={submit}>
           <textarea
-            aria-label="侧边聊天输入"
-            placeholder={branchId ? '继续在侧边提问' : '在侧边提问'}
+            aria-label={t('侧边聊天输入')}
+            placeholder={branchId ? t('继续在侧边提问') : t('在侧边提问')}
             rows={2}
             maxLength={32_768}
             readOnly={sending}
             onKeyDown={(event) => {
               if (!shouldSubmitOnEnter(event)) return;
               event.preventDefault();
-              if (!event.repeat) event.currentTarget.form?.requestSubmit();
+              if (!event.repeat && !edited) event.currentTarget.form?.requestSubmit();
             }}
             value={draft.message}
             onChange={(event) => {
@@ -159,7 +203,9 @@ export function SideChatPanel({
           />
           <div className="side-chat-actions">
             <span className="side-chat-status" role="status">
-              {status || (!branchId && budget !== '—' ? '侧聊额度 ' + budget : '')}
+              {edited && !sending
+                ? t('重试只核对上一条，当前草稿会保留。')
+                : status || (!branchId && budget !== '—' ? t('侧聊额度 {budget}', { budget }) : '')}
             </span>
             {page.task && (
               <TaskStopControls
@@ -173,8 +219,8 @@ export function SideChatPanel({
               type="submit"
               className="composer-send"
               disabled={sending || (!draft.message.trim() && !retryPending)}
-              aria-label={retryPending ? '重试发送侧边聊天' : '发送侧边聊天'}
-              title={retryPending ? '重试发送侧边聊天' : '发送侧边聊天'}
+              aria-label={retryPending ? t('重试发送侧边聊天') : t('发送侧边聊天')}
+              title={retryPending ? t('重试发送侧边聊天') : t('发送侧边聊天')}
             >
               <Icon name={retryPending ? 'refresh' : 'arrow-up'} size={17} />
             </button>

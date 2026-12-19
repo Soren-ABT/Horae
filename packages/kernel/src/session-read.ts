@@ -17,11 +17,13 @@ import type { TaskForkRecord } from '../../contracts/src/task-branch.js';
 import { GoalChangedSchema } from '../../contracts/src/session-goal.js';
 import { SessionTitleSchema } from '../../contracts/src/protocol-primitives.js';
 import { conversationsTitled } from '../../storage/src/navigation-query-revision.js';
+import type { SubagentRecord } from '../../contracts/src/subagent.js';
 import { readSessionTiming } from './session-run-timing.js';
 import { runMessage } from './session-run-message.js';
 import { findUserSession, readConversationOrganization } from './session-records.js';
 import { findTaskRun, settledUserRunOutcome } from './task-run-record.js';
 
+import { HistoricalToolOutcome } from './historical-tool-outcome.js';
 type Records = Pick<Store, 'db' | 'getRecord'>;
 type Artifacts = Pick<ArtifactStore, 'readRange'>;
 const sessionRef = z.strictObject({ taskId: IdentifierSchema });
@@ -35,6 +37,11 @@ const eventTypes = [
   'UserProposalRecorded',
   'UserToolReleased',
   'UserKnowledgeToolReleased',
+  'UserKnowledgeToolSettled',
+  'UserToolDenied',
+  'SubagentStarted',
+  'SubagentDenied',
+  'SubagentSettled',
   'UserToolResultRecorded',
   'UserLocalToolSettled',
   'UserResearchToolSettled',
@@ -100,11 +107,19 @@ function currentRun(store: Records, taskId: string): string | null {
   return store.getRecord<UserTaskState>('user-state', taskId)?.runId ?? null;
 }
 
-export function readSessionInfo(store: Records, raw: unknown): SessionInfo | null {
+export function readSessionInfo(
+  store: Records,
+  artifacts: Artifacts,
+  raw: unknown,
+): SessionInfo | null {
   const ref = sessionLookup.parse(raw);
-  return store.db.transaction(() => sessionInfo(store, ref)).deferred();
+  return store.db.transaction(() => sessionInfo(store, artifacts, ref)).deferred();
 }
-function sessionInfo(store: Records, ref: z.infer<typeof sessionLookup>): SessionInfo | null {
+function sessionInfo(
+  store: Records,
+  artifacts: Artifacts,
+  ref: z.infer<typeof sessionLookup>,
+): SessionInfo | null {
   const matches = 'title' in ref ? conversationsTitled(store.db, ref.title) : [];
   if (matches.length > 1)
     throw new HoraeError(
@@ -140,7 +155,15 @@ function sessionInfo(store: Records, ref: z.infer<typeof sessionLookup>): Sessio
       ownerEpoch: task.ownerEpoch,
       runId,
     },
-    run: runId ? publicRun(store, requiredRun(store, taskId, runId), true) : null,
+    run: runId
+      ? publicRun(
+          store,
+          new HistoricalToolOutcome(store, artifacts, taskId).run(
+            requiredRun(store, taskId, runId),
+          ),
+          true,
+        )
+      : null,
   };
 }
 
@@ -150,17 +173,19 @@ export function readSessionRunResult(
   raw: unknown,
 ): SessionRunResult {
   const { taskId, runId } = runRef.parse(raw);
-  const run = requiredRun(store, taskId, runId);
+  const history = new HistoricalToolOutcome(store, artifacts, taskId);
+  const run = history.run(requiredRun(store, taskId, runId));
   return {
     run: publicRun(store, run, currentRun(store, taskId) === runId),
     timing: readSessionTiming(store, run),
-    lastMessage: runMessage(store, artifacts, run, 262_144),
+    lastMessage: runMessage(store, artifacts, history, run, 262_144),
   };
 }
 
 function projectEvent(
   store: Records,
   artifacts: Artifacts,
+  history: HistoricalToolOutcome,
   run: UserRunRecord,
   row: EventRow,
 ): RunEvent | null {
@@ -181,11 +206,23 @@ function projectEvent(
       : null;
   }
   if (row.type === 'UserProposalRecorded') {
-    const message = runMessage(store, artifacts, run, 8192, detail);
+    const message = runMessage(store, artifacts, history, run, 8192, detail);
     return message ? { ...stamp, type: 'message', message } : null;
   }
-  if (typeof detail.requestId !== 'string') return null;
-  const toolId = detail.requestId;
+  let requestId = detail.requestId;
+  if (row.type === 'SubagentSettled' || row.type === 'SubagentStarted') {
+    if (typeof detail.subagentId !== 'string') return null;
+    const child = store.getRecord<SubagentRecord>('subagent', detail.subagentId);
+    if (
+      child?.id !== detail.subagentId ||
+      child.taskId !== run.taskId ||
+      (row.type === 'SubagentStarted' && child.toolRequestId !== requestId)
+    )
+      return null;
+    requestId = child.toolRequestId;
+  }
+  if (typeof requestId !== 'string') return null;
+  const toolId = requestId;
   const tool = store.getRecord<UserToolRequest>('user-tool-request', toolId);
   if (tool?.id !== toolId || tool.taskId !== run.taskId) return null;
   const turn = store.getRecord<UserTurnRecord>('user-turn', tool.sourceTurnId);
@@ -199,6 +236,18 @@ function projectEvent(
     return typeof detail.name === 'string'
       ? { ...stamp, type: 'tool.started', toolId, name: detail.name }
       : null;
+  if (row.type === 'UserToolDenied' || row.type === 'SubagentDenied')
+    return { ...stamp, type: 'tool.finished', toolId, status: 'DENIED' };
+  if (row.type === 'SubagentStarted' || row.type === 'SubagentSettled') {
+    if (tool.call.name !== 'agent.delegate') return null;
+    if (row.type === 'SubagentStarted')
+      return { ...stamp, type: 'tool.started', toolId, name: tool.call.name };
+    return typeof detail.state === 'string'
+      ? { ...stamp, type: 'tool.finished', toolId, status: detail.state }
+      : null;
+  }
+  if (detail.historical === true || detail.current === false)
+    return { ...stamp, type: 'tool.finished', toolId, status: 'STALE' };
   const status = detail.status ?? detail.resultStatus;
   return typeof status === 'string' ? { ...stamp, type: 'tool.finished', toolId, status } : null;
 }
@@ -206,7 +255,8 @@ function projectEvent(
 /** One actor read establishes that the event page and run outcome describe the same committed state. */
 export function readSessionRunEvents(store: Records, artifacts: Artifacts, raw: unknown) {
   const { taskId, runId, after } = eventPageInput.parse(raw);
-  const run = requiredRun(store, taskId, runId);
+  const history = new HistoricalToolOutcome(store, artifacts, taskId);
+  const run = history.run(requiredRun(store, taskId, runId));
   const rows = store.db
     .prepare(
       `SELECT seq,type,json,created_at FROM events WHERE task_id=? AND seq>?
@@ -216,7 +266,7 @@ export function readSessionRunEvents(store: Records, artifacts: Artifacts, raw: 
   const page = rows.slice(0, PAGE_SIZE);
   return {
     events: page.flatMap((row) => {
-      const event = projectEvent(store, artifacts, run, row);
+      const event = projectEvent(store, artifacts, history, run, row);
       return event ? [event] : [];
     }),
     cursor: page.at(-1)?.seq ?? after,

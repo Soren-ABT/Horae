@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import { DomainModeSchema } from './modes.js';
-import { ResearchDeliveryAcknowledgmentSchema } from './research.js';
 import { AttachmentSelectionsSchema, type AttachmentSelection } from './attachments.js';
 import { WorkspaceFileInputSchema } from './workspace.js';
 import { CreateModelTaskInputSchema, PublicPriceProfileSchema } from './model-task-plan.js';
@@ -84,14 +83,21 @@ export const SubmitUserMessageInputSchema = z
     message: z.string().trim().max(32768),
     attachments: AttachmentSelectionsSchema.optional(),
     intent: z.enum(['SAVE', 'ADVANCE', 'QUEUE', 'INTERRUPT']),
+    expectedQueue: z.array(Id).max(32).optional(),
     expectedInputVersion: Revision,
     expectedContractVersion: Revision,
     expectedAuthorizationVersion: Revision,
     expectedOwnerEpoch: Revision,
     expectedRunId: Id.nullable(),
     runPolicy: z.strictObject({ maxSteps: UserRunMaxStepsSchema }).optional(),
+    enableProjectEdits: z.literal(true).optional(),
   })
   .superRefine((input, context) => {
+    if (input.expectedQueue && input.intent !== 'INTERRUPT')
+      context.addIssue({
+        code: 'custom',
+        message: 'Only interrupts may supersede the confirmed queue',
+      });
     if (!input.message && !input.attachments?.length)
       context.addIssue({
         code: 'custom',
@@ -139,7 +145,27 @@ export const ApplyUserInboxInputSchema = z.strictObject({
   expectedOwnerEpoch: Revision,
 });
 
-export const GetUserSubmissionInputSchema = z.strictObject({ taskId: Id, submissionId: Id });
+export const EditUserInboxQueueInputSchema = z.strictObject({
+  taskId: Id,
+  expectedOrder: z.array(Id).min(1).max(32),
+  action: z.discriminatedUnion('kind', [
+    z.strictObject({ kind: z.literal('REORDER'), order: z.array(Id).min(2).max(32) }),
+    z.strictObject({ kind: z.literal('REMOVE'), submissionId: Id }),
+    z.strictObject({
+      kind: z.literal('REPLACE'),
+      submissionId: Id,
+      replacementId: Id,
+      message: SubmitUserMessageInputSchema.shape.message,
+    }),
+  ]),
+});
+export type EditUserInboxQueueInput = z.infer<typeof EditUserInboxQueueInputSchema>;
+
+export const GetUserSubmissionInputSchema = z.strictObject({
+  taskId: Id,
+  submissionId: Id,
+  includeQueuedText: z.literal(true).optional(),
+});
 
 export interface UserSubmissionReceipt {
   attachments?: AttachmentSelection[];
@@ -176,6 +202,8 @@ export interface UserSubmissionReceipt {
 export interface UserSubmissionResult {
   receipt: UserSubmissionReceipt;
   view: TaskView;
+  /** Only included on explicit reads of a pending, editable queue item. */
+  queuedText?: string;
 }
 
 export interface UserInboxYieldResult {
@@ -183,14 +211,24 @@ export interface UserInboxYieldResult {
   view: TaskView;
 }
 
-export interface UserInboxPage {
+export interface PendingUserMessage extends Pick<
+  UserSubmissionReceipt,
+  'submissionId' | 'sequence' | 'messageExcerpt' | 'messageTruncated'
+> {
+  attachmentCount?: number;
+  reorderable?: false;
+}
+
+export interface UserInboxQueueView {
+  revision: number;
+  pending: PendingUserMessage[];
+}
+
+export interface UserInboxPage extends Partial<UserInboxQueueView> {
   items: UserSubmissionReceipt[];
   total: number;
-  /** Includes pending messages outside the displayed history page. */
-  pending?: Pick<
-    UserSubmissionReceipt,
-    'submissionId' | 'sequence' | 'messageExcerpt' | 'messageTruncated'
-  >[];
+  /** Dispatch order, including messages outside the history page. */
+  pending?: PendingUserMessage[];
   nextAfterSequence: number | null;
   hasMore: boolean;
 }
@@ -198,14 +236,6 @@ export interface UserInboxPage {
 export const PauseUserTaskInputSchema = z.strictObject(Ref);
 
 export const ResumeUserTaskInputSchema = z.strictObject({ ...Ref, runId: Id });
-
-export const ReviewUserTaskInputSchema = z.strictObject({
-  ...Ref,
-  turnId: Id,
-  artifactHash: Hash,
-  decision: z.enum(['APPROVE', 'REJECT']),
-  researchAcknowledgment: ResearchDeliveryAcknowledgmentSchema.optional(),
-});
 
 export const UserNextTurnInputSchema = z.strictObject({
   id: Id,
@@ -281,6 +311,8 @@ export interface UserWorkspace {
   state: 'ACTIVE' | 'REVOKED';
   authorizationVersion: number;
   writtenBytesUsed: number;
+  /** Verified bytes already present before successful appends. */
+  reusedPrefixBytes?: number;
   writtenBytesReserved: number;
   review: UserWorkspaceReview | null;
 }

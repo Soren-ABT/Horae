@@ -9,7 +9,7 @@
   position-visibility: anchors-visible;
   font-family: var(--font-sans);
   font-size: var(--text-sm);
-  line-height: 1.4;
+  line-height: var(--leading-base);
 }
 .conversation-preview {
   position-area: right span-bottom;
@@ -20,12 +20,13 @@
     flip-block flip-inline,
     --chat-preview-below;
   box-sizing: border-box;
-  width: min(318px, 90vw);
-  max-height: min(24rem, 80vh);
+  width: min(312px, 85vw);
+  max-height: min(24rem, 75dvh);
   overflow-y: auto;
+  overscroll-behavior: contain;
   margin: 0 5px;
-  padding: 10px 12px;
-  border: 1px solid var(--line-strong);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   color: var(--text-secondary);
   background: var(--surface);
@@ -37,13 +38,16 @@
 }
 .conversation-preview:popover-open {
   display: grid;
-  gap: 6px;
+  gap: var(--space-1);
 }
 .conversation-preview header,
 .conversation-preview > div {
   display: flex;
   align-items: baseline;
   gap: 7px;
+}
+.conversation-preview header {
+  margin-bottom: var(--space-1);
 }
 .conversation-preview strong,
 .conversation-preview > div span {
@@ -53,8 +57,9 @@
 .conversation-preview strong {
   flex: 1;
   color: var(--text);
-  font-weight: 600;
-  text-wrap: balance;
+  font-weight: 500;
+  font-size: var(--text-base);
+  white-space: normal;
 }
 .conversation-preview svg {
   flex: none;
@@ -63,6 +68,7 @@
 .conversation-preview time {
   flex: none;
   font-size: var(--text-xs);
+  white-space: nowrap;
 }
 .conversation-quick-actions {
   position: absolute;

@@ -97,7 +97,7 @@ export function useWorkspaceActivityInspection(
       const group =
         entry.turnId &&
         viewport.querySelector<HTMLElement>(
-          `[data-activity-turn-id="${CSS.escape(entry.turnId)}"]`,
+          `[data-activity-turn-id="${CSS.escape(entry.turnId)}"], [data-activity-turns~="${CSS.escape(entry.turnId)}"]`,
         );
       if (group && visibleElement(group)) {
         visit = { ...start, scope: group, inPanel: false };

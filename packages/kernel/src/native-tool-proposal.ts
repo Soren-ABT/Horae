@@ -1,19 +1,43 @@
 import { canonicalJson } from '../../contracts/src/index.js';
+import {
+  inspectTextToolEnvelope,
+  isMisplacedNativeToolText,
+} from '../../contracts/src/text-tool-envelope.js';
 import { WorkProposalSchema, type WorkProposal } from '../../contracts/src/user-task.js';
 import {
   NATIVE_REPORT_DELIVERY_FUNCTION,
   nativeReportDeliveryProposal,
 } from './native-report-delivery.js';
-import type { NativeCompletion } from '../../providers/src/native-conversation.js';
+import {
+  nativeToolWireName,
+  type NativeCompletion,
+} from '../../providers/src/native-conversation.js';
 import type { ProviderRequest } from '../../providers/src/types.js';
-import { resolveNativeCall, toolNamesFromEnvelope } from './tool-registry.js';
+import { isIndependentRead } from './tool-batch.js';
+import {
+  workspaceEditDeclaration,
+  logicalNativeToolName,
+  resolveNativeCall,
+  toolDefinition,
+  toolNamesFromEnvelope,
+} from './tool-registry.js';
 import {
   declaresNativeFunction,
   nativeDialogueProposal,
   NATIVE_DIALOGUE_FUNCTION,
 } from './native-dialogue-control.js';
+import { NATIVE_HISTORY_FUNCTION, nativeHistoryProposal } from './native-history-control.js';
+import {
+  NATIVE_WORKSPACE_QUESTION,
+  workspaceQuestionProposal,
+} from './native-workspace-question.js';
 
-const controlNames: readonly string[] = [NATIVE_DIALOGUE_FUNCTION, NATIVE_REPORT_DELIVERY_FUNCTION];
+const controlNames: readonly string[] = [
+  NATIVE_DIALOGUE_FUNCTION,
+  NATIVE_REPORT_DELIVERY_FUNCTION,
+  NATIVE_HISTORY_FUNCTION,
+  NATIVE_WORKSPACE_QUESTION,
+];
 export const isNativeControlName = (name: unknown) =>
   typeof name === 'string' && controlNames.includes(name);
 export function advertisedNativeControls(native: ProviderRequest['native']) {
@@ -44,6 +68,15 @@ function completionText(completion: NativeCompletion): string {
   return pieces.join('').trim();
 }
 
+/** A bare text proposal can request regeneration, never authorize a native action. */
+export function missingNativeCall(
+  completion: NativeCompletion,
+  reason: string,
+  text: string,
+): boolean {
+  return !completion.calls.length && (reason === 'tool_calls' || isMisplacedNativeToolText(text));
+}
+
 /** The packet a native turn was built from, whichever marker it used. */
 function promptPacket(prompt?: string): Record<string, unknown> | null {
   if (!prompt) return null;
@@ -65,6 +98,37 @@ export function advertisedToolsInPrompt(prompt?: string): string[] {
   return toolNamesFromEnvelope(promptPacket(prompt)?.availableToolCallSchema);
 }
 
+// Only the kernel's original packet can restrict an otherwise allowed edit.
+// This never grants a path. Check every edit in the proposal before queueing any.
+export function outsideIssuedTargets(calls: NonNullable<WorkProposal['tool']>[], prompt?: string) {
+  const writes = calls.filter((c) => c.name === 'workspace.edit');
+  if (!writes.length) return false;
+  const progress = promptPacket(prompt)?.deliveryProgress as
+    { exclusivePaths?: unknown; targets?: Array<{ path?: unknown }> } | undefined;
+  if (progress?.exclusivePaths !== true) return false;
+  if (!Array.isArray(progress.targets) || !progress.targets.length) return true;
+  const allowed = new Set(progress.targets.map((t) => t?.path));
+  return writes.some((c) => c.arguments.edits.some((e) => !allowed.has(e.path)));
+}
+
+/** Both the wrapper and native paths retain the original packet on the issued request. */
+export function permitsIssuedEdit(
+  call: NonNullable<WorkProposal['tool']>,
+  prompt?: string,
+): boolean {
+  if (call.name !== 'workspace.edit') return true;
+  const required = new Set(call.arguments.edits.map((edit) => edit.op));
+  if (!required.has('append') && !required.has('patch')) return true;
+  const envelope = promptPacket(prompt)?.availableToolCallSchema;
+  return (['append', 'patch'] as const).every(
+    (op) => !required.has(op) || workspaceEditDeclaration(envelope, op) === 'offered',
+  );
+}
+
+export function issuedBeforeEdit(prompt: string, op: 'append' | 'patch'): boolean {
+  return workspaceEditDeclaration(promptPacket(prompt)?.availableToolCallSchema, op) === 'legacy';
+}
+
 export function nativeToolArguments(args: unknown): unknown {
   if (!args || typeof args !== 'object' || Array.isArray(args) || !('coordination' in args))
     return args;
@@ -78,11 +142,62 @@ function legacyWrappedTool(args: unknown): WorkProposal['tool'] {
   return parsed.success ? parsed.data : undefined;
 }
 
+/** Record the issued wire grant with refused calls so a later session replays the same outcome. */
+export function bindNativeCallGrants(
+  completion: NativeCompletion,
+  request: ProviderRequest,
+): NativeCompletion {
+  const offered = advertisedToolsInPrompt(request.prompt);
+  const calls = completion.calls.map((call) => {
+    const wrapped = call.name === 'horae_tool' ? legacyWrappedTool(call.arguments) : undefined;
+    const name = wrapped?.name ?? logicalNativeToolName(call.name);
+    if (!toolDefinition(name)) return call;
+    const declared =
+      declaresNativeFunction(request.native, nativeToolWireName(name)) ||
+      (wrapped && declaresNativeFunction(request.native, 'horae_tool'));
+    return declared && offered.includes(name) ? call : { ...call, notDeclared: true as const };
+  });
+  return { ...completion, calls };
+}
+
+/** Both proposal construction and receipt playback use this same ordered selection.
+ * V2 can reject malformed reads after a leading, independently admissible edit.
+ * Never dispatch a write past a failed prerequisite or change historical batches. */
+export function isolatedReadCalls(completion: NativeCompletion, advertised: readonly string[]) {
+  const mode = completion.toolBatchMode;
+  if (mode !== 'isolated-reads-v1' && mode !== 'isolated-reads-v2') return;
+  const leadingEdit =
+    mode === 'isolated-reads-v2' &&
+    completion.calls[0]?.name === nativeToolWireName('workspace.edit');
+  const accepted: NativeCompletion['calls'] = [];
+  for (const call of completion.calls) {
+    const args = call.arguments;
+    if (args && typeof args === 'object' && ('coordination' in args || 'knowledgeTarget' in args))
+      return;
+    const wrapped = call.name === 'horae_tool' ? legacyWrappedTool(args) : undefined;
+    const name = wrapped?.name ?? logicalNativeToolName(call.name);
+    const edit = leadingEdit && call === completion.calls[0];
+    if (!edit && !isIndependentRead(name)) return;
+    const resolution = resolveNativeCall(name, wrapped?.arguments ?? args, advertised);
+    if (resolution.kind === 'call' && !call.notDeclared) accepted.push(call);
+    else if (leadingEdit && (edit || call.notDeclared || resolution.kind !== 'invalid')) return;
+  }
+  if (accepted.length && accepted.length < completion.calls.length) return accepted;
+}
+
 export function nativeToolRejection(
   call: NativeCompletion['calls'][number],
   advertised: readonly string[],
   batchReason: string | undefined,
 ): string {
+  if (call.notDeclared)
+    return canonicalJson({
+      version: 1,
+      status: 'TOOL_NOT_ADVERTISED',
+      ...(call.name === 'horae_tool' && { code: 'TOOL_POLICY_DENIED' }),
+      tool: legacyWrappedTool(call.arguments)?.name ?? logicalNativeToolName(call.name),
+      reason: 'This call was outside the tools advertised by the issued request.',
+    });
   if (isNativeControlName(call.name))
     return canonicalJson({
       version: 1,
@@ -121,12 +236,21 @@ export function nativeToolRejection(
       reason: 'This request did not advertise that tool; tools.discover expands grants.',
       advertised,
     });
+  if (resolution.kind === 'call' && batchReason)
+    return canonicalJson({
+      version: 1,
+      status: 'BATCH_ABORTED',
+      executed: false,
+      tool: call.name,
+      reason:
+        'The batch was not admitted. This call did not run. Correct the failing member or submit the required operation separately against the current state.',
+      batchReason,
+    });
   return canonicalJson({
     version: 1,
     status: 'INVALID_ARGUMENTS',
     tool: call.name,
-    reason:
-      resolution.kind === 'invalid' ? resolution.reason : (batchReason ?? 'Invalid arguments.'),
+    reason: resolution.kind === 'invalid' ? resolution.reason : 'Invalid arguments.',
   });
 }
 
@@ -137,6 +261,8 @@ export function nativeToolProposal(
   advertised: readonly string[] = advertisedToolsInPrompt(prompt),
 ): WorkProposal | null {
   if (!completion.calls.length && !continuation) return null;
+  const reads = isolatedReadCalls(completion, advertised);
+  if (reads) completion = { ...completion, calls: reads };
   let frontier: WorkProposal['frontier'] = {
     summary: 'Continue the current work.',
     nextSteps: [],
@@ -153,7 +279,10 @@ export function nativeToolProposal(
         unresolved: raw.unresolved,
       });
   }
-  const text = completionText(completion);
+  const rawText = completionText(completion);
+  // An empty commentary means the entire text was a protocol copy. The
+  // independently issued native items supply the only dispatchable arguments.
+  const text = inspectTextToolEnvelope(rawText)?.commentary ?? rawText;
   if (!completion.calls.length)
     return {
       version: 1,
@@ -161,6 +290,10 @@ export function nativeToolProposal(
       message: text || 'Continuing the provider session.',
       frontier,
     };
+  if (completion.calls.some((call) => call.name === NATIVE_WORKSPACE_QUESTION))
+    return workspaceQuestionProposal(completion.calls, advertised, frontier);
+  if (completion.calls.some((call) => call.name === NATIVE_HISTORY_FUNCTION))
+    return nativeHistoryProposal(completion.calls, packet, advertised, frontier);
   if (completion.calls.some((call) => call.name === NATIVE_DIALOGUE_FUNCTION))
     return nativeDialogueProposal(completion.calls, packet, advertised, frontier);
   if (completion.calls.some((call) => call.name === NATIVE_REPORT_DELIVERY_FUNCTION))
@@ -173,6 +306,10 @@ export function nativeToolProposal(
    */
   const rejections: string[] = [];
   const calls = completion.calls.map((call) => {
+    if (call.notDeclared) {
+      rejections.push(`TOOL_NOT_ADVERTISED ${call.name}`);
+      return null;
+    }
     if (call.name === 'horae_tool') {
       const tool = legacyWrappedTool(call.arguments);
       if (!tool) {

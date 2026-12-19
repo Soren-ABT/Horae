@@ -5,10 +5,16 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { Engine } from '../../packages/kernel/src/engine.js';
 import { openStore, ArtifactStore } from '../../packages/storage/src/index.js';
 import { canonicalJson } from '../../packages/contracts/src/index.js';
+import type { DomainMode } from '../../packages/contracts/src/modes.js';
 import { estimateReservation } from '../../packages/providers/src/billing.js';
 import type { UserNextTurnResult, WorkProposal } from '../../packages/contracts/src/user-task.js';
 
-export function branchFixture(budget = 500, native = false) {
+export function branchFixture(
+  budget = 500,
+  native = false,
+  mode: DomainMode = 'general',
+  goal = 'Inspect the supplied source.',
+) {
   const directory = mkdtempSync(join(tmpdir(), 'horae-backend-branches-'));
   const store = openStore(directory),
     artifacts = new ArtifactStore(directory),
@@ -27,8 +33,8 @@ export function branchFixture(budget = 500, native = false) {
   });
   const rate = { numerator: 0, denominator: 1 };
   const input = {
-    mode: 'general',
-    goal: 'Inspect the supplied source.',
+    mode,
+    goal,
     connectionId: 'model',
     connectionRevision: 1,
     budgetMicroUsd: budget,

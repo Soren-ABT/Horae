@@ -9,6 +9,9 @@ import {
 import { HoraeError } from '../../contracts/src/index.js';
 import type { ContextMaterial } from './context-materials.js';
 import type { ContextHistory } from './context-history.js';
+import { extendHistory } from './context-history-digest.js';
+import { fitReasoningHistory } from './reasoning-history-window.js';
+import { fitUserHistory, packetBytes, shrinkDirectories } from './context-user-window.js';
 
 function allocateNavigation(
   material: ContextMaterial,
@@ -27,8 +30,12 @@ function allocateNavigation(
     sources: [],
   };
   if (input.reasoning?.origin !== 'AUTO') {
+    const summarized = new Set(history.digest?.entries.map((entry) => entry.id));
     const messageSources: ContextNavigationSource[] = messageIndex
-      .filter((message) => !selected.has(message.id))
+      .filter(
+        (message) =>
+          message.role === 'assistant' && !selected.has(message.id) && !summarized.has(message.id),
+      )
       .map((message) => ({
         kind: 'message',
         id: message.id,
@@ -45,17 +52,24 @@ function allocateNavigation(
       }));
     // Keep both existing page orders and alternate types so neither directory
     // monopolizes the optional byte allowance. This is not relevance ranking.
+    let available = maxBytes - packetBytes(material, prompt);
     for (let i = 0; i < Math.max(messageSources.length, toolSources.length); i++) {
       for (const source of [messageSources[i], toolSources[i]]) {
         if (!source) continue;
+        // Even a metadata-only card has three SHA-256 hex strings.
+        if (Math.min(available, CONTEXT_NAVIGATION_BYTES - navigation.addedBytes) < 3 * 64) break;
         const cards = source.kind === 'message' ? messageNavigation : toolNavigation;
         for (const limit of [CONTEXT_NAVIGATION_PREVIEW_BYTES, 128, 64, 0]) {
           const card = contextNavigationCard(source, limit);
-          cards.set(source.id, card);
-          const next = render();
-          const size = Buffer.byteLength(next);
-          if (size <= maxBytes && size - withoutNavigationBytes <= CONTEXT_NAVIGATION_BYTES) {
-            prompt = next;
+          // Each card adds exactly one property to an existing nonempty row.
+          // Avoid re-encoding the entire request for every prefix length.
+          const field = ',"navigation":' + JSON.stringify(card);
+          const cost = packetBytes(material, field);
+          const bytes = Buffer.byteLength(field);
+          if (cost <= available && navigation.addedBytes + bytes <= CONTEXT_NAVIGATION_BYTES) {
+            cards.set(source.id, card);
+            available -= cost;
+            navigation.addedBytes += bytes;
             navigation.sources.push({
               kind: source.kind,
               id: source.id,
@@ -68,11 +82,17 @@ function allocateNavigation(
             });
             break;
           }
-          cards.delete(source.id);
         }
       }
     }
-    navigation.addedBytes = Buffer.byteLength(prompt) - withoutNavigationBytes;
+    if (navigation.sources.length) {
+      prompt = render();
+      if (
+        Buffer.byteLength(prompt) - withoutNavigationBytes !== navigation.addedBytes ||
+        packetBytes(material, prompt) > maxBytes
+      )
+        throw new HoraeError('CONTEXT_LIMIT', 'Navigation exceeded its serialized allocation');
+    }
   }
   return { prompt, navigation };
 }
@@ -84,30 +104,52 @@ export function allocateContext(
 ) {
   const { input, maxBytes } = material;
   const { toolResults, selectedTools, messages, selected } = history;
-  let prompt = render();
-  while (Buffer.byteLength(prompt) > maxBytes && input.procedures?.cards.length) {
+  // Do not stringify an entire long transcript just to discover it cannot fit.
+  const overfull =
+    messages.reduce((bytes, m) => bytes + (m.role === 'user' ? Buffer.byteLength(m.text) : 0), 0) >
+    maxBytes;
+  let prompt = overfull ? '' : render();
+  if ((overfull || packetBytes(material, prompt) > maxBytes) && input.personalMemory) {
+    delete input.personalMemory;
+    if (!overfull) prompt = render();
+  }
+  while ((overfull || packetBytes(material, prompt) > maxBytes) && input.procedures?.cards.length) {
     input.procedures.cards.pop();
-    prompt = render();
+    if (!overfull) prompt = render();
   }
-  while (Buffer.byteLength(prompt) > maxBytes && input.procedures?.receipts.length) {
+  while (
+    (overfull || packetBytes(material, prompt) > maxBytes) &&
+    input.procedures?.receipts.length
+  ) {
     input.procedures.receipts.shift();
-    prompt = render();
+    if (!overfull) prompt = render();
   }
-  if (Buffer.byteLength(prompt) > maxBytes)
+  // A directory can exceed a small window on its own. Reduce only its page
+  // size before shortening the user's history. No second output reserve here.
+  if (input.adaptiveHistory && !overfull && packetBytes(material, prompt) > maxBytes)
+    prompt = shrinkDirectories(material, history, render);
+  // Older local answers can move to their own authenticated history. Prefer
+  // that to shortening root instructions which fit without the local past.
+  const frame = input.reasoning;
+  const fitLocal = frame
+    ? () => fitReasoningHistory(frame, maxBytes, render, (value) => packetBytes(material, value))
+    : undefined;
+  if (fitLocal && input.adaptiveHistory && !overfull && packetBytes(material, prompt) > maxBytes)
+    prompt = fitLocal();
+  if (overfull || packetBytes(material, prompt) > maxBytes)
+    prompt = fitUserHistory(
+      material,
+      history,
+      render,
+      input.adaptiveHistory && overfull ? fitLocal : undefined,
+    );
+  if (fitLocal && !input.adaptiveHistory && packetBytes(material, prompt) > maxBytes)
+    prompt = fitLocal();
+  if (packetBytes(material, prompt) > maxBytes)
     throw new HoraeError(
       'CONTEXT_LIMIT',
       'Required goal, constraints, user instructions or requested recall exceed the context allocation; nothing was silently dropped',
     );
-  for (const result of toolResults.slice(-3).reverse()) {
-    if (selectedTools.has(result.requestId)) continue;
-    selectedTools.add(result.requestId);
-    const next = render();
-    if (Buffer.byteLength(next) > maxBytes) {
-      selectedTools.delete(result.requestId);
-      break;
-    }
-    prompt = next;
-  }
   const { assistantHistory } = history;
   const recent = assistantHistory.slice(-3).reverse();
   if (input.historySelector === 'RELEVANT' && assistantHistory.length > 3) {
@@ -126,16 +168,28 @@ export function allocateContext(
       if (score === terms.length) break;
     }
   }
-  for (const message of recent) {
-    if (selected.has(message.id)) continue;
-    selected.add(message.id);
-    const next = render();
-    if (Buffer.byteLength(next) > maxBytes) {
-      selected.delete(message.id);
-      break;
+  if (!input.adaptiveHistory) {
+    for (const result of toolResults.slice(-3).reverse()) {
+      if (selectedTools.has(result.requestId)) continue;
+      selectedTools.add(result.requestId);
+      const next = render();
+      if (packetBytes(material, next) > maxBytes) {
+        selectedTools.delete(result.requestId);
+        break;
+      }
+      prompt = next;
     }
-    prompt = next;
-  }
+    for (const message of recent) {
+      if (selected.has(message.id)) continue;
+      selected.add(message.id);
+      const next = render();
+      if (packetBytes(material, next) > maxBytes) {
+        selected.delete(message.id);
+        break;
+      }
+      prompt = next;
+    }
+  } else prompt = extendHistory(material, history, prompt, render, recent);
   const navigated = allocateNavigation(material, history, prompt, render);
   prompt = navigated.prompt;
   const includedMessageIds = messages

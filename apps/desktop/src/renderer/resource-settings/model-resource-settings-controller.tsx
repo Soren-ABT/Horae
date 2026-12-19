@@ -13,12 +13,14 @@ export type ModelResourceSettingsProps = {
   catalog: ModelResourceCatalog;
   onChange: (catalog: ModelResourceCatalog) => void;
   enabled: boolean;
+  onDone?: () => void;
   section?: 'pools' | 'connections';
 };
 export function useModelResourceSettingsController({
   catalog,
   onChange,
   enabled,
+  onDone,
   section = 'pools',
 }: ModelResourceSettingsProps) {
   const [role, setRole] = useState<ResourceRole | null>(null);
@@ -30,19 +32,17 @@ export function useModelResourceSettingsController({
   const [addModelId, setAddModelId] = useState('');
   const [addApiId, setAddApiId] = useState('');
   const [bulkConnection, setBulkConnection] = useState<ApiConnectionSummary | null>(null);
-  const [bulk, setBulk] = useState('');
-  const [bulkStatus, setBulkStatus] = useState('');
   const [memoryProjects, setMemoryProjects] = useState<Array<{ id: string; name: string }>>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
-  const catalogRequest = useRef(0);
-  useEffect(() => {
-    catalogRequest.current += 1;
-    return () => {
-      catalogRequest.current += 1;
-    };
-  }, [bulkConnection?.id, section]);
+  const memoryRequest = useRef(0);
+  useEffect(
+    () => () => {
+      memoryRequest.current++;
+    },
+    [],
+  );
   const pool = catalog.pools.find((item) => item.role === role);
   const memberIds = pool?.members.map((item) => item.modelEntryId) ?? [];
   const execute = async (job: () => Promise<ModelResourceCatalog>) => {
@@ -101,12 +101,10 @@ export function useModelResourceSettingsController({
     );
   };
   const commands = createResourceActions({
+    memoryRequest,
     pool,
     role,
     apiEditor,
-    bulkConnection,
-    bulk,
-    catalogRequest,
     execute,
     action,
     savePool,
@@ -114,9 +112,6 @@ export function useModelResourceSettingsController({
     setApiEditor,
     setModelEditor,
     setAddApiId,
-    setBulkConnection,
-    setBulk,
-    setBulkStatus,
     setMemoryProjects,
     setError,
   });
@@ -125,6 +120,7 @@ export function useModelResourceSettingsController({
     catalog,
     onChange,
     enabled,
+    onDone,
     section,
     role,
     setRole,
@@ -138,16 +134,11 @@ export function useModelResourceSettingsController({
     setAddApiId,
     bulkConnection,
     setBulkConnection,
-    bulk,
-    setBulk,
-    bulkStatus,
-    setBulkStatus,
     memoryProjects,
     setMemoryProjects,
     error,
     setError,
     busy,
-    catalogRequest,
     pool,
     memberIds,
     execute,

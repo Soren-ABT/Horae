@@ -180,10 +180,11 @@ function stageRuntime(directory) {
     cpSync(join(workspace, file), target);
   }
   mkdirSync(join(directory, 'node'));
+  cpSync(join(workspace, 'apps/desktop/out/tex'), join(directory, 'tex'), { recursive: true });
   cpSync(node, join(directory, 'node', nodeName));
   writeFileSync(join(directory, 'package.json'), JSON.stringify({ private: true, type: 'module' }));
   const files = Object.fromEntries(
-    [...entryPoints, 'node/' + nodeName].map((file) => [
+    [...entryPoints, 'node/' + nodeName, 'tex/' + (windows ? 'tectonic.exe' : 'tectonic')].map((file) => [
       file,
       createHash('sha256')
         .update(readFileSync(join(directory, file)))
@@ -226,6 +227,8 @@ verifyFiles(workspace, [
   'apps/desktop/out/main/index.js',
   'apps/desktop/out/preload/index.cjs',
   'apps/desktop/out/renderer/index.html',
+  'apps/desktop/out/renderer/preview/index.html',
+  'apps/desktop/out/tex/' + (windows ? 'tectonic.exe' : 'tectonic'),
   windows
     ? 'node_modules/electron/dist/electron.exe'
     : mac
@@ -254,7 +257,7 @@ try {
         directories: { app: 'apps/desktop', output },
         electronVersion: electron.version,
         electronDist: join(workspace, 'node_modules/electron/dist'),
-        files: ['out/**/*', '!**/node_modules/**', '!**/*.map'],
+        files: ['out/**/*', '!out/tex/**/*', '!**/node_modules/**', '!**/*.map'],
         extraResources: [
           { from: join(workspace, 'apps/desktop/browser-assets'), to: 'browser-assets' },
           {
@@ -263,6 +266,7 @@ try {
             filter: [
               'dist/**/*',
               'native/**/*',
+              'tex/**/*',
               'node/**/*',
               'package.json',
               runtimeManifest,
@@ -338,7 +342,17 @@ try {
     'app.asar',
     ...entryPoints,
     'node/' + nodeName,
+    'tex/' + (windows ? 'tectonic.exe' : 'tectonic'),
     'node_modules/zod/package.json',
+    'node_modules/@xmldom/xmldom/package.json',
+    'dist/packages/knowledge/resources/ieee-skills.json',
+    'dist/packages/knowledge/resources/LICENSE.ieee-skills',
+    'dist/packages/notices/LICENSE',
+    'dist/packages/notices/NOTICE',
+    'dist/packages/notices/THIRD_PARTY_NOTICES.md',
+    'dist/packages/notices/LICENSE.moby-profiles',
+    'dist/packages/kernel/agent-defaults/AGENTS.md',
+    'dist/packages/kernel/agent-defaults/Horae-AgentMD.md',
     `node_modules/better-sqlite3/prebuilds/${platform}.node`,
     ...(windows
       ? [

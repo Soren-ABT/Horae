@@ -487,7 +487,7 @@ describe('user task authority and durable bounded runs', () => {
     expect(state.root.acceptancePolicy).toBe('delivery');
     expect(state.run).toBeNull();
     expect(state.messages).toEqual([]);
-    expect(state.view.task.criteria[0]!.checkerId).toBe('human.review');
+    expect(state.view.task.criteria[0]!.checkerId).toBe('delivery');
     await expect(
       env.client.command(
         command('task.accept', {
@@ -556,7 +556,7 @@ describe('user task authority and durable bounded runs', () => {
   });
 
   it.each([
-    { receipt: true, expectedStatus: 'VERIFYING' },
+    { receipt: true, expectedStatus: 'READY' },
     { receipt: false, expectedStatus: 'READY' },
   ])(
     'restores a candidate with selection receipt $receipt as $expectedStatus',
@@ -596,22 +596,12 @@ describe('user task authority and durable bounded runs', () => {
       clients.push(env.client);
       const restored = await get(env);
       expect(restored.view.task.status).toBe(expectedStatus);
-      if (!receipt) {
-        expect(restored.state.candidate).toBeNull();
-        return;
-      }
       expect(restored.state.candidate).toMatchObject({
         turnId: candidate.turnId,
         artifactHash: candidate.artifactHash,
       });
-      const reviewed = await mutate(env.client, 'Review', {
-        taskId: env.taskId,
-        expectedRevision: restored.view.task.revision,
-        turnId: candidate.turnId,
-        artifactHash: candidate.artifactHash,
-        decision: 'APPROVE',
-      });
-      expect(reviewed.result.task.status).toBe('ACCEPTED');
+      expect(restored.allowedActions.review).toBe(false);
+      expect(restored.allowedActions.start).toBe(true);
     },
   );
   it('supplement and version commit once; late old results only archive and bill', async () => {

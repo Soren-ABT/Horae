@@ -1,5 +1,9 @@
 /** Required/non-null writer fields; partial writer variants use the intersection, then domain schemas validate nested references. */
 export const USER_RECORD_REQUIRED_FIELDS: Readonly<Record<string, string>> = {
+  'global-memory-profile': 'revision enabled items',
+  'global-memory-scope': 'taskId revision paused',
+  'agentmd-profile': 'revision enabled builtin personal',
+  'agentmd-run': 'taskId runId sources',
   'artifact-export': 'id taskId artifactHash fileName bytes createdAt',
   'attachment-intake':
     'requestId intentHash revision state createdAt updatedAt sources profileHash resourceHash attempts attemptId ownerEpoch activeProcess exitUnconfirmed cancelRequested diagnostics manifestHash registrationHash',
@@ -202,6 +206,10 @@ export const USER_RECORD_REQUIRED_FIELDS: Readonly<Record<string, string>> = {
     'id taskId runId ordinal turnKey inputVersion contractVersion operationId status contextArtifactHash requestArtifactHash responseArtifactHash proposalKind',
 };
 export const USER_RECORD_NONNULL_FIELDS: Readonly<Record<string, string>> = {
+  'global-memory-profile': 'revision enabled items',
+  'global-memory-scope': 'taskId revision paused',
+  'agentmd-profile': 'revision enabled',
+  'agentmd-run': 'taskId runId sources',
   'artifact-export': 'id taskId artifactHash fileName bytes createdAt',
   'attachment-intake':
     'requestId intentHash revision state createdAt updatedAt sources profileHash resourceHash attempts ownerEpoch exitUnconfirmed cancelRequested diagnostics',

@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import { useEffect, useState } from 'react';
 import type { UserSubagentView } from '../../../../../../packages/contracts/src/subagent.js';
 import type { TaskView } from '../../../../../../packages/contracts/src/task-view.js';
@@ -14,7 +15,7 @@ function DelegateAnswer({
 }: {
   hash: string;
   agentId: string;
-  onArtifact: (hash: string) => void;
+  onArtifact?: ((hash: string) => void) | undefined;
 }) {
   const [answer, setAnswer] = useState<string | null>();
   const [error, setError] = useState('');
@@ -31,17 +32,17 @@ function DelegateAnswer({
           result?.subagentId !== agentId ||
           (result.answer !== null && typeof result.answer !== 'string')
         )
-          throw new Error('这份原件无法显示为委派报告。');
+          throw new Error(t('这份原件无法显示为委派报告。'));
         setAnswer(result.answer);
       })
       .catch((failure: unknown) => {
         if (active)
           setError(
             failure instanceof SyntaxError
-              ? '这份原件无法显示为委派报告。'
+              ? t('这份原件无法显示为委派报告。')
               : failure instanceof Error
                 ? failure.message
-                : '无法读取委派结果。',
+                : t('无法读取委派结果。'),
           );
       });
     return () => {
@@ -49,26 +50,28 @@ function DelegateAnswer({
     };
   }, [hash, agentId, retry]);
   return (
-    <article className="side-delegate-answer" aria-label="委派结果">
+    <article className="side-delegate-answer" aria-label={t('委派结果')}>
       {error ? (
         <div className="side-agent-feedback">
           <p role="alert">{error}</p>
           <button type="button" className="text-button" onClick={() => setRetry((n) => n + 1)}>
-            重新读取
+            {t('重新读取')}
           </button>
         </div>
       ) : answer === undefined ? (
         <p className="side-muted" role="status">
-          正在读取委派结果…
+          {t('正在读取委派结果…')}
         </p>
       ) : answer ? (
         <ChatContent text={answer} />
       ) : (
-        <p className="side-muted">此次委派没有返回正文。</p>
+        <p className="side-muted">{t('此次委派没有返回正文。')}</p>
       )}
-      <button type="button" className="side-result-link" onClick={() => onArtifact(hash)}>
-        查看结果原件 <Icon name="external" size={13} />
-      </button>
+      {onArtifact && (
+        <button type="button" className="side-result-link" onClick={() => onArtifact(hash)}>
+          {t('查看结果原件')} <Icon name="external" size={13} />
+        </button>
+      )}
     </article>
   );
 }
@@ -80,7 +83,7 @@ export function DelegateDetail({
 }: {
   record: UserSubagentView;
   view: TaskView;
-  onArtifact: (hash: string) => void;
+  onArtifact?: ((hash: string) => void) | undefined;
 }) {
   const duration = record.settledAt
     ? Date.parse(record.settledAt) - Date.parse(record.createdAt)
@@ -89,26 +92,28 @@ export function DelegateDetail({
     <>
       <details className="side-agent-run">
         <summary>
-          <span>{delegateStatus[record.state]}</span>
-          {duration !== null && duration >= 0 && <span>用时 {formatDuration(duration)}</span>}
+          <span>{t(delegateStatus[record.state])}</span>
+          {duration !== null && duration >= 0 && (
+            <span>{t('用时 {duration}', { duration: formatDuration(duration) })}</span>
+          )}
           <Icon name="chevron" size={13} />
         </summary>
         <dl>
-          <dt>开始</dt>
+          <dt>{t('开始')}</dt>
           <dd>{displayDate(record.createdAt)}</dd>
-          <dt>截止</dt>
+          <dt>{t('截止')}</dt>
           <dd>{displayDate(record.deadline)}</dd>
           {record.settledAt && (
             <>
-              <dt>结束</dt>
+              <dt>{t('结束')}</dt>
               <dd>{displayDate(record.settledAt)}</dd>
             </>
           )}
-          <dt>分配额度</dt>
+          <dt>{t('分配额度')}</dt>
           <dd>{budgetAmount(view, record.budgetLimit)}</dd>
-          <dt>轮数上限</dt>
-          <dd>{record.maxSteps} 轮</dd>
-          <dt>委派编号</dt>
+          <dt>{t('轮数上限')}</dt>
+          <dd>{t('{count} 轮', { count: record.maxSteps })}</dd>
+          <dt>{t('委派编号')}</dt>
           <dd>{record.id}</dd>
         </dl>
       </details>
@@ -124,20 +129,20 @@ export function DelegateDetail({
         <>
           {record.goal && (
             <>
-              <h3>委派目标</h3>
+              <h3>{t('委派目标')}</h3>
               <p className="side-prose">{record.goal}</p>
             </>
           )}
           {record.state === 'RUNNING' && (
             <p className="side-muted" role="status">
-              完成后，结果会显示在这里。
+              {t('完成后，结果会显示在这里。')}
             </p>
           )}
         </>
       )}
       {record.resultArtifactHash && record.goal && (
         <details className="side-agent-goal">
-          <summary>委派目标</summary>
+          <summary>{t('委派目标')}</summary>
           <p className="side-prose">{record.goal}</p>
         </details>
       )}

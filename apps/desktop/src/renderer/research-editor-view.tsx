@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { RESEARCH_LIMITS } from '../../../../packages/contracts/src/research.js';
 import type { ResearchViewModel } from './research-controller.js';
 import { blankDraft } from './research-draft.js';
@@ -39,7 +40,7 @@ export function ResearchDraftRevisionControls(props: ResearchDraftRevisionContro
             checked={rebaseConfirmed}
             onChange={(event) => setRebaseConfirmed(event.target.checked)}
           />
-          已保存版本发生变化；保留本机草稿。我已核对，准备以当前版本重新提交。
+          {t('已保存版本发生变化；保留本机草稿。我已核对，准备以当前版本重新提交。')}
         </label>
       )}
       {staleDraft && data.draft && (
@@ -60,7 +61,7 @@ export function ResearchDraftRevisionControls(props: ResearchDraftRevisionContro
             setImportError('');
           }}
         >
-          用当前证据包替换本机草稿
+          {t('用当前证据包替换本机草稿')}
         </button>
       )}
     </>
@@ -74,7 +75,7 @@ export function ResearchClaimsEditor(props: ResearchClaimsEditorProps) {
   return (
     <>
       <label>
-        证据包标题
+        {t('证据包标题')}
         <input
           value={draft!.title}
           maxLength={256}
@@ -107,7 +108,7 @@ export function ResearchClaimsEditor(props: ResearchClaimsEditorProps) {
           }))
         }
       >
-        添加主张
+        {t('添加主张')}
       </button>
     </>
   );
@@ -177,9 +178,9 @@ export function ResearchEditor(props: ResearchEditorProps) {
   return (
     <>
       <details open={editorOpen} onToggle={(event) => setEditorOpen(event.currentTarget.open)}>
-        <summary ref={editorSummary}>编辑与提交草稿</summary>
+        <summary ref={editorSummary}>{t('编辑与提交草稿')}</summary>
         <p className="research-note">
-          草稿和证据关系是提交者的解释。来源检查与计算检查不会自动证明这些解释。
+          {t('草稿和证据关系是提交者的解释。来源检查与计算检查不会自动证明这些解释。')}
         </p>
         {storageError && (
           <p className="research-error" role="alert">
@@ -204,7 +205,7 @@ export function ResearchEditor(props: ResearchEditorProps) {
               setStorageError('');
             }}
           >
-            从当前证据包建立本机草稿
+            {t('从当前证据包建立本机草稿')}
           </button>
         ) : (
           <div className="research-form">
@@ -224,9 +225,9 @@ export function ResearchEditor(props: ResearchEditorProps) {
               disabled={locked || !data.allowedActions.propose || (staleDraft && !rebaseConfirmed)}
               onClick={submit}
             >
-              {isPending('research-propose') ? '正在保存…' : '提交为新证据包版本'}
+              {isPending('research-propose') ? t('正在保存…') : t('提交为新证据包版本')}
             </button>
-            <small>保存与检查不会启动模型、增加推进轮次或自动执行实验。</small>
+            <small>{t('保存与检查不会启动模型、增加推进轮次或自动执行实验。')}</small>
           </div>
         )}
       </details>

@@ -25,14 +25,14 @@
   gap: 6px;
 }
 .connection-service {
-  padding: 6px 10px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
+  padding: 7px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: inherit;
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
-.connection-service:hover {
+.connection-service:hover:not([aria-pressed='true']) {
   background: var(--surface-soft);
 }
 .connection-parameters {
@@ -74,10 +74,10 @@
   color: var(--text-muted);
 }
 .connection-test-result[data-status='success'] {
-  color: #2e7961;
+  color: var(--positive);
 }
 .connection-test-result[data-status='error'] {
-  color: #ab4545;
+  color: var(--danger);
 }
 @media (max-width: 640px) {
   .connection-parameter-grid {

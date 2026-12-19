@@ -24,6 +24,7 @@ import { estimateReservation } from '../../providers/src/billing.js';
 import type { UserRunRecord } from '../../contracts/src/user-task.js';
 import type { Store, ArtifactStore } from '../../storage/src/index.js';
 import type { ReasoningHost } from './reasoning-state.js';
+import { complementaryReasoningSlot } from './reasoning-pool.js';
 
 export const digest = (value: unknown) =>
   createHash('sha256').update(canonicalJson(value)).digest('hex');
@@ -107,6 +108,7 @@ export interface ReasoningAutoRequestHost extends Pick<
   | 'consumer'
   | 'ownerEpoch'
   | 'poolSlot'
+  | 'reasoningPool'
   | 'resourceTask'
   | 'ultra'
   | 'tailCalls'
@@ -176,6 +178,54 @@ function directedRequestProblem(
       .trimEnd(),
   );
   return !left || !right || left === right ? 'REASONING_DECISION_UNCHANGED' : null;
+}
+
+function automaticReasoningBudget(
+  host: ReasoningAutoRequestHost,
+  task: Task,
+  policy: ReasoningPolicy,
+  consumer: { consumer: ReasoningConsumer; slot: CollaborationSlot },
+  workUnitId: string,
+  slot: CollaborationSlot,
+  dialogue: boolean,
+  allowance: { minimum: number; maximum: number },
+) {
+  const { scopeId } = consumer.consumer;
+  const needsRouting = dialogue && scopeId !== 'root';
+  const seatReserve = estimateReservation(slot.priceProfile).reserveMicroUsd;
+  const routingReserve = needsRouting
+    ? estimateReservation(host.root(task.id).priceProfile).reserveMicroUsd
+    : 0;
+  const available = host.view(task.id).budget.available - host.tailBudget(task);
+  const firstRoundBudget = Math.min(available, policy.dialogue?.maxBudgetMicroUsd ?? available);
+  const callsPerSeat = allowance.minimum / 2;
+  const partner =
+    dialogue && host.resourceTask?.(task.id)
+      ? complementaryReasoningSlot(
+          host,
+          task.id,
+          scopeId,
+          `${workUnitId}:B`,
+          slot,
+          (firstRoundBudget - routingReserve) / callsPerSeat - seatReserve,
+        )
+      : null;
+  const partnerReserve = partner
+    ? estimateReservation(partner.slot.priceProfile).reserveMicroUsd
+    : seatReserve;
+  const reserve = dialogue
+    ? callsPerSeat * (seatReserve + partnerReserve) + routingReserve
+    : seatReserve + estimateReservation(consumer.slot.priceProfile).reserveMicroUsd;
+  const cap = requestBudget(
+    policy,
+    dialogue,
+    available,
+    (allowance.maximum - Number(needsRouting)) * Math.max(seatReserve, partnerReserve) +
+      routingReserve,
+  );
+  if (slot.priceProfile.unit !== task.budgetUnit || cap < reserve || available < reserve)
+    return null;
+  return { reserve, cap, partnerId: partner?.modelEntryId };
 }
 
 export function requestAutoReasoning(
@@ -281,22 +331,17 @@ export function requestAutoReasoning(
     throw error;
   }
   if (!slot) return reject('REASONING_POOL_EMPTY');
-  const seatReserve = estimateReservation(slot.priceProfile).reserveMicroUsd;
-  const routingReserve = needsRouting
-    ? estimateReservation(host.root(taskId).priceProfile).reserveMicroUsd
-    : 0;
-  const reserve = request.dialogue
-    ? minimumCalls * seatReserve + routingReserve
-    : seatReserve + estimateReservation(scope.slot.priceProfile).reserveMicroUsd;
-  const available = host.view(taskId).budget.available - host.tailBudget(task);
-  const cap = requestBudget(
+  const budget = automaticReasoningBudget(
+    host,
+    task,
     policy,
+    scope,
+    workUnitId,
+    slot,
     !!request.dialogue,
-    available,
-    (maxCalls - Number(needsRouting)) * seatReserve + routingReserve,
+    allowance,
   );
-  if (slot.priceProfile.unit !== task.budgetUnit || cap < reserve || available < reserve)
-    return reject('AUTO_BUDGET_PROTECTED');
+  if (!budget) return reject('AUTO_BUDGET_PROTECTED');
   const body = {
     id: triggerId,
     taskId,
@@ -315,10 +360,9 @@ export function requestAutoReasoning(
   };
   return launchAutomaticReasoningRequest(store, artifacts, host, {
     body,
-    cap,
+    ...budget,
     policy,
     request,
-    reserve,
     maxCalls,
     slot,
     task,
@@ -337,6 +381,7 @@ function launchAutomaticReasoningRequest(
     reserve,
     maxCalls,
     slot,
+    partnerId,
     task,
   }: {
     body: Omit<ReasoningAutoTrigger, 'createdSequence' | 'artifactHash'> & {
@@ -349,6 +394,7 @@ function launchAutomaticReasoningRequest(
     reserve: number;
     maxCalls: number;
     slot: CollaborationSlot;
+    partnerId: string | undefined;
     task: Task;
   },
 ) {
@@ -370,6 +416,7 @@ function launchAutomaticReasoningRequest(
           ? {
               execution: {
                 kind: 'BILATERAL_DIALOGUE' as const,
+                ...(partnerId ? { b: { modelEntryId: partnerId } } : {}),
                 purpose: request.dialogue.purpose,
                 reason: request.reason,
                 dependsOnResult: request.dialogue.dependsOnResult ?? true,

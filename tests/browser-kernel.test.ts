@@ -251,7 +251,12 @@ async function settle(client: KernelClient, taskId: string, released: UserToolNe
   });
 }
 
-async function approveOrigin(client: KernelClient, taskId: string) {
+async function decideOrigin(
+  client: KernelClient,
+  taskId: string,
+  decision: 'APPROVE' | 'DENY' = 'APPROVE',
+  reason = '',
+) {
   const approvals = await client.request<{
     policy: { revision: number };
     requests: Array<{ id: string; status: string }>;
@@ -265,8 +270,8 @@ async function approveOrigin(client: KernelClient, taskId: string) {
       taskId,
       approvalId: pending!.id,
       expectedPolicyRevision: approvals.policy.revision,
-      decision: 'APPROVE',
-      reason: '',
+      decision,
+      reason,
     },
   });
   return nextTool(client, taskId);
@@ -277,7 +282,7 @@ describe('browser tool kernel path', () => {
     const { client, dataDir, taskId } = await setupTask(true);
     const paused = await proposeOpen(client, dataDir, taskId);
     expect(paused.released).toBe(false);
-    const released = await approveOrigin(client, taskId);
+    const released = await decideOrigin(client, taskId);
     expect(released.released).toBe(true);
     const descriptor = released.descriptor as BrowserToolDescriptor;
     expect(descriptor.browser.origins).toEqual(['https://example.com']);
@@ -303,12 +308,23 @@ describe('browser tool kernel path', () => {
     expect((await state(client, taskId)).totalTools).toBe(0);
   });
 
+  it('passes the reason for a denied origin to the next model turn without opening it', async () => {
+    const { client, dataDir, taskId } = await setupTask(false);
+    await proposeOpen(client, dataDir, taskId);
+    const feedback = '请使用项目中的离线文档。';
+    const denied = await decideOrigin(client, taskId, 'DENY', feedback);
+    expect(denied.released).toBe(false);
+    expect(denied.request?.state).toBe('FAILED');
+    const next = await modelTurn(client, taskId);
+    expect(JSON.stringify(next.execution!.request)).toContain(feedback);
+  });
+
   it('pauses for approval by default and releases after the user approves the origin', async () => {
     const { client, dataDir, taskId } = await setupTask(false);
     const paused = await proposeOpen(client, dataDir, taskId);
     expect(paused.released).toBe(false);
     expect(paused.request?.state).toBe('QUEUED');
-    const released = await approveOrigin(client, taskId);
+    const released = await decideOrigin(client, taskId);
     expect(released.released).toBe(true);
     const descriptor = released.descriptor as BrowserToolDescriptor;
     expect(descriptor.browser.origins).toEqual(['https://example.com']);

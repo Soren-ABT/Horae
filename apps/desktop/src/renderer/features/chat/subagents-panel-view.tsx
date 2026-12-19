@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import { Icon } from '../../icons.js';
 import { displayDate } from '../../presentation.js';
 import { relativeTime } from '../../relative-time.js';
@@ -15,14 +16,14 @@ function AgentRows({ entries, complete, open }: Pick<Props, 'entries' | 'complet
     const rows = entries.filter((entry) => entry.group === group);
     if (!rows.length && (group === 'stopped' || !complete)) return null;
     return (
-      <section className="side-agent-group" key={group} aria-label={agentGroupLabels[group]}>
+      <section className="side-agent-group" key={group} aria-label={t(agentGroupLabels[group])}>
         <h2>
-          {agentGroupLabels[group]}
+          {t(agentGroupLabels[group])}
           {complete && ' · ' + rows.length}
         </h2>
         {!rows.length && (
           <p className="side-muted">
-            {group === 'opened' ? '没有已开启的子代理' : '还没有完成的子代理'}
+            {group === 'opened' ? t('没有已开启的子代理') : t('还没有完成的子代理')}
           </p>
         )}
         {rows.map((entry) => (
@@ -36,7 +37,7 @@ function AgentRows({ entries, complete, open }: Pick<Props, 'entries' | 'complet
           >
             <AgentMark seed={entry.seed} size={18} />
             <strong>{entry.title}</strong>
-            {(group !== 'completed' || !entry.date) && <small>{entry.status}</small>}
+            {(group !== 'completed' || !entry.date) && <small>{t(entry.status)}</small>}
             {entry.date && (
               <time dateTime={entry.date} title={displayDate(entry.date)}>
                 {relativeTime(entry.date)}
@@ -73,33 +74,33 @@ export function SubagentsPanelView({
         </p>
       ))}
       <button type="button" className="text-button" onClick={refresh}>
-        重新读取
+        {t('重新读取')}
       </button>
     </div>
   ) : !complete ? (
     <p className="side-muted" role="status">
-      正在读取子智能体…
+      {t('正在读取子智能体…')}
     </p>
   ) : null;
   return (
     <>
-      <section className="side-agents" hidden={selected !== null} aria-label="子智能体列表">
+      <section className="side-agents" hidden={selected !== null} aria-label={t('子智能体列表')}>
         <div className="side-agents-scroll" ref={list} tabIndex={-1}>
           {feedback}
           <AgentRows {...{ entries, complete, open }} />
         </div>
         <button type="button" className="side-agents-link" onClick={onAgents}>
-          打开 Agent 集群控制台 <Icon name="chevron" size={13} />
+          {t('打开 Agent 集群控制台')} <Icon name="chevron" size={13} />
         </button>
       </section>
       {selected && (
-        <section className="side-subagent-detail" aria-label="子智能体详情">
+        <section className="side-subagent-detail" aria-label={t('子智能体详情')}>
           <header>
             <button
               type="button"
               className="side-back"
-              aria-label="返回子智能体列表"
-              title="返回子智能体列表"
+              aria-label={t('返回子智能体列表')}
+              title={t('返回子智能体列表')}
               ref={backButton}
               data-dock-back
               onClick={back}
@@ -107,10 +108,10 @@ export function SubagentsPanelView({
               <Icon name="arrow-left" size={16} />
             </button>
             {entry && <AgentMark seed={entry.seed} size={20} />}
-            <strong title={entry?.title}>{entry?.title ?? '子智能体'}</strong>
+            <strong title={entry?.title}>{entry?.title ?? t('子智能体')}</strong>
             {entry && (
               <span>
-                {entry.kind === 'scope' ? entry.scope.slot.modelBinding.model : '单次委派'}
+                {entry.kind === 'scope' ? entry.scope.slot.modelBinding.model : t('单次委派')}
               </span>
             )}
           </header>
@@ -126,7 +127,7 @@ export function SubagentsPanelView({
                 onAgents={onAgents}
               />
             )}
-            {!entry && (feedback ?? <p className="side-muted">这条记录已移出当前会话。</p>)}
+            {!entry && (feedback ?? <p className="side-muted">{t('这条记录已移出当前会话。')}</p>)}
           </div>
         </section>
       )}

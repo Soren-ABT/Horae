@@ -4,6 +4,8 @@ import {
   SubmitUserMessageInputSchema,
   StopUserTaskInputSchema,
   ApplyUserInboxInputSchema,
+  EditUserInboxQueueInputSchema,
+  type UserInboxQueueView,
   type UserSubmissionResult,
   type UserTaskView,
 } from '../../../contracts/src/user-task.js';
@@ -98,6 +100,20 @@ async function handleApplyUserInbox(
   ports.changed();
   return result;
 }
+async function handleEditUserInboxQueue(
+  ports: UserInboxPorts,
+  raw: unknown,
+  identity: Identity | undefined,
+): Promise<UserInboxQueueView> {
+  const input = EditUserInboxQueueInputSchema.parse(raw);
+  const { result } = await ports.client.request<Applied<UserInboxQueueView>>(
+    'control.userInboxEditQueue',
+    { ...identity!, input },
+  );
+  ports.changed();
+  return result;
+}
+
 async function handleStopUserTask(
   ports: UserInboxPorts,
   raw: unknown,
@@ -125,5 +141,6 @@ async function handleStopUserTask(
 export const UserInboxEndpoints = {
   'desktop.submitUserMessage': handleSubmitUserMessage,
   'desktop.applyUserInbox': handleApplyUserInbox,
+  'desktop.editUserInboxQueue': handleEditUserInboxQueue,
   'desktop.stopUserTask': handleStopUserTask,
 };

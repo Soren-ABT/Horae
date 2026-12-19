@@ -7,7 +7,10 @@ import {
 import type { ReasoningWorkUnit } from '../../contracts/src/reasoning-assist.js';
 import type { UserTurnRecord } from '../../contracts/src/user-task.js';
 import type { ArtifactStore, Store } from '../../storage/src/index.js';
+import type { AgentMdManifest } from '../../contracts/src/agent-md.js';
+import { taskAgentMd, agentMdPacket, projectedAgentMdManifest } from './agent-md-context.js';
 import type { ReasoningHost } from './reasoning-state.js';
+import { reasoningInputBudget } from './reasoning-history-window.js';
 import { directedLedger, directedPacket, visibleDirectedReceipts } from './directed-dialogue.js';
 import { expandPeerSpeech, projectRecentSpeeches } from './directed-dialogue-speech.js';
 import { fitDialogueReadPage } from './directed-dialogue-read-window.js';
@@ -73,6 +76,7 @@ interface PacketLifecycle {
 }
 
 interface DialoguePacket {
+  agentMd?: AgentMdManifest;
   marker: BilateralDialogueMarker;
   instructions: string;
   packet: string;
@@ -166,7 +170,22 @@ export class ReasoningDialoguePackets {
     if (state.directed?.routing)
       return this.routingPacket(task, u, marker, config, snapshot, access);
     const web = u.consumer?.scopeId === 'root' ? allowedWebSearch(this.store, task) : null;
+    const rules = taskAgentMd(
+      this.store,
+      this.artifacts,
+      task.id,
+      {
+        role: 'reasoning',
+        mode: task.mode,
+        tools: web ? ['net.search'] : [],
+        paths: [],
+        question: u.question,
+      },
+      u.sourceRunId,
+    );
     const materials = this.seatMaterials(u, marker, config, !!web);
+    const instructionsPacket = agentMdPacket(rules, false);
+    Object.assign(materials.common, { agentMd: instructionsPacket });
     const pages = this.localReads(
       task,
       u,
@@ -175,7 +194,7 @@ export class ReasoningDialoguePackets {
       web?.profileRevision,
       access,
     );
-    return this.seatPacket(
+    const result = this.seatPacket(
       task,
       u,
       marker,
@@ -185,6 +204,7 @@ export class ReasoningDialoguePackets {
       snapshot,
       access,
     );
+    return { ...result, agentMd: projectedAgentMdManifest(rules, instructionsPacket) };
   }
 
   private routingPacket(
@@ -204,7 +224,7 @@ export class ReasoningDialoguePackets {
       routingInstructionsFor(state.version, !routing.supplementId || !directed.intent) +
       (v4 && u.userMessages?.length ? '\n' + supplementInstruction : '');
     const root = this.host.root(task.id);
-    const limit = Math.min(96 * 1024, root.priceProfile.inputTokenCeiling - root.maxOutputTokens);
+    const limit = reasoningInputBudget(root);
     const claims = directedLedger(state).current;
     const read = state.reads?.A;
     const offset = read?.discussion?.kind === 'claims' ? read.discussion.offset : 0;
@@ -340,11 +360,9 @@ export class ReasoningDialoguePackets {
         ? projectDialogueSupplements(
             u,
             seat,
-            Math.min(
-              8192,
-              ...[state.slots.A, state.slots.B].map((s) =>
-                Math.floor((s.priceProfile.inputTokenCeiling - s.maxOutputTokens) / 4),
-              ),
+            Math.floor(
+              Math.min(reasoningInputBudget(state.slots.A), reasoningInputBudget(state.slots.B)) /
+                4,
             ),
           )
         : { supplements: u.userMessages?.slice(state.directed?.inputStart ?? 0) ?? [] }),
@@ -381,10 +399,8 @@ export class ReasoningDialoguePackets {
       seat = marker.seat,
       reads = state.reads?.[seat];
     const limit = Math.min(
-      96 * 1024,
-      ...[state.slots.A, state.slots.B].map(
-        (s) => s.priceProfile.inputTokenCeiling - s.maxOutputTokens,
-      ),
+      reasoningInputBudget(state.slots.A),
+      reasoningInputBudget(state.slots.B),
     );
     const requiredReplies = directed?.requiredReplies ?? dialogueRequiredReplies(state, seat);
     const reservedLocal = Math.min(24 * 1024, Math.floor(limit / 3));
@@ -695,10 +711,7 @@ export class ReasoningDialoguePackets {
         sources: verification.sources,
         ...(verification.target ? { target: verification.target } : {}),
         outputInstruction: DialogueVerificationInstruction,
-        maxBytes: Math.min(
-          96 * 1024,
-          verification.slot.priceProfile.inputTokenCeiling - verification.slot.maxOutputTokens,
-        ),
+        maxBytes: reasoningInputBudget(verification.slot),
       },
       this.host.toolDisclosable,
     );

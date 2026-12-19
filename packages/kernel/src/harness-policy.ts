@@ -13,6 +13,8 @@ import type { TaskRuntimeBinding } from '../../contracts/src/runtime.js';
 import type { UserTaskState } from '../../contracts/src/user-task.js';
 import type { TaskResourceSnapshot } from '../../contracts/src/model-resources.js';
 import { contextManagerInstructions } from './context-manager-instructions.js';
+import { freezeAgentMd } from './agent-md-library.js';
+import { preparingManual } from './evaluation-agent-md.js';
 
 /** Policies select implementations; they cannot replace authorization, budgets or graders. */
 export class HarnessPolicyAuthority {
@@ -78,6 +80,7 @@ export class HarnessPolicyAuthority {
       : { hash: null, manifest: BASELINE_POLICY };
   }
   freeze(taskId: string, runId: string): RunPolicyBinding | null {
+    freezeAgentMd(this.store, this.artifacts, taskId, runId, preparingManual(this.store, taskId));
     const runtime = this.store.getRecord<TaskRuntimeBinding>('task-runtime', taskId);
     if (!runtime) return null;
     const old = this.store.getRecord<RunPolicyBinding>('runtime-run-policy', runId);

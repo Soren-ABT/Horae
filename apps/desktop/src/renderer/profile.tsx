@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { DesktopSnapshot } from '../shared/types.js';
 import { Icon } from './icons.js';
@@ -11,6 +12,7 @@ import { AppearanceSettings } from './features/settings/appearance.js';
 import { BrowserSettings } from './features/settings/browser-settings.js';
 import { BrowserConnectionsSettings } from './features/settings/browser-connections.js';
 import { GeneralSettings } from './features/settings/general.js';
+import { AgentMdSettingsPage } from './features/settings/agent-md-settings.js';
 import { NotificationSettings } from './features/settings/notifications.js';
 import { StorageSettings } from './features/settings/storage.js';
 import { ArchiveSettings } from './features/settings/archive.js';
@@ -56,15 +58,15 @@ export function SettingsNavigation({
   }, [section]);
   return (
     <div className="settings-navigation">
-      <h2 className="settings-nav-heading">设置</h2>
+      <h2 className="settings-nav-heading">{t('设置')}</h2>
       <div className="settings-search">
-        <span aria-hidden="true">⌕</span>
+        <Icon name="search" size={16} />
         <input
           ref={search}
           type="search"
-          aria-label="搜索设置分类"
+          aria-label={t('搜索设置分类')}
           aria-controls={categoriesId}
-          placeholder="搜索设置"
+          placeholder={t('搜索设置')}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
@@ -82,33 +84,34 @@ export function SettingsNavigation({
           }}
         />
         {query && (
-          <button aria-label="清除设置搜索" onClick={clear}>
-            ×
+          <button aria-label={t('清除设置搜索')} onClick={clear}>
+            <Icon name="close" size={14} />
           </button>
         )}
       </div>
       {searching && count > 0 && (
         <p className="settings-search-hits" role="status">
-          命中 {count} 个分类 · {matchedTerms.join(' · ')}
+          {t('找到 {count} 个分类', { count })}
+          {matchedTerms.length > 0 && ' · ' + matchedTerms.map((term) => t(term)).join(' · ')}
         </p>
       )}
-      <nav id={categoriesId} className="settings-category-list" aria-label="设置分类">
+      <nav id={categoriesId} className="settings-category-list" aria-label={t('设置分类')}>
         {groups.map(
           (group) =>
             group.entries.length > 0 && (
-              <section className="settings-nav-group" key={group.title} aria-label={group.title}>
-                <h3>{group.title}</h3>
+              <section className="settings-nav-group" key={group.title} aria-label={t(group.title)}>
+                <h3>{t(group.title)}</h3>
                 {group.entries.map((entry) => (
                   <button
                     key={entry.id}
                     ref={entry.id === hits[0]?.id ? firstResult : undefined}
                     className={section === entry.id ? 'selected' : ''}
                     aria-current={section === entry.id ? 'page' : undefined}
-                    title={entry.description}
+                    title={t(entry.description)}
                     onClick={() => onSelect(entry.id)}
                   >
-                    <Icon name={entry.icon} size={18} />
-                    {settingsLabels[entry.id]}
+                    <Icon name={entry.icon} size={16} />
+                    {t(settingsLabels[entry.id])}
                   </button>
                 ))}
               </section>
@@ -116,10 +119,10 @@ export function SettingsNavigation({
         )}
         {count === 0 && (
           <div className="settings-search-empty" role="status">
-            <p>没有匹配的设置分类</p>
-            <small>试试“模型”“角色池”或“个人资料”。</small>
+            <p>{t('没有匹配的设置分类')}</p>
+            <small>{t('试试“模型”“角色池”或“个人资料”。')}</small>
             <button className="text-button" onClick={clear}>
-              清除搜索
+              {t('清除搜索')}
             </button>
           </div>
         )}
@@ -199,8 +202,8 @@ export function ProfileMenu({
       <button
         ref={trigger}
         className="profile-trigger"
-        aria-label="个人与设置"
-        title="个人与设置"
+        aria-label={t('个人与设置')}
+        title={t('个人与设置')}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
@@ -210,8 +213,8 @@ export function ProfileMenu({
         </span>
         {compact && (
           <span>
-            {name}
-            <small>本地工作区</small>
+            {name === '本地用户' ? t('本地用户') : name}
+            <small>{t('本地工作区')}</small>
           </span>
         )}
       </button>
@@ -219,7 +222,7 @@ export function ProfileMenu({
         <div
           className="profile-popover"
           role="menu"
-          aria-label="个人菜单"
+          aria-label={t('个人菜单')}
           onKeyDown={(e) => {
             if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
             e.preventDefault();
@@ -243,27 +246,28 @@ export function ProfileMenu({
               {name === '本地用户' ? 'H' : Array.from(name).slice(0, 2).join('')}
             </span>
             <span>
-              <strong>{name}</strong>
-              <small>本地个人资料</small>
+              <strong>{name === '本地用户' ? t('本地用户') : name}</strong>
+              <small>{t('本地个人资料')}</small>
             </span>
           </button>
           <div className="profile-divider" />
           <button role="menuitem" onClick={() => choose('usage')}>
-            <Icon name="activity" />
-            使用情况
+            <Icon name="usage" />
+            {t('使用情况')}
           </button>
           <button role="menuitem" onClick={() => choose('presets')}>
-            <Icon name="settings" />
-            设置<span className="profile-shortcut">Ctrl ,</span>
+            <Icon name="gear" />
+            {t('设置')}
+            <span className="profile-shortcut">Ctrl ,</span>
           </button>
           <button role="menuitem" onClick={() => choose('profile')}>
-            <Icon name="compose" />
-            个人资料
+            <Icon name="user" />
+            {t('个人资料')}
           </button>
           <div className="profile-divider" />
           <button role="menuitem" onClick={() => choose('about')}>
-            <Icon name="folder" />
-            关于 Horae
+            <Icon name="info" />
+            {t('关于 Horae')}
           </button>
           <button
             role="menuitem"
@@ -273,14 +277,15 @@ export function ProfileMenu({
               onExit();
             }}
           >
-            <Icon name="arrow-up" style={{ transform: 'rotate(90deg)' }} />
-            停止后台并退出
+            <Icon name="power" />
+            {t('停止后台并退出')}
           </button>
         </div>
       )}
     </div>
   );
 }
+import { McpSettings } from './features/settings/mcp-settings.js';
 export function PersonalSettings({
   section,
   name,
@@ -293,7 +298,7 @@ export function PersonalSettings({
    * which need the resource catalog and the navigation snapshot. Excluding them here
    * means a missing branch is a compile error instead of a blank page.
    */
-  section: Exclude<SettingsSection, 'models' | 'presets' | 'reasoning'>;
+  section: Exclude<SettingsSection, 'models' | 'presets' | 'reasoning' | 'globalMemory'>;
   name: string;
   onName: (name: string) => void;
   snapshot: DesktopSnapshot | null;
@@ -302,8 +307,10 @@ export function PersonalSettings({
   const [draft, setDraft] = useState(name),
     [notice, setNotice] = useState('');
   if (section === 'browser') return <BrowserSettings />;
+  if (section === 'mcp') return <McpSettings snapshot={snapshot} />;
   if (section === 'browserConnections') return <BrowserConnectionsSettings />;
   if (section === 'general') return <GeneralSettings />;
+  if (section === 'agentMd') return <AgentMdSettingsPage />;
   if (section === 'notifications') return <NotificationSettings />;
   if (section === 'storage') return <StorageSettings />;
   if (section === 'archive') return <ArchiveSettings />;
@@ -316,8 +323,8 @@ export function PersonalSettings({
   if (section === 'profile')
     return (
       <section className="personal-view">
-        <h1>个人资料</h1>
-        <p className="lead">让这个本地工作空间更像你的。</p>
+        <h1>{t('个人资料')}</h1>
+        <p className="lead">{t('名称和头像仅在这台设备上显示。')}</p>
         <form
           className="personal-settings-form"
           onSubmit={(e) => {
@@ -327,25 +334,27 @@ export function PersonalSettings({
             try {
               localStorage.setItem(PROFILE_KEY, JSON.stringify({ name: value }));
               onName(value);
-              setNotice('个人资料已保存。');
+              setNotice(t('个人资料已保存。'));
             } catch {
-              setNotice('无法保存本地偏好，请检查应用存储权限。');
+              setNotice(t('无法保存本地偏好，请检查应用存储权限。'));
             }
           }}
         >
           <div className="settings-value-row">
             <div className="settings-row-copy">
-              <strong>个人头像</strong>
-              <p>根据本地显示名称生成。</p>
+              <strong>{t('个人头像')}</strong>
+              <p>{t('取显示名称的前两个字。')}</p>
             </div>
             <div className="personal-avatar profile-avatar">
-              {name === '本地用户' ? 'H' : Array.from(name).slice(0, 2).join('')}
+              {!draft.trim() || draft.trim() === '本地用户'
+                ? 'H'
+                : Array.from(draft.trim()).slice(0, 2).join('')}
             </div>
           </div>
           <div className="settings-value-row">
             <div className="settings-row-copy">
-              <label htmlFor="display-name">显示名称</label>
-              <p id="display-name-description">仅保存在这台设备，不会发送给模型。</p>
+              <label htmlFor="display-name">{t('显示名称')}</label>
+              <p id="display-name-description">{t('最多 40 个字符，不会发送给模型。')}</p>
             </div>
             <input
               id="display-name"
@@ -360,12 +369,11 @@ export function PersonalSettings({
             />
           </div>
           <div className="settings-form-actions">
-            <span>本地个人资料，不是云端账户。</span>
+            <span role="status">{notice}</span>
             <button className="primary-button" disabled={!draft.trim()}>
-              保存个人资料
+              {t('保存个人资料')}
             </button>
           </div>
-          <p role="status">{notice}</p>
         </form>
       </section>
     );

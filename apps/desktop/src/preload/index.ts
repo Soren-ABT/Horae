@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type {
   DesktopEnvelope,
   DesktopInvokeError,
@@ -16,6 +16,23 @@ import type { DesktopBridgeApi } from '../shared/types.js';
 
 const invoke = (method: string, args?: unknown): Promise<DesktopEnvelope> =>
   ipcRenderer.invoke(HORAE_INVOKE_CHANNEL, args === undefined ? { method } : { method, args });
+
+// Only a native drop can supply local paths. The renderer receives no path and
+// can consume the selection once, during the drop event.
+let droppedPaths: string[] | undefined;
+window.addEventListener('drop', (event) => {
+  if (!event.isTrusted ||
+    !(event.target instanceof Element) ||
+    !event.target.closest('[data-horae-attachment-drop]')) return;
+  const files = event.dataTransfer?.files;
+  if (!files?.length || files.length > 16) return;
+  const paths = Array.from(files, (file) => webUtils.getPathForFile(file)).filter(Boolean);
+  if (paths.length !== files.length) return;
+  droppedPaths = paths;
+  setTimeout(() => {
+    if (droppedPaths === paths) droppedPaths = undefined;
+  }, 0);
+}, true);
 function readBootstrapSettings(): Record<string, unknown> {
   const prefix = '--horae-settings=';
   const argument = process.argv.find((value) => value.startsWith(prefix));
@@ -29,6 +46,23 @@ function readBootstrapSettings(): Record<string, unknown> {
 }
 
 const api: DesktopBridgeApi = {
+  paperCards: input=>invoke('paperCards',input),
+  paperCardHeaders: input=>invoke('paperCardHeaders',input),
+  savePaper: input=>invoke('savePaper',input),
+  attachPaperPdf: input=>invoke('attachPaperPdf',input),
+  documentWorkbench: input=>invoke('documentWorkbench',input),
+  checkPaper:input=>invoke('checkPaper',input),
+  mcpServers: ()=>invoke('mcpServers'),
+  agentMd: (command)=>invoke('agentMd',command),
+  globalMemory: (command) => invoke('globalMemory', command),
+  contextSummary: (input) => invoke('contextSummary', input),
+  saveMcpServer: input=>invoke('saveMcpServer',input),
+  disableMcpServer: input=>invoke('disableMcpServer',input),
+  refreshMcpServer: input=>invoke('refreshMcpServer',input),
+  authorizeMcpServer: input=>invoke('authorizeMcpServer',input),
+  mcpAuthorization: serverId=>invoke('mcpAuthorization',{serverId}),
+  mcpTaskGrants: taskId=>invoke('mcpTaskGrants',{taskId}),
+  changeMcpGrant: input=>invoke('changeMcpGrant',input),
   readDesktop: (input) => invoke('readDesktop', input),
   bootstrapSettings: readBootstrapSettings(),
   controlTaskArchitecture: (input) => invoke('controlTaskArchitecture', input),
@@ -48,7 +82,16 @@ const api: DesktopBridgeApi = {
   fetchModelCatalog: (input) => invoke('fetchModelCatalog', input),
   testModelEntry: (input) => invoke('testModelEntry', input),
   cancelModelEntryTest: (input) => invoke('cancelModelEntryTest', input),
-  prepareAttachments: (input) => invoke('prepareAttachments', input),
+  prepareAttachments: ({ requestId, source }) => {
+    if (source !== 'drop') return invoke('prepareAttachments', { requestId });
+    const filePaths = droppedPaths;
+    droppedPaths = undefined;
+    if (filePaths) return invoke('prepareDroppedAttachments', { requestId, filePaths });
+    return Promise.resolve({
+      ok: false,
+      error: { code: 'ATTACHMENT_DROP_UNREADABLE', message: '无法读取拖入的文件，请重新拖入或选择文件。' },
+    });
+  },
   prepareRegisteredAttachments: (input) => invoke('prepareRegisteredAttachments', input),
   getAttachmentPreparation: (input) => invoke('getAttachmentPreparation', input),
   cancelAttachmentPreparation: (input) => invoke('cancelAttachmentPreparation', input),
@@ -78,7 +121,6 @@ const api: DesktopBridgeApi = {
   listUserReasoning: (input) => invoke('listUserReasoning', input),
   getUserReasoningHistory: (input) => invoke('getUserReasoningHistory', input),
   controlUserReasoning: (input) => invoke('controlUserReasoning', input),
-  checkUserReasoning: (input) => invoke('checkUserReasoning', input),
   handoffUserReasoning: (input) => invoke('handoffUserReasoning', input),
   adoptUserReasoning: (input) => invoke('adoptUserReasoning', input),
   copyText: (input) => invoke('copyText', input),
@@ -94,6 +136,7 @@ const api: DesktopBridgeApi = {
   queryUserMessages: (input) => invoke('queryUserMessages', input),
   openUserMessageSearchSource: (input) => invoke('openUserMessageSearchSource', input),
   getUserApprovals: (input) => invoke('getUserApprovals', input),
+  getApprovalEditPreview: (input) => invoke('getApprovalEditPreview', input),
   configureUserApproval: (input) => invoke('configureUserApproval', input),
   decideUserApproval: (input) => invoke('decideUserApproval', input),
   createAndStartUserTask: (input) => invoke('createAndStartUserTask', input),
@@ -158,6 +201,8 @@ const api: DesktopBridgeApi = {
   scheduledTaskRun: (input) => invoke('scheduledTaskRun', input),
   pickHostExecRoot: () => invoke('pickHostExecRoot'),
   enableUserNetwork: (input) => invoke('enableUserNetwork', input),
+  getWebSearchSettings: () => invoke('getWebSearchSettings'),
+  configureWebSearch: (input) => invoke('configureWebSearch', input),
   revokeUserNetwork: (input) => invoke('revokeUserNetwork', input),
   getUserNetwork: (input) => invoke('getUserNetwork', input),
   startNetFetch: (input) => invoke('startNetFetch', input),
@@ -181,8 +226,6 @@ const api: DesktopBridgeApi = {
   createTask: (input) => invoke('createTask', input),
   createUserTask: (input) => invoke('createUserTask', input),
   migrateUserTask: (input) => invoke('migrateUserTask', input),
-  configureUserCollaboration: (input) => invoke('configureUserCollaboration', input),
-  disableUserCollaboration: (input) => invoke('disableUserCollaboration', input),
   getUserTask: (input) => invoke('getUserTask', input),
   getUserCollaborationStages: (input) => invoke('getUserCollaborationStages', input),
   appendUserMessage: (input) => invoke('appendUserMessage', input),
@@ -196,8 +239,10 @@ const api: DesktopBridgeApi = {
   applyTaskPlan: (input) => invoke('applyTaskPlan', input),
   stopUserTask: (input) => invoke('stopUserTask', input),
   getUserInbox: (input) => invoke('getUserInbox', input),
+  sessionGoal: (input) => invoke('sessionGoal', input),
   getUserSubmission: (input) => invoke('getUserSubmission', input),
   applyUserInbox: (input) => invoke('applyUserInbox', input),
+  editUserInboxQueue: (input) => invoke('editUserInboxQueue', input),
   startUserTask: (input) => invoke('startUserTask', input),
   pauseUserTask: (input) => invoke('pauseUserTask', input),
   resumeUserTask: (input) => invoke('resumeUserTask', input),
@@ -207,7 +252,6 @@ const api: DesktopBridgeApi = {
   publishHarnessPolicy: (input) => invoke('publishHarnessPolicy', input),
   selectHarnessPolicy: (input) => invoke('selectHarnessPolicy', input),
   selectCandidate: (input) => invoke('selectCandidate', input),
-  reviewUserTask: (input) => invoke('reviewUserTask', input),
   reconcileUserTask: (input) => invoke('reconcileUserTask', input),
   createModelTask: (input) => invoke('createModelTask', input),
   getModelTaskPlan: (id) => invoke('getModelTaskPlan', id),

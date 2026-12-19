@@ -180,8 +180,17 @@ describe('tool batch lane', () => {
       request('objects.read', { batchIndex: 1 }),
       request('workspace.read', { batchIndex: 2 }),
     ]);
-    expect(mixed.members.map((item) => item.batchIndex)).toEqual([0, 2]);
-    expect(mixed.held.map((item) => [item.batchIndex, item.reason])).toEqual([[1, 'ACTOR_LOCAL']]);
+    expect(mixed.members.map((item) => item.batchIndex)).toEqual([0]);
+    expect(mixed.held.map((item) => [item.batchIndex, item.reason])).toEqual([
+      [1, 'ACTOR_LOCAL'],
+      [2, 'ACTOR_LOCAL'],
+    ]);
+    const shuffled = toolBatchLane([
+      request('workspace.read', { batchIndex: 1 }),
+      request('workspace.edit', { batchIndex: 0 }),
+    ]);
+    expect(shuffled.members.map((item) => item.batchIndex)).toEqual([0]);
+    expect(shuffled.held.map((item) => item.batchIndex)).toEqual([1]);
   });
 
   it('is empty when nothing is queued and ignores already settled rows', () => {
@@ -204,6 +213,18 @@ describe('tool batch lane', () => {
 });
 
 describe('tool batch execution', () => {
+  it('rejects an oversized or effectful lane before invoking any executor', async () => {
+    for (const members of [
+      [0, 1, 2, 3, 4].map((i) => member(i)),
+      [member(0), { ...member(1), concurrency: 'write' as const }],
+    ]) {
+      let started = 0;
+      await expect(
+        runToolBatch({ members, run: async () => ++started, settle: async () => {} }),
+      ).rejects.toThrow('bounded lane');
+      expect(started).toBe(0);
+    }
+  });
   it('starts every call before it settles any of them', async () => {
     let entered = 0;
     let unlock = () => {};

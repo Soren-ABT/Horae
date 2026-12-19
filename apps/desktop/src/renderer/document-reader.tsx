@@ -1,3 +1,5 @@
+import { t } from './i18n.js';
+import { createPortal } from 'react-dom';
 import { useLayoutEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChatContent } from './features/chat/chat-ui.js';
 import { diffLines } from './document-diff.js';
@@ -8,6 +10,8 @@ type Mode = 'preview' | 'source' | 'changes';
 export interface DocumentReaderProps {
   identity: string;
   path: string;
+  /** Reuse the enclosing preview's heading when it already identifies the file. */
+  actionHost?: HTMLElement | null;
   text: string;
   sourceText?: string;
   format?: 'markdown' | 'text';
@@ -26,6 +30,7 @@ export function DocumentReader(props: DocumentReaderProps) {
 }
 function Reader({
   path,
+  actionHost,
   text,
   sourceText,
   format = 'text',
@@ -37,7 +42,14 @@ function Reader({
   selection,
 }: DocumentReaderProps) {
   const markdown = format === 'markdown';
-  const previewWithinLimit = new TextEncoder().encode(text).length <= MARKDOWN_PREVIEW_BYTES;
+  const previewWithinLimit = useMemo(
+    () =>
+      markdown &&
+      text.length <= MARKDOWN_PREVIEW_BYTES &&
+      (text.length * 3 <= MARKDOWN_PREVIEW_BYTES ||
+        new TextEncoder().encode(text).length <= MARKDOWN_PREVIEW_BYTES),
+    [markdown, text],
+  );
   // A projection may include separately referenced evidence. Bound rich rendering,
   // while retaining a readable text projection and the exact raw source.
   const canPreview = complete && (sourceText !== undefined || (markdown && previewWithinLimit));
@@ -58,7 +70,6 @@ function Reader({
   const locatedMatch = useRef(false);
   const positions = useRef<Partial<Record<Mode, number>>>({});
   const id = useId();
-  const labels: Record<Mode, string> = { preview: '预览', source: '原文', changes: '变更' };
   const scrollContainer = () => {
     const reader = content.current?.parentElement;
     return reader?.matches('.library-preview > .document-reader,.reader-dock > .document-reader')
@@ -98,74 +109,46 @@ function Reader({
     selection.start >= 0 &&
     selection.end > selection.start &&
     selection.end <= original.length;
+  const actions = (
+    <ReaderActions
+      id={id}
+      mode={mode}
+      toggleChanges={() => {
+        const last = lastReadingMode.current;
+        selectMode(mode !== 'changes' ? 'changes' : modes.includes(last) ? last : 'source');
+      }}
+      canPreview={canPreview}
+      hasChanges={changes !== undefined}
+      exportTarget={exportTarget}
+      selectMode={selectMode}
+    />
+  );
   return (
     <div className="document-reader">
-      <div className="document-reader-toolbar">
-        <div className="document-reader-path" title={path} aria-label="文档路径">
-          {path}
+      {actionHost ? (
+        createPortal(actions, actionHost)
+      ) : (
+        <div className="document-reader-toolbar">
+          <div className="document-reader-path" title={path} aria-label={t('文档路径')}>
+            {path}
+          </div>
+          {actions}
         </div>
-        <div className="document-reader-actions">
-          {exportTarget ? (
-            <button
-              type="button"
-              aria-label="导出原件"
-              onClick={() => {
-                void window.horae.exportArtifact(exportTarget).catch(() => {
-                  /* the dialog or write may be cancelled; nothing to report inline */
-                });
-              }}
-            >
-              导出
-            </button>
-          ) : null}
-          {changes !== undefined && (
-            <button
-              type="button"
-              aria-label="显示更改"
-              aria-controls={`${id}-content`}
-              aria-pressed={mode === 'changes'}
-              onClick={() =>
-                selectMode(
-                  mode === 'changes'
-                    ? modes.includes(lastReadingMode.current)
-                      ? lastReadingMode.current
-                      : 'source'
-                    : 'changes',
-                )
-              }
-            >
-              显示更改
-            </button>
-          )}
-          {canPreview ? (
-            <button
-              type="button"
-              aria-label="切换文档源码"
-              aria-controls={`${id}-content`}
-              aria-pressed={mode === 'source'}
-              onClick={() => selectMode(mode === 'source' ? 'preview' : 'source')}
-            >
-              {mode === 'source' ? '查看预览' : '查看源代码'}
-            </button>
-          ) : (
-            <span className="document-reader-status" aria-label="文档视图状态">
-              {labels[mode]}
-            </span>
-          )}
-        </div>
-      </div>
+      )}
       {!complete && (
-        <p className="document-reader-notice">当前为文件片段，原文按已读取的字节范围显示。</p>
+        <p className="document-reader-notice">
+          {t('当前为文件片段，原文按已读取的字节范围显示。')}
+        </p>
       )}
       {complete && markdown && !previewWithinLimit && (
-        <p className="document-reader-notice">内容超过 128 KiB，使用纯文本阅读。</p>
+        <p className="document-reader-notice">{t('内容超过 128 KiB，使用纯文本阅读。')}</p>
       )}
       <div
         ref={content}
         className="document-reader-content"
         id={`${id}-content`}
         role="region"
-        aria-label={`文档${labels[mode]}内容`}
+        aria-label={t('文档{mode}内容', { mode: t(labels[mode]) })}
         tabIndex={0}
       >
         {mode === 'changes' ? (
@@ -177,7 +160,7 @@ function Reader({
             {mode === 'source' && validSelection ? (
               <>
                 {original.slice(0, selection.start)}
-                <mark ref={match} aria-label="搜索命中">
+                <mark ref={match} aria-label={t('搜索命中')}>
                   {original.slice(selection.start, selection.end)}
                 </mark>
                 {original.slice(selection.end)}
@@ -192,7 +175,7 @@ function Reader({
       </div>
       {metadata.length > 0 && (
         <details className="document-reader-info">
-          <summary>文件信息与保存版本</summary>
+          <summary>{t('文件信息与保存版本')}</summary>
           <dl>
             {metadata.map((item, index) => (
               <div key={index}>
@@ -207,6 +190,70 @@ function Reader({
   );
 }
 
+const labels: Record<Mode, string> = { preview: '预览', source: '原文', changes: '变更' };
+
+function ReaderActions({
+  id,
+  mode,
+  toggleChanges,
+  canPreview,
+  hasChanges,
+  exportTarget,
+  selectMode,
+}: {
+  id: string;
+  mode: Mode;
+  toggleChanges: () => void;
+  canPreview: boolean;
+  hasChanges: boolean;
+  exportTarget: DocumentReaderProps['exportTarget'];
+  selectMode: (mode: Mode) => void;
+}) {
+  return (
+    <div className="document-reader-actions">
+      {exportTarget ? (
+        <button
+          type="button"
+          aria-label={t('导出原件')}
+          onClick={() => {
+            void window.horae.exportArtifact(exportTarget).catch(() => {
+              /* the dialog or write may be cancelled; nothing to report inline */
+            });
+          }}
+        >
+          {t('导出')}
+        </button>
+      ) : null}
+      {hasChanges && (
+        <button
+          type="button"
+          aria-label={t('显示更改')}
+          aria-controls={`${id}-content`}
+          aria-pressed={mode === 'changes'}
+          onClick={toggleChanges}
+        >
+          {t('显示更改')}
+        </button>
+      )}
+      {canPreview ? (
+        <button
+          type="button"
+          aria-label={t('切换文档源码')}
+          aria-controls={`${id}-content`}
+          aria-pressed={mode === 'source'}
+          onClick={() => selectMode(mode === 'source' ? 'preview' : 'source')}
+        >
+          {mode === 'source' ? t('查看预览') : t('查看源代码')}
+        </button>
+      ) : (
+        <span className="document-reader-status" aria-label={t('文档视图状态')}>
+          {t(labels[mode])}
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function DocumentDiff({
   before,
   after,
@@ -214,18 +261,30 @@ export function DocumentDiff({
 }: {
   before: string;
   after: string;
-  comparison?: 'snapshot' | 'revision';
+  comparison?: 'snapshot' | 'revision' | 'proposal';
 }) {
-  const beforeLabel = comparison === 'revision' ? '上一版本' : '导入快照';
-  const afterLabel = comparison === 'revision' ? '所选版本' : '当前工作副本';
+  const beforeLabel =
+    comparison === 'proposal'
+      ? t('审批基线')
+      : comparison === 'revision'
+        ? t('上一版本')
+        : t('导入快照');
+  const afterLabel =
+    comparison === 'proposal'
+      ? t('拟写入')
+      : comparison === 'revision'
+        ? t('所选版本')
+        : t('当前工作副本');
   const diff = useMemo(() => diffLines(before, after), [before, after]);
   if (diff.status === 'limit')
     return (
       <div className="document-diff-fallback">
         <p className="document-reader-notice">
           {comparison === 'revision'
-            ? '文件差异超过逐行计算上限，以下并排显示两个版本的原文预览。'
-            : '文件差异超过逐行计算上限，显示完整原件对照。'}
+            ? t('文件差异超过逐行计算上限，以下并排显示两个版本的原文预览。')
+            : comparison === 'proposal'
+              ? t('差异较大，显示审批基线和拟写入内容。')
+              : t('文件差异超过逐行计算上限，显示完整原件对照。')}
         </p>
         <div className="document-diff-originals">
           <section aria-label={beforeLabel}>
@@ -242,25 +301,25 @@ export function DocumentDiff({
   const added = diff.rows.filter((row) => row.kind === 'add').length;
   const removed = diff.rows.filter((row) => row.kind === 'remove').length;
   return (
-    <div className="document-diff" aria-label="文件逐行变更">
+    <div className="document-diff" aria-label={t('文件逐行变更')}>
       <div className="document-diff-summary">
-        <span>相对{beforeLabel}</span>
+        <span>{t('相对{name}', { name: beforeLabel })}</span>
         <span className="diff-added">+{added}</span>
         <span className="diff-removed">−{removed}</span>
       </div>
-      {!added && !removed && <p className="document-reader-notice">文件内容相同。</p>}
+      {!added && !removed && <p className="document-reader-notice">{t('文件内容相同。')}</p>}
       <div
         className="document-diff-lines"
         role="region"
-        aria-label="导入快照与工作副本差异"
+        aria-label={comparison === 'proposal' ? t('待写入差异') : t('导入快照与工作副本差异')}
         tabIndex={0}
       >
         {diff.rows.map((row, index) => (
           <div key={index} className={`document-diff-line diff-${row.kind}`}>
-            <span className="diff-line-number" aria-label="原件行号">
+            <span className="diff-line-number" aria-label={t('原件行号')}>
               {row.oldLine}
             </span>
-            <span className="diff-line-number" aria-label="当前行号">
+            <span className="diff-line-number" aria-label={t('当前行号')}>
               {row.newLine}
             </span>
             <span className="diff-line-marker">
@@ -269,7 +328,7 @@ export function DocumentDiff({
             <code>
               {row.text.replace(/\r?\n$/, '')}
               {!row.text.endsWith('\n') && (
-                <small className="diff-no-newline"> ↵ 文件末尾无换行</small>
+                <small className="diff-no-newline"> {t('↵ 文件末尾无换行')}</small>
               )}
             </code>
           </div>

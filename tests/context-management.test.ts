@@ -73,7 +73,12 @@ afterEach(() => {
     rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   }
 });
-function setup(strategy: 'SINGLE' | 'ULTRA' = 'SINGLE', enabled = true, auxiliary = false) {
+function setup(
+  strategy: 'SINGLE' | 'ULTRA' = 'SINGLE',
+  enabled = true,
+  auxiliary = false,
+  mode?: 'research' | 'general',
+) {
   const dir = mkdtempSync(join(tmpdir(), 'horae-context-manager-')),
     store = openStore(dir),
     artifacts = new ArtifactStore(dir);
@@ -156,6 +161,7 @@ function setup(strategy: 'SINGLE' | 'ULTRA' = 'SINGLE', enabled = true, auxiliar
         taskId,
         goal: 'Preserve user obligations and deliver a checked result',
         strategy,
+        ...(mode ? { mode } : {}),
         autoReasoning: false,
       },
       new ApprovalAuthority(store, { task: (id) => engine.view(id).task }),
@@ -2439,6 +2445,40 @@ describe('batch 2 tool and memory runtime', () => {
 });
 
 describe('event context manager integration', () => {
+  it.each(['research', 'general'] as const)(
+    'applies %s ranking to lexical and hybrid results on a v2 collection',
+    (mode) => {
+      const e = setup('SINGLE', true, true, mode);
+      const library = bindText(e, [
+        { path: 'other.txt', text: 'Separate note.' },
+        { path: 'paper.txt', text: 'LoopTransformer信号分类' },
+      ]);
+      const job = e.nextManager(library.next().contextJobId!).job;
+      const retrieval = new ContextRetrievalAuthority(e.store, e.artifacts);
+      const binding = job.knowledgeBindings[0]!;
+      const search = {
+        kind: 'KNOWLEDGE_SEARCH' as const,
+        collectionId: 'papers',
+        mode: 'HYBRID' as const,
+        query: 'LoopTransformer',
+        limit: 2,
+        purpose: 'Find passages',
+      };
+      const lexical = retrieval.result(job, binding, { ...search, mode: 'LEXICAL' });
+      expect(lexical.hits).toHaveLength(mode === 'research' ? 1 : 0);
+      const index = retrieval.prepare(e.task(), job, binding, search)!;
+      retrieval.accept(job, index, 'indexed', {
+        vectors: index.request.embedding!.input.map((text) =>
+          text === 'Separate note.' ? [1, 0] : [0, 1],
+        ),
+      });
+      const query = retrieval.prepare(e.task(), job, binding, search)!;
+      retrieval.accept(job, query, 'queried', { vectors: [[1, 0]] });
+      expect(retrieval.result(job, binding, search).hits[0]!.path).toBe(
+        mode === 'research' ? 'paper.txt' : 'other.txt',
+      );
+    },
+  );
   it('isolates semantic indexes by document grant, reuses valid results, and preserves them after a failed rebuild', () => {
     const e = setup('SINGLE', true, true);
     const library = bindText(e, [
@@ -2462,12 +2502,20 @@ describe('event context manager integration', () => {
     });
     const query = retrieval.prepare(e.task(), job, binding, search)!;
     retrieval.accept(job, query, 'queried', { vectors: [[1, 0]] });
+    expect(
+      retrieval.result(job, binding, search).hits.find((h) => h.path === 'other.txt'),
+    ).toMatchObject({
+      excerpt: 'Private unreleased trial outcome.',
+      excerptStartLine: 1,
+      excerptEndLine: 1,
+    });
     const ready = e.store.listRecords<any>('context-semantic-index')[0];
     expect(ready.status).toBe('READY');
     expect(
       retrieval.prepare(e.task(), { ...job, id: 'subsequent-job' }, binding, search),
     ).toBeNull();
     const narrowed = { ...binding, documentIds: [library.docs[0]!.id] };
+    expect(() => retrieval.result(job, narrowed, search)).toThrow('not completed');
     const rebuild = retrieval.prepare(e.task(), job, narrowed, search)!;
     expect(rebuild.request.embedding!.input).toEqual(['Authorized torque is 17 Nm.']);
     expect(() => retrieval.accept(job, rebuild, 'invalid', { vectors: [[1, 0, 0]] })).toThrow();

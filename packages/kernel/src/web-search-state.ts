@@ -1,11 +1,18 @@
 import { HoraeError, type Task } from '../../contracts/src/index.js';
 import { netHostAllowed } from '../../contracts/src/net.js';
 import type { UserToolRequest } from '../../contracts/src/user-task.js';
+import type { ConnectionRecord } from '../../contracts/src/connections.js';
 import {
   ChangeWebSearchProfileSchema,
+  DEEPSEEK_SEARCH_HOST,
+  EXA_SEARCH_HOST,
+  isOfficialDeepSeekEndpoint,
   WEB_SEARCH_HOST,
   WebSearchLeaseSchema,
   WebSearchProfileSchema,
+  webSearchHosts,
+  type WebSearchProvider,
+  type WebSearchToolDescriptor,
 } from '../../contracts/src/web-search.js';
 import type { Store } from '../../storage/src/index.js';
 import { readNetGrant } from './net-state.js';
@@ -22,13 +29,57 @@ export function readWebSearchProfile(store: SearchReads) {
   return value === undefined ? null : WebSearchProfileSchema.parse(value);
 }
 
-export function allowedWebSearch(store: SearchReads, task: Task) {
+export function initialWebSearchHost(
+  store: SearchReads,
+  connection: ConnectionRecord,
+  provider: WebSearchProvider,
+) {
+  const ready =
+    provider === 'public' ||
+    (provider === 'brave'
+      ? readWebSearchProfile(store)?.credentialRef
+      : connection.credentialRef &&
+        connection.baseUrl &&
+        isOfficialDeepSeekEndpoint(connection.baseUrl));
+  if (!ready)
+    throw new HoraeError('WEB_SEARCH_NOT_CONFIGURED', '请选择可用的搜索服务，或使用公共搜索。');
+  return webSearchHosts[provider];
+}
+
+export function allowedWebSearch(
+  store: SearchReads,
+  task: Task,
+): WebSearchToolDescriptor['webSearch'] | null {
   if (!task.allowedCapabilities.includes('net.search')) return null;
   const grant = readNetGrant(store, task.id);
-  if (grant?.state !== 'ACTIVE' || !netHostAllowed(WEB_SEARCH_HOST, grant.domains)) return null;
+  if (grant?.state !== 'ACTIVE') return null;
+  const authorized = (host: string) =>
+    grant.searchHost ? grant.searchHost === host : netHostAllowed(host, grant.domains);
+  if (authorized(EXA_SEARCH_HOST))
+    return { provider: 'exa', profileRevision: 1, credentialRef: null };
+  const binding = task.modelBinding;
+  if (
+    authorized(DEEPSEEK_SEARCH_HOST) &&
+    binding.provider !== 'mock' &&
+    binding.connectionId &&
+    isOfficialDeepSeekEndpoint(binding.endpoint)
+  ) {
+    const connection = store.getRecord<ConnectionRecord>('connection', binding.connectionId);
+    if (
+      connection?.credentialRef &&
+      !connection.deleted &&
+      connection.revision === binding.connectionRevision
+    )
+      return {
+        provider: 'deepseek',
+        profileRevision: connection.revision,
+        credentialRef: connection.credentialRef,
+      };
+  }
+  if (!authorized(WEB_SEARCH_HOST)) return null;
   const profile = readWebSearchProfile(store);
   return profile?.credentialRef
-    ? { profileRevision: profile.revision, credentialRef: profile.credentialRef }
+    ? { provider: 'brave', profileRevision: profile.revision, credentialRef: profile.credentialRef }
     : null;
 }
 

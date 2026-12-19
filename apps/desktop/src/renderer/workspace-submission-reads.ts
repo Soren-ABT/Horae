@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { t } from './i18n.js';
 import type { UserInboxPage } from '../../../../packages/contracts/src/user-task.js';
 import type { DesktopApi } from '../shared/types.js';
 import type { UserWorkspaceController } from './user-workspace.js';
@@ -7,6 +8,7 @@ import { workspaceTaskReadKey } from './workspace-read-scope.js';
 type Ports = Pick<
   UserWorkspaceController,
   | 'pendingSubmission'
+  | 'isPending'
   | 'submissionReceipt'
   | 'view'
   | 'receiveSubmission'
@@ -23,6 +25,7 @@ export function useWorkspaceSubmissionReads(ports: Ports): void {
   const receipts = useRef<PanelReadOwner<Submission> | null>(null);
   const inbox = useRef<PanelReadOwner<UserInboxPage> | null>(null);
   const scope = workspaceTaskReadKey(ports.view.task);
+  const submitting = ports.isPending('submit-user');
   const receiptKey = () => {
     const p = latest.current;
     const id = p.pendingSubmission?.submissionId ?? p.submissionReceipt?.submissionId;
@@ -72,7 +75,9 @@ export function useWorkspaceSubmissionReads(ports: Ports): void {
       (error) => {
         if (current())
           latest.current.setSubmissionError(
-            '回执核对暂不可用：' + (error instanceof Error ? error.message : String(error)),
+            t('暂时无法核对回执。{reason}', {
+              reason: error instanceof Error ? error.message : String(error),
+            }),
           );
       },
     );
@@ -81,6 +86,9 @@ export function useWorkspaceSubmissionReads(ports: Ports): void {
     ports.view.task.revision,
     ports.pendingSubmission?.submissionId,
     ports.submissionReceipt?.submissionId,
+    // A remounted workspace may have observed no receipt just before the old
+    // instance's in-flight request settled, even without a task revision.
+    submitting,
   ]);
   useEffect(() => {
     // A crash may happen after persisting the submission but before transferring
@@ -123,5 +131,11 @@ export function useWorkspaceSubmissionReads(ports: Ports): void {
           latest.current.setInboxError(error instanceof Error ? error.message : String(error));
       },
     );
-  }, [scope, ports.view.task.revision, ports.inboxAfter]);
+  }, [
+    scope,
+    ports.view.task.revision,
+    ports.inboxAfter,
+    ports.submissionReceipt?.submissionId,
+    ports.submissionReceipt?.status,
+  ]);
 }

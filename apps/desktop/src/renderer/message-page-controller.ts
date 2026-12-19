@@ -12,6 +12,9 @@ export function useMessagePage(
   searchJump: TranscriptLocation | null,
 ) {
   const [page, setPage] = useState(task);
+  // The live transcript and its activity must come from the same actor read.
+  // Keep the last page while an explicit history or search request is in flight.
+  const live = cursor === 'latest' && task.messagePage.latest && !searchJump;
   const [error, setError] = useState('');
   const [resolvedSearchJump, setResolvedSearchJump] = useState<string | null>(null);
   const reset = useCallback(() => {
@@ -19,7 +22,7 @@ export function useMessagePage(
     setResolvedSearchJump(null);
   }, []);
   useEffect(() => {
-    if (cursor === 'latest' && task.messagePage.latest && !searchJump) {
+    if (live) {
       setPage(task);
       setError('');
       return;
@@ -63,6 +66,6 @@ export function useMessagePage(
     return () => {
       active = false;
     };
-  }, [cursor, task, task.view.task.id, searchJump]);
-  return { page, error, resolvedSearchJump, reset };
+  }, [cursor, task, task.view.task.id, searchJump, live]);
+  return { page: live ? task : page, error, resolvedSearchJump, reset };
 }

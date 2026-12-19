@@ -412,7 +412,7 @@ describe('public root message pagination', () => {
       taskId,
       workUnitId,
     });
-    expect(unit.unit).toMatchObject({ state: 'WAITING', waitReason: 'CHECK', callsAllocated: 22 });
+    expect(unit.unit).toMatchObject({ state: 'RETURNED', waitReason: null, callsAllocated: 22 });
     const latest = await get({ latest: true });
     expect(latest.state.nextMessageSequence).toBe(24);
     expect(latest.messages.map((message) => message.id)).toEqual([rootMessage.id]);

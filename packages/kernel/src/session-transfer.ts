@@ -17,6 +17,7 @@ import { publicSessionHistory } from './session-public-history.js';
 import { requireUserSession } from './session-records.js';
 import { importedSessionBundle } from './session-bundle-manifest.js';
 
+import { HistoricalToolOutcome } from './historical-tool-outcome.js';
 const exportInput = z.strictObject({ taskId: IdentifierSchema });
 
 function checksum(transcript: SessionTranscript) {
@@ -54,23 +55,24 @@ export function exportSessionArchive(
       'Export a portable session bundle to preserve attachment originals.',
     );
   let remaining = MAX_SESSION_ARCHIVE_BYTES;
-  const messages = publicSessionHistory(store, taskId, 'archive').map(
-    ({ sequence, role, artifactHash }) => {
-      let bytes: Buffer;
-      try {
-        bytes = artifacts.read(artifactHash, remaining);
-      } catch (error) {
-        if (error instanceof Error && error.message === 'ARTIFACT_TOO_LARGE_OR_INVALID')
-          throw new HoraeError(
-            'SESSION_ARCHIVE_LIMIT',
-            'A transcript message is too large or unreadable.',
-          );
-        throw error;
-      }
-      remaining -= bytes.length;
-      return { sequence, role, text: bytes.toString('utf8') };
-    },
-  );
+  const projection = new HistoricalToolOutcome(store, artifacts, taskId);
+  const messages = publicSessionHistory(store, taskId, 'archive').map((row) => {
+    const { sequence, role, artifactHash } = row;
+    let bytes: Buffer;
+    try {
+      const replacement = projection.message(row);
+      bytes = replacement ? Buffer.from(replacement) : artifacts.read(artifactHash, remaining);
+    } catch (error) {
+      if (error instanceof Error && error.message === 'ARTIFACT_TOO_LARGE_OR_INVALID')
+        throw new HoraeError(
+          'SESSION_ARCHIVE_LIMIT',
+          'A transcript message is too large or unreadable.',
+        );
+      throw error;
+    }
+    remaining -= bytes.length;
+    return { sequence, role, text: bytes.toString('utf8') };
+  });
   const transcript: SessionTranscript = {
     format: 'horae-transcript-v1',
     sourceSessionId: taskId,

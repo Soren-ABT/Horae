@@ -6,7 +6,6 @@ import {
   GetUserReasoningInputSchema,
   ListUserReasoningInputSchema,
   ControlUserReasoningInputSchema,
-  CheckUserReasoningInputSchema,
   HandoffUserReasoningInputSchema,
   AdoptUserReasoningInputSchema,
   ConfigureUserReasoningPolicyInputSchema,
@@ -50,10 +49,6 @@ export const reasoningCallSchemas = [
   z.strictObject({
     method: z.literal('controlUserReasoning'),
     args: ControlUserReasoningInputSchema,
-  }),
-  z.strictObject({
-    method: z.literal('checkUserReasoning'),
-    args: CheckUserReasoningInputSchema,
   }),
   z.strictObject({
     method: z.literal('handoffUserReasoning'),

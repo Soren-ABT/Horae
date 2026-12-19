@@ -1,3 +1,4 @@
+import { MAX_MODEL_CONTEXT_TOKENS } from './limits.js';
 import { z } from 'zod';
 import { IdentifierSchema } from './index.js';
 
@@ -6,12 +7,15 @@ import { ModelEndpointSchema, modelEndpointAllowed } from './endpoints.js';
 import { ModelParametersSchema, modelParameterIssue } from './model-parameters.js';
 import { backendUsesLoopback, ModelBackendSchema } from './model-backend.js';
 
+const ContextTokens = z.number().int().min(1024).max(MAX_MODEL_CONTEXT_TOKENS).optional();
+
 export const ConnectionInputSchema = z
   .strictObject({
     id: IdentifierSchema.optional(),
     label: z.string().trim().min(1).max(100),
     provider: z.enum(['openai', 'anthropic', 'google']),
     model: z.string().trim().min(1).max(200),
+    contextTokens: ContextTokens,
     baseUrl: EndpointSchema.optional(),
     parameters: ModelParametersSchema.optional(),
     apiKey: z.string().min(1).max(16384).optional(),
@@ -28,6 +32,7 @@ export const ConnectionRecordFieldsSchema = z.strictObject({
   label: z.string().min(1).max(100),
   provider: z.enum(['openai', 'anthropic', 'google']),
   model: z.string().min(1).max(200),
+  contextTokens: ContextTokens,
   baseUrl: ModelEndpointSchema.optional(),
   backend: ModelBackendSchema.optional(),
   parameters: ModelParametersSchema.optional(),
@@ -52,6 +57,7 @@ export type ConnectionProbeCode =
   | 'CONNECTED'
   | 'OUTPUT_LIMIT'
   | 'AUTHENTICATION'
+  | 'ACCOUNT_BUSY'
   | 'RATE_LIMIT'
   | 'TIMEOUT'
   | 'NETWORK'

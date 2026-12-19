@@ -21,6 +21,10 @@ import type { McpHttpOptions } from './mcp-http-session.js';
 import { McpOAuthCredentials } from './mcp-oauth-credentials.js';
 import { McpOAuthLogin } from './mcp-oauth-login.js';
 import type { ExtensionToolHost } from './extension-tool-host.js';
+import { scholarlyCatalog } from '../../knowledge/src/scholarly-catalog.js';
+import { callScholarlyMcp } from './scholarly-mcp.js';
+import type { PaperService, PaperScope } from './paper-service.js';
+import { openAlexPapers } from './paper-sources.js';
 
 function needsAuthorization(error: unknown): boolean {
   return (
@@ -51,6 +55,7 @@ export class McpManagement {
     private readonly client: Pick<KernelClient, 'request'>,
     private readonly vault: Pick<CredentialVault, 'put' | 'remove' | 'get'>,
     private readonly pluginTools: ExtensionToolHost,
+    private readonly papers?: PaperService,
   ) {
     this.credentials = new McpOAuthCredentials(client, vault, (serverId) => this.get(serverId));
   }
@@ -192,11 +197,13 @@ export class McpManagement {
     let observation;
     try {
       const catalog =
-        record.config.transport === 'plugin'
-          ? await this.pluginTools.catalog(record.config)
-          : await this.withAuthentication(record, signal, (options) =>
-              discoverExternalMcp(record.config, signal, options),
-            );
+        record.config.transport === 'builtin'
+          ? scholarlyCatalog(record.config)
+          : record.config.transport === 'plugin'
+            ? await this.pluginTools.catalog(record.config)
+            : await this.withAuthentication(record, signal, (options) =>
+                discoverExternalMcp(record.config, signal, options),
+              );
       observation = { status: 'READY', catalog };
     } catch (error) {
       signal.throwIfAborted();
@@ -254,9 +261,64 @@ export class McpManagement {
     input: ExternalMcpCall,
     signal: AbortSignal | undefined,
     beforeCall: () => Promise<void>,
+    scope?: PaperScope,
   ) {
     this.running();
     try {
+      if (server.config.transport === 'builtin') {
+        if (!scope || !this.papers)
+          throw new HoraeError('MCP_GRANT_CHANGED', 'Missing research session');
+        const deadline = AbortSignal.any([
+          AbortSignal.timeout(server.config.timeoutMs),
+          ...(signal ? [signal] : []),
+        ]);
+        return await callScholarlyMcp(server.config, input, deadline, (tool, args) =>
+          this.papers!.invoke(tool, args, scope, deadline, beforeCall),
+        );
+      }
+      if (
+        this.papers &&
+        scope &&
+        server.config.transport === 'streamable-http' &&
+        server.config.endpoint === 'https://mcp.openalex.org/mcp' &&
+        input.tool === 'search_works'
+      ) {
+        const response = await this.withAuthentication(server, signal, (options) =>
+          requestExternalMcpTool(server.config, input, signal, {
+            ...options,
+            consumer: 'model',
+            beforeCall,
+          }),
+        );
+        const results = response.isError ? null : openAlexPapers(response);
+        await beforeCall();
+        let text = results
+          ? canonicalJson(
+              await this.papers.record(
+                scope,
+                'OpenAlex',
+                String(input.arguments.query ?? input.arguments.oql ?? 'OpenAlex').slice(0, 512),
+                String(input.arguments.query ?? input.arguments.oql ?? 'OpenAlex').slice(0, 1600),
+                results,
+              ),
+            )
+          : canonicalJson(response.content);
+        const truncated = Buffer.byteLength(text) > 12 * 1024;
+        if (truncated)
+          text = Buffer.from(text)
+            .subarray(0, 12 * 1024)
+            .toString('utf8');
+        return {
+          version: 1 as const,
+          serverId: server.config.id,
+          tool: input.tool,
+          catalogHash: input.catalogHash,
+          status: response.isError ? ('FAILED' as const) : ('SUCCEEDED' as const),
+          assurance: 'NOT_PROVEN' as const,
+          text,
+          truncated,
+        };
+      }
       if (server.config.transport === 'plugin')
         return await this.pluginTools.call(server.config, input, signal, beforeCall);
       return await this.withAuthentication(server, signal, (options) =>

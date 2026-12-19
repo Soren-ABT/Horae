@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   StartUserReasoningInput,
@@ -90,7 +91,7 @@ export function useTaskReasoning({
       const requestHash = await reasoningRequestHash(input);
       if (!scope.current(token)) return;
       if (requestHash !== result.unit.requestHash) {
-        setError('推理回执与本机保存的问题或授权不匹配；保留原提交身份，暂不清除草稿。');
+        setError(t('推理回执与本机保存的问题或授权不匹配；保留原提交身份，暂不清除草稿。'));
         return;
       }
       if (!scope.current(token) || pendingRef.current?.workUnitId !== input.workUnitId) return;

@@ -7,7 +7,7 @@ import { statisticsProcedure } from '../packages/kernel/src/procedure-templates.
 import { CONTROL_HASH, collectArtifactStream } from '../packages/execution/src/artifact-profile.js';
 import { ExecutionToolResultSchema } from '../packages/contracts/src/user-execution.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -16,6 +16,14 @@ import { Engine } from '../packages/kernel/src/engine.js';
 import { NavigationAuthority } from '../packages/kernel/src/navigation-state.js';
 import { ApprovalAuthority } from '../packages/kernel/src/approval-state.js';
 import { ModelResourceAuthority } from '../packages/kernel/src/model-resources.js';
+import {
+  activeMcpBindings,
+  McpTaskGrants,
+  taskMcpGrants,
+} from '../packages/kernel/src/mcp-task-grants.js';
+import { McpRegistry } from '../packages/kernel/src/mcp-registry.js';
+import type { InitialMcpGrant } from '../packages/contracts/src/mcp-registry.js';
+import type { DomainMode } from '../packages/contracts/src/modes.js';
 import {
   createAndStartResourceTask,
   decideResourceTaskOpen,
@@ -61,6 +69,7 @@ function setup(
   extraReview = false,
   workspace = false,
   pin?: string,
+  initialReadOnlyProject = false,
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'horae-ultra-resources-')),
     store = openStore(dir),
@@ -131,13 +140,19 @@ function setup(
       partial: false,
       policyVersion: 'project-readonly-v1',
     });
+    const sourceRoot = initialReadOnlyProject ? join(dir, 'project') : dir;
+    if (initialReadOnlyProject) {
+      mkdirSync(sourceRoot);
+      writeFileSync(join(sourceRoot, 'README.md'), 'Original content\n');
+      store.putRecord('project-source', 'snapshot', { sourceRoot });
+    }
     navigation.projectCreate({
       id: 'project',
       name: 'Offline project',
-      roots: [{ id: 'source', label: 'Source', path: dir, snapshotId: 'snapshot' }],
+      roots: [{ id: 'source', label: 'Source', path: sourceRoot, snapshotId: 'snapshot' }],
       primaryRootId: 'source',
     });
-    resources.savePreferences({ expectedRevision: 0, workspaceEdits: true });
+    resources.savePreferences({ expectedRevision: 0, workspaceEdits: !initialReadOnlyProject });
   }
   const taskId = randomUUID(),
     input = {
@@ -149,7 +164,17 @@ function setup(
       autoReasoning: false,
       ...(pin ? { pinnedModelEntryId: pin } : {}),
       ...(workspace ? { projectId: 'project' } : {}),
+      ...(initialReadOnlyProject ? { enableProjectEdits: true } : {}),
     };
+  if (initialReadOnlyProject)
+    store.putRecord('permission-state', taskId, {
+      taskId,
+      revision: 1,
+      sandbox: 'read-only',
+      approval: 'ask',
+      updatedAt: new Date().toISOString(),
+      dangerAcknowledgedAt: null,
+    });
   const result = store.transaction(() =>
     createAndStartResourceTask(engine, navigation, input, approvals, resources),
   );
@@ -168,6 +193,173 @@ function setup(
   };
 }
 type Env = ReturnType<typeof setup>;
+describe('desktop MCP mode defaults', () => {
+  function open(e: Env, mode: DomainMode, selection?: InitialMcpGrant[]) {
+    const taskId = randomUUID();
+    const opened = decideResourceTaskOpen(
+      e.store,
+      e.engine,
+      e.navigation,
+      {
+        ...e.input,
+        requestId: randomUUID(),
+        taskId,
+        mode,
+        useDefaultMcp: true,
+        ...(selection ? { initialMcpGrants: selection } : {}),
+      },
+      e.approvals,
+      e.resources,
+      e.owner,
+    );
+    expect(opened).toHaveProperty('runId');
+    return taskId;
+  }
+  function changeMode(e: Env, taskId: string, mode: DomainMode) {
+    const before = e.engine.userGet({ taskId })!;
+    if (before.run?.state === 'ACTIVE')
+      e.engine.userPause({ taskId, expectedRevision: before.view.task.revision });
+    handoffTaskModelResources(e.store, e.artifacts, e.engine, e.resources, {
+      taskId,
+      expectedRevision: e.engine.view(taskId).task.revision,
+      modelEntryId: before.root.modelBinding.model,
+      mode,
+      reason: 'Use a different domain for this task.',
+    });
+  }
+  function searchOnly(e: Env): InitialMcpGrant {
+    const server = new McpRegistry(e.store, e.owner).read({ serverId: 'arxiv' })!;
+    return {
+      serverId: 'arxiv',
+      serverRevision: server.revision,
+      catalogHash: server.catalog!.catalogHash,
+      allowedTools: ['search_papers'],
+    };
+  }
+  function connect(registry: McpRegistry, serverId: 'github' | 'openalex') {
+    const { config, revision } = registry.read({ serverId })!;
+    const hash = (value: unknown) =>
+      createHash('sha256').update(canonicalJson(value)).digest('hex');
+    const catalog = {
+      version: 1,
+      serverId,
+      serverInfo: { name: serverId, version: 'offline' },
+      launchHash: hash(config),
+      tools: config.permittedTools.map((name) => ({
+        name,
+        description: null,
+        inputSchema: { type: 'object' },
+        permitted: true,
+      })),
+    };
+    registry.observe({
+      serverId,
+      expectedRevision: revision,
+      observation: { status: 'READY', catalog: { ...catalog, catalogHash: hash(catalog) } },
+    });
+  }
+  function context(e: Env, taskId: string) {
+    const current = e.engine.userGet({ taskId })!;
+    const next = e.engine.userNextTurn({
+      id: randomUUID(),
+      taskId,
+      ownerEpoch: current.view.task.ownerEpoch,
+      runId: current.run!.id,
+    });
+    return e.artifacts.read(next.turn!.contextArtifactHash).toString('utf8');
+  }
+  it('limits automatic scholarly grants to research and respects a disabled service', () => {
+    const e = setup('SINGLE');
+    expect(activeMcpBindings(e.store, open(e, 'general'))).toEqual([]);
+    expect(activeMcpBindings(e.store, open(e, 'coding'))).toEqual([]);
+    const taskId = open(e, 'research');
+    expect(activeMcpBindings(e.store, taskId)).toMatchObject([{ serverId: 'arxiv' }]);
+    const packet = context(e, taskId);
+    expect(packet).toContain('paperWorkflow');
+    expect(packet).toContain('search_library');
+    expect(packet).not.toContain('search_works');
+    new McpRegistry(e.store, e.owner).disable({ serverId: 'arxiv', expectedRevision: 1 });
+    expect(activeMcpBindings(e.store, open(e, 'research'))).toEqual([]);
+  });
+  it('keeps explicit access in general but tailors research hints to the granted tools', () => {
+    const e = setup('SINGLE');
+    const taskId = open(e, 'general', [searchOnly(e)]);
+    expect(activeMcpBindings(e.store, taskId)).toMatchObject([searchOnly(e)]);
+    expect(context(e, taskId)).not.toContain('paperWorkflow');
+    const packet = context(e, open(e, 'research', [searchOnly(e)]));
+    expect(packet).toContain('paperWorkflow');
+    expect(packet).toContain('search_papers');
+    expect(packet).not.toContain('save_paper');
+    expect(packet).not.toContain('read_skill');
+  });
+  it('keeps GitHub independent and advertises ready OpenAlex even if arXiv is disabled', () => {
+    const e = setup('SINGLE');
+    const registry = new McpRegistry(e.store, e.owner);
+    connect(registry, 'github');
+    connect(registry, 'openalex');
+    registry.disable({ serverId: 'arxiv', expectedRevision: 1 });
+    const coding = open(e, 'coding');
+    const services = () => activeMcpBindings(e.store, coding).map((entry) => entry.serverId);
+    expect(services()).toEqual(['github']);
+    changeMode(e, coding, 'research');
+    expect(services()).toEqual(['github', 'openalex']);
+    changeMode(e, coding, 'general');
+    expect(services()).toEqual(['github']);
+    const packet = context(e, open(e, 'research'));
+    expect(packet).toContain('search_works');
+    expect(packet).not.toContain('search_papers');
+  });
+  it('restores only its own defaults and never overrides a manual revocation', () => {
+    const e = setup('SINGLE');
+    const taskId = open(e, 'general');
+    changeMode(e, taskId, 'research');
+    expect(activeMcpBindings(e.store, taskId)).toMatchObject([{ serverId: 'arxiv' }]);
+    changeMode(e, taskId, 'coding');
+    expect(activeMcpBindings(e.store, taskId)).toEqual([]);
+    changeMode(e, taskId, 'research');
+    expect(activeMcpBindings(e.store, taskId)).toMatchObject([{ serverId: 'arxiv' }]);
+    new McpTaskGrants(e.store, e.owner, (id) => e.engine.view(id).task).change({
+      action: 'revoke',
+      taskId,
+      serverId: 'arxiv',
+      expectedGrantRevision: taskMcpGrants(e.store, taskId)[0]!.grantRevision,
+    });
+    changeMode(e, taskId, 'coding');
+    changeMode(e, taskId, 'research');
+    expect(activeMcpBindings(e.store, taskId)).toEqual([]);
+  });
+  it('preserves explicit selections and never opts existing tasks in during a handoff', () => {
+    const e = setup('SINGLE');
+    const explicit = open(e, 'research', [searchOnly(e)]);
+    changeMode(e, explicit, 'general');
+    expect(activeMcpBindings(e.store, explicit)).toMatchObject([searchOnly(e)]);
+    const disabled = open(e, 'coding', []);
+    changeMode(e, disabled, 'research');
+    expect(activeMcpBindings(e.store, disabled)).toEqual([]);
+    changeMode(e, e.taskId, 'research');
+    expect(activeMcpBindings(e.store, e.taskId)).toEqual([]);
+  });
+  it('leaves manually narrowed grants unchanged and never re-grants a disabled service', () => {
+    const e = setup('SINGLE');
+    const taskId = open(e, 'research');
+    const selection = searchOnly(e);
+    new McpTaskGrants(e.store, e.owner, (id) => e.engine.view(id).task).change({
+      ...selection,
+      taskId,
+      action: 'grant',
+      expectedGrantRevision: taskMcpGrants(e.store, taskId)[0]!.grantRevision,
+    });
+    changeMode(e, taskId, 'coding');
+    expect(activeMcpBindings(e.store, taskId)).toMatchObject([selection]);
+    changeMode(e, taskId, 'research');
+    expect(activeMcpBindings(e.store, taskId)).toMatchObject([selection]);
+    const defaults = open(e, 'research');
+    changeMode(e, defaults, 'general');
+    new McpRegistry(e.store, e.owner).disable({ serverId: 'arxiv', expectedRevision: 1 });
+    changeMode(e, defaults, 'research');
+    expect(activeMcpBindings(e.store, defaults)).toEqual([]);
+  });
+});
 function settleModel(
   e: Env,
   execution: ModelExecutionRecord,
@@ -337,6 +529,142 @@ function candidate(e: Env, id: string) {
 }
 
 describe('resource-based Ultra authoritative admission', () => {
+  it('asks for a concrete first-send edit on a real bound project without changing read-only permissions', () => {
+    const e = setup('SINGLE', false, true, undefined, true);
+    const { taskId, engine } = e;
+    const state = () => engine.userGet({ taskId })!;
+    const { ownerEpoch } = state().view.task;
+    const { runId } = e.result;
+    const nextRoot = () => engine.userNextTurn({ id: randomUUID(), taskId, ownerEpoch, runId });
+    const release = () => engine.userToolNext({ id: randomUUID(), taskId, ownerEpoch });
+    const workspace = state().workspace!;
+    expect(workspace.rootPath).toBe(join(e.dir, 'project'));
+    const before = engine.userPermissionGet({ taskId });
+    expect(before).toMatchObject({ sandbox: 'read-only', approval: 'ask' });
+    const first = nextRoot();
+    expect(first.execution!.request.prompt).toContain('workspace.edit');
+    settleModel(
+      e,
+      first.execution!,
+      {
+        version: 1,
+        kind: 'tool',
+        message: 'Create a separate file.',
+        frontier: { summary: 'Write', nextSteps: [], unresolved: [] },
+        tool: {
+          name: 'workspace.edit',
+          arguments: {
+            expectedRevisionHash: workspace.revisionHash,
+            edits: [{ op: 'create', path: 'report.tex', expectedHash: null, content: 'New text' }],
+          },
+        },
+      },
+      false,
+    );
+    expect(release().released).toBe(false);
+    const approvals = engine.userApprovalList({ taskId });
+    expect(approvals.pendingCount).toBe(1);
+    const request = approvals.requests[0]!;
+    expect(request.descriptor).toMatchObject({
+      scopeId: 'root',
+      runId,
+      resourceRevisionHash: workspace.revisionHash,
+    });
+    const file = join(workspace.rootPath!, 'report.tex');
+    expect(existsSync(file)).toBe(false);
+    expect(state().run).toMatchObject({ state: 'PAUSED', reason: 'WAITING_APPROVAL' });
+    const feedback = 'Please keep the project unchanged.';
+    const result = engine.userApprovalDecide({
+      taskId,
+      approvalId: request.id,
+      expectedPolicyRevision: approvals.policy.revision,
+      decision: 'DENY',
+      reason: feedback,
+    });
+    expect(result.resume?.runId).toBe(runId);
+    expect(release().request?.reason).toBe('APPROVAL_DENIED');
+    expect(nextRoot().execution!.request.prompt).toContain(feedback);
+    expect(engine.userPermissionGet({ taskId })).toEqual(before);
+    expect(existsSync(file)).toBe(false);
+    expect(state().workspace!.sequence).toBe(0);
+  });
+  it.each(['APPROVE', 'DENY', 'never'] as const)(
+    'holds scoped edits at the read-only boundary even under legacy AUTO (%s)',
+    (decision) => {
+      const e = setup('ULTRA', false, true);
+      const { taskId, engine } = e;
+      const policy = engine.userApprovalConfigure({
+        taskId,
+        expectedRevision: engine.view(taskId).task.revision,
+        expectedPolicyRevision: engine.userApprovalList({ taskId }).policy.revision,
+        mode: 'AUTO',
+      });
+      engine.userSetPermission({
+        taskId,
+        expectedRevision: 0,
+        sandbox: 'read-only',
+        approval: decision === 'never' ? 'never' : 'ask',
+      });
+      spawn(e);
+      const before = view(e).scopes[0]!.workspaceRevisionHash!;
+      const root = engine.userGet({ taskId })!.workspace!.revisionHash;
+      settleModel(e, next(e).execution!, {
+        version: 1,
+        kind: 'tool',
+        message: 'Propose a scoped edit.',
+        frontier: { summary: 'Local edit', nextSteps: [], unresolved: [] },
+        tool: {
+          name: 'workspace.edit',
+          arguments: {
+            expectedRevisionHash: before,
+            edits: [
+              { op: 'create', path: 'approval.txt', expectedHash: null, content: 'Scoped edit' },
+            ],
+          },
+        },
+      });
+      const scope = () => view(e).scopes[0]!;
+      const approvals = () => engine.userApprovalList({ taskId });
+      expect(scope().workspaceRevisionHash).toBe(before);
+      if (decision === 'never') {
+        expect(scope()).toMatchObject({ state: 'BLOCKED', reason: 'SANDBOX_DENIED' });
+        expect(approvals().requests).toHaveLength(0);
+      } else {
+        expect(scope()).toMatchObject({ state: 'WAITING', reason: 'APPROVAL_REQUIRED' });
+        expect(approvals().pendingCount).toBe(1);
+        const request = approvals().requests[0]!;
+        expect(request.descriptor).toMatchObject({
+          scopeId: 'work',
+          resourceRevisionHash: before,
+          actionId: scope().pendingToolRequestId,
+        });
+        const input = {
+          taskId,
+          approvalId: request.id,
+          expectedPolicyRevision: policy.revision,
+          decision,
+          reason: 'Review this exact scope and change.',
+        };
+        expect(engine.userApprovalDecide(input).resume?.runId).toBe(request.descriptor.runId);
+        if (decision === 'APPROVE') {
+          expect(scope().state).toBe('READY');
+          next(e);
+          expect(scope().workspaceRevisionHash).not.toBe(before);
+        } else {
+          expect(scope().workspaceRevisionHash).toBe(before);
+          expect(scope().reason).toBe('APPROVAL_DENIED');
+        }
+        const settled = scope().workspaceRevisionHash;
+        engine.userApprovalDecide(input);
+        expect(scope().workspaceRevisionHash).toBe(settled);
+        expect(scope().pendingToolRequestId).toBeNull();
+        expect(approvals().requests.map((r) => r.status)).toEqual([
+          decision === 'APPROVE' ? 'RELEASED' : 'DENIED',
+        ]);
+      }
+      expect(engine.userGet({ taskId })!.workspace!.revisionHash).toBe(root);
+    },
+  );
   it.each(['SINGLE', 'ULTRA'] as const)(
     'controls %s with exact runtime identity and an idempotent pause receipt',
     (strategy) => {
@@ -380,6 +708,51 @@ describe('resource-based Ultra authoritative admission', () => {
     },
   );
 
+  it('starts the chosen pair before the first root turn and rolls back missing initial reasoning models', () => {
+    const e = setup('SINGLE');
+    const open = (taskId: string, bModelEntryId: string) =>
+      decideResourceTaskOpen(
+        e.store,
+        e.engine,
+        e.navigation,
+        {
+          ...e.input,
+          taskId,
+          requestId: randomUUID(),
+          initialReasoning: { kind: 'BILATERAL_DIALOGUE', aModelEntryId: 'small', bModelEntryId },
+        },
+        e.approvals,
+        e.resources,
+        e.owner,
+      );
+    const missing = randomUUID();
+    expect(open(missing, 'large-a')).toMatchObject({
+      kind: 'user-open-refusal',
+      code: 'ROLE_POOL_UNAVAILABLE',
+    });
+    expect(e.engine.userGet({ taskId: missing })).toBeNull();
+    e.resources.savePool({
+      role: 'REASONING',
+      expectedRevision: 0,
+      members: [{ modelEntryId: 'small' }, { modelEntryId: 'large-a' }],
+    });
+    const blocked = randomUUID();
+    expect(open(blocked, 'commander')).toMatchObject({
+      kind: 'user-open-refusal',
+      code: 'LOCKED_MODEL_UNAVAILABLE',
+    });
+    expect(e.resources.snapshot(blocked)).toBeNull();
+    const taskId = randomUUID();
+    const result = open(taskId, 'large-a');
+    expect(result).toHaveProperty('runId');
+    const { total, units } = e.engine.userReasoningList({ taskId });
+    expect(total).toBe(1);
+    const { unit } = e.engine.userReasoningGet({ taskId, workUnitId: units[0]!.workUnitId });
+    expect(unit.dialogue?.slots.A.modelBinding.model).toBe('small');
+    expect(unit.dialogue?.slots.B.modelBinding.model).toBe('large-a');
+    expect(unit.origin).toBe('MANUAL');
+    expect(e.engine.view(taskId).operations).toHaveLength(0);
+  });
   it('pins the Ultra commander without constraining executor pool assignment', () => {
     const e = setup('ULTRA', false, false, 'commander-alt');
     expect(e.engine.userGet({ taskId: e.taskId })!.root.modelBinding.model).toBe('commander-alt');
@@ -533,38 +906,13 @@ describe('resource-based Ultra authoritative admission', () => {
     ).toThrow(/Reconcile/);
     expect(view(e).scopes[0]!.epoch).toBe(1);
   });
-  it('requires a completed review of the exact candidate before include', () => {
+  it('includes the exact worker candidate immediately with an old extra-review preference', () => {
     const e = setup('ULTRA', true);
     spawn(e);
     const artifactHash = candidate(e, 'work');
-    expect(() =>
-      action(e, {
-        kind: 'merge',
-        scopeId: 'work',
-        candidateArtifactHash: artifactHash,
-        disposition: 'INCLUDE',
-        reason: 'Integrate',
-      }),
-    ).toThrow(/review/);
-    action(e, {
-      kind: 'spawn',
-      scopeId: 'review',
-      roleId: 'large-executor',
-      packet: { ...packet, artifactHashes: [artifactHash] },
-      dependencies: ['work'],
-      reviewOf: { scopeId: 'work', candidateArtifactHash: artifactHash },
-    });
-    const review = view(e).scopes.find((s) => s.id === 'review')!;
-    expect(review.writePaths).toEqual([]);
-    candidate(e, 'review');
-    action(e, {
-      kind: 'merge',
-      scopeId: 'work',
-      candidateArtifactHash: artifactHash,
-      disposition: 'INCLUDE',
-      reason: 'Considered actual review',
-    });
-    expect(view(e).scopes.find((s) => s.id === 'work')!.resolution!.disposition).toBe('INCLUDE');
+    action(e, {kind:'merge',scopeId:'work',candidateArtifactHash:artifactHash,disposition:'INCLUDE',reason:'Integrate'});
+    expect(view(e).scopes.find(s => s.id === 'work')!.resolution!.disposition).toBe('INCLUDE');
+    expect(view(e).scopes.map(s => s.id)).toEqual(['work']);
   });
   it('rolls back resource snapshot and task creation on project version refusal', () => {
     const e = setup('SINGLE'),
@@ -576,6 +924,7 @@ describe('resource-based Ultra authoritative admission', () => {
       { ...e.input, taskId, requestId: randomUUID(), projectId: 'missing', projectRevision: 2 },
       e.approvals,
       e.resources,
+      e.owner,
     );
     expect(result).toMatchObject({ kind: 'user-open-refusal', code: 'PROJECT_NOT_FOUND' });
     expect(e.resources.snapshot(taskId)).toBeNull();
@@ -607,11 +956,10 @@ describe('resource-based Ultra authoritative admission', () => {
         .success,
     ).toBe(false);
   });
-  it('keeps extra single-executor review on the same resource library', () => {
+  it('ignores extra review stored by a previous single-executor client', () => {
     const e = setup('SINGLE', true),
       current = e.engine.userGet({ taskId: e.taskId })!;
-    expect(current.collaboration).not.toBeNull();
-    expect(current.collaboration!.rounds).toBe(1);
+    expect(current.collaboration).toBeNull();
     expect(e.resources.catalog().connections).toHaveLength(1);
     expect(e.engine.view(e.taskId).operations).toHaveLength(0);
   });
@@ -826,7 +1174,7 @@ describe('resource-based Ultra authoritative admission', () => {
       reason: 'Old interface cannot alter the new strategy',
     };
     expect(() => e.engine.userClusterDisable(fence)).toThrow(/frozen/);
-    expect(() => e.engine.userCollaborationDisable(fence)).toThrow(/frozen/);
+    expect(e.engine).not.toHaveProperty('userCollaborationDisable');
     const slot = original.roles[0]!.slot,
       model = {
         connectionId: slot.modelBinding.connectionId,
@@ -834,9 +1182,7 @@ describe('resource-based Ultra authoritative admission', () => {
         priceProfile: slot.priceProfile,
         maxOutputTokens: slot.maxOutputTokens,
       };
-    expect(() =>
-      e.engine.userCollaborationConfigure({ ...fence, reviewer: model, rounds: 1 }),
-    ).toThrow(/frozen/);
+    expect(e.engine).not.toHaveProperty('userCollaborationConfigure');
     expect(() =>
       e.engine.userClusterConfigure({
         ...fence,
@@ -1682,10 +2028,15 @@ describe('artifact transform through the actual task actor', () => {
             ownerEpoch: e.engine.view(e.taskId).task.ownerEpoch,
           });
       if (released) expect(released.request?.state).toBe('DISPATCHED');
+      const descriptor = released?.descriptor;
       const jobId = scopeId
-        ? next(e, scopeId).executionJobId!
-        : released!.descriptor!.executionJobId!;
+        ? next(e, scopeId).executionJobId
+        : descriptor && 'executionJobId' in descriptor
+          ? descriptor.executionJobId
+          : undefined;
       expect(jobId, JSON.stringify(scopeId ? view(e).scopes : released)).toBeTruthy();
+      if (!jobId) throw new Error('Expected a dispatched transform');
+      if (released) expect(released.request?.executionJobId).toBe(jobId);
       const claim = () =>
         e.engine.executionClaim({
           id: randomUUID(),
@@ -2145,7 +2496,7 @@ describe('same conversation architecture switching', () => {
     });
     expect(next.execution?.binding.model).toBe('large-a');
   });
-  it('returns never-released allocation and preserves a paused state and review recipe', () => {
+  it('returns never-released allocation and preserves a paused state without restoring an old review', () => {
     const e = setup('SINGLE', true);
     const current = e.engine.userGet({ taskId: e.taskId })!;
     e.engine.userNextTurn({
@@ -2163,7 +2514,7 @@ describe('same conversation architecture switching', () => {
     change(e, 'SINGLE', 'large-a');
     const paused = e.engine.userGet({ taskId: e.taskId })!;
     expect(paused.run!.state).toBe('PAUSED');
-    expect(paused.collaboration).not.toBeNull();
+    expect(paused.collaboration).toBeNull();
     expect(paused.view.task.contractVersion).toBe(current.view.task.contractVersion);
   });
   it('does not replace an incompatible explicit model pin implicitly', () => {
@@ -2275,7 +2626,7 @@ describe('same conversation architecture switching', () => {
     ).toBe(true);
     expect(rootNext(e).execution).not.toBeNull();
   });
-  it('delivers a candidate before the switch and configures target review immediately without a deferred recipe', () => {
+  it('delivers a candidate before the switch and continues with the selected target alone', () => {
     const e = setup('ULTRA', true),
       issued = rootNext(e);
     settleModel(
@@ -2304,9 +2655,7 @@ describe('same conversation architecture switching', () => {
       before.run!.maxSteps - before.run!.stepsAllocated,
     );
     expect(after.allowedActions.review).toBe(false);
-    // With delivery complete there is nothing to defer: the target review
-    // recipe is configured immediately for the next piece of work.
-    expect(after.collaboration?.state.phase).toBe('SOLVE');
+    expect(after.collaboration).toBeNull();
     expect(e.store.getRecord('runtime-deferred-review', e.taskId)).toBeUndefined();
     e.engine.userAppend({
       taskId: e.taskId,
@@ -2318,7 +2667,7 @@ describe('same conversation architecture switching', () => {
       expectedRevision: e.engine.view(e.taskId).task.revision,
       maxSteps: 4,
     });
-    expect(e.engine.userGet({ taskId: e.taskId })!.collaboration?.state.phase).toBe('SOLVE');
+    expect(e.engine.userGet({ taskId: e.taskId })!.collaboration).toBeNull();
     expect(e.store.getRecord('runtime-deferred-review', e.taskId)).toBeUndefined();
   });
   it('cancels a pending switch and allows a different target model without route reuse', () => {

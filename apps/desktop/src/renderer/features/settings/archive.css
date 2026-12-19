@@ -1,18 +1,9 @@
-.is-settings .settings-content:has(> .st-archive) {
-  width: 100%;
-}
-.st-page.st-archive {
-  width: min(100%, var(--chat-reading-width));
-  margin-inline: auto;
+.settings-content .st-page.st-archive {
+  container-type: inline-size;
   gap: 0;
 }
-.settings-page .st-archive h1 {
-  font-size: 30px;
-  line-height: 40px;
-}
 .st-archive .st-page-head p {
-  margin: 5px 0 16px;
-  color: var(--text-secondary);
+  margin-bottom: 6px;
 }
 .archive-tools {
   position: sticky;
@@ -21,7 +12,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding-block: 20px 14px;
+  padding-block: 16px 10px;
   background: var(--workspace-paper);
 }
 .archive-tools label {
@@ -33,19 +24,21 @@
   min-width: 0;
   height: 34px;
   padding-inline: 12px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
   color: var(--text-secondary);
 }
 .archive-tools .archive-search {
   flex: 1 1 220px;
-  border-radius: 18px;
 }
 .archive-tools .archive-project-filter {
   flex: 0 1 194px;
 }
 .archive-tools label:focus-within {
-  background: var(--surface-soft);
+  border-color: var(--accent);
+}
+.settings-content .archive-tools :is(input, select):focus-visible {
+  outline: none;
 }
 .archive-tools input,
 .archive-tools select {
@@ -56,7 +49,7 @@
   border: 0;
   color: var(--text);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--text-sm);
 }
 .archive-tools input {
   padding: 0;
@@ -103,7 +96,7 @@
   margin: 0;
   overflow-wrap: anywhere;
   color: var(--text);
-  font-size: 15px;
+  font-size: var(--text-lg);
   font-weight: 600;
 }
 .archive-group h2 svg {
@@ -113,8 +106,8 @@
 .archive-group > header > span,
 .archive-group time,
 .archive-status {
-  color: var(--text-muted);
-  font-size: 14px;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
 }
 .archive-group > header > span {
   flex: none;
@@ -125,7 +118,7 @@
   list-style: none;
 }
 .archive-group li {
-  min-height: 76px;
+  min-height: 64px;
   padding-block: 12px;
   border-block-start: 1px solid var(--line);
 }
@@ -136,7 +129,7 @@
 }
 .archive-group li strong {
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--text-base);
   line-height: 1.5;
   font-weight: 550;
   overflow-wrap: anywhere;
@@ -164,7 +157,7 @@
   .archive-tools .archive-project-filter {
     flex-grow: 1;
   }
-  .archive-group li {
-    min-height: 64px;
+  .archive-tools button {
+    flex: none;
   }
 }

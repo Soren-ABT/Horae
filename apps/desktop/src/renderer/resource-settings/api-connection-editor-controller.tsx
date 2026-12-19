@@ -1,3 +1,4 @@
+import { t } from '../i18n.js';
 import { useEffect } from 'react';
 import { useRef, useState } from 'react';
 import type {
@@ -5,6 +6,10 @@ import type {
   SaveApiConnectionInput,
 } from '../../../../../packages/contracts/src/model-resources.js';
 import { SaveApiConnectionInputSchema } from '../../../../../packages/contracts/src/model-resources.js';
+import {
+  backendUsesVault,
+  plainOpenAI,
+} from '../../../../../packages/contracts/src/model-backend.js';
 import { resourceError } from './resource-presentation.js';
 export type ApiConnectionEditorProps = {
   initial?: ApiConnectionSummary | undefined;
@@ -27,12 +32,10 @@ export function useApiConnectionEditorController({
   }, []);
   const [id] = useState(() => initial?.id ?? crypto.randomUUID());
   const [label, setLabel] = useState(initial?.label ?? '');
-  const [provider, setProvider] = useState<SaveApiConnectionInput['provider']>(
-    initial?.provider ?? 'anthropic',
+  const [provider, setProvider] = useState<SaveApiConnectionInput['provider'] | 'openai-chat'>(
+    initial?.backend?.kind === 'openai-chat' ? 'openai-chat' : (initial?.provider ?? 'openai-chat'),
   );
-  const [endpoint, setEndpoint] = useState(
-    initial?.endpoint ?? 'https://api.deepseek.com/anthropic',
-  );
+  const [endpoint, setEndpoint] = useState(initial?.endpoint ?? '');
   const [apiKey, setApiKey] = useState('');
   const [quotaGroupId, setQuotaGroupId] = useState(initial?.quotaGroupId ?? id);
   const [concurrency, setConcurrency] = useState(initial?.quota.concurrency ?? 2);
@@ -43,23 +46,42 @@ export function useApiConnectionEditorController({
   const pending = useRef(false);
   const sameTarget =
     !!initial?.hasCredential &&
-    provider === initial.provider &&
+    (provider === initial.provider ||
+      ((provider === 'openai' || provider === 'openai-chat') &&
+        plainOpenAI(initial.provider, initial.backend))) &&
     endpoint.trim().replace(/\/+$/, '') === initial.endpoint.replace(/\/+$/, '');
   const save = async () => {
     if (pending.current) return;
-    if (!apiKey.trim() && !sameTarget) return setError('填写该服务的 API Key。');
+    if (backendUsesVault(initial?.backend) && !apiKey.trim() && !sameTarget)
+      return setError(t('填写该服务的 API Key。'));
+    const address = endpoint.trim().replace(/\/+$/, '');
+    const suffix = {
+      'openai-chat': '/chat/completions',
+      openai: '/responses',
+      anthropic: '/v1/messages',
+      google: '/v1beta/models',
+    }[provider];
+    const baseUrl =
+      !initial && address.endsWith(suffix) ? address.slice(0, -suffix.length) : address;
     let defaultLabel: string;
     try {
-      defaultLabel = new URL(endpoint).hostname;
+      defaultLabel = new URL(baseUrl).hostname;
     } catch {
-      return setError('请填写有效的 API 地址。');
+      return setError(t('请填写有效的 API 地址。'));
     }
     const parsed = SaveApiConnectionInputSchema.safeParse({
       id,
       ...(initial ? { expectedRevision: initial.revision } : {}),
       label: label.trim() || defaultLabel,
-      provider,
-      endpoint: endpoint.trim(),
+      provider: provider === 'openai-chat' ? 'openai' : provider,
+      ...(provider === 'openai-chat'
+        ? { openaiProtocol: 'chat-completions' }
+        : provider === 'openai' && (!initial || plainOpenAI(initial.provider, initial.backend))
+          ? { openaiProtocol: 'responses' }
+          : initial?.backend
+            ? { backend: initial.backend }
+            : {}),
+      endpoint: baseUrl,
       ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
       quotaGroupId,
       quota: {
@@ -69,7 +91,7 @@ export function useApiConnectionEditorController({
       },
       enabled: initial?.enabled ?? true,
     });
-    if (!parsed.success) return setError('请检查 API 地址和连接参数。');
+    if (!parsed.success) return setError(t('请检查 API 地址和连接参数。'));
     pending.current = true;
     setBusy(true);
     setError('');

@@ -38,6 +38,9 @@ importers:
       '@vscode/tree-sitter-wasm':
         specifier: 0.3.1
         version: 0.3.1
+      '@xmldom/xmldom':
+        specifier: 0.8.15
+        version: 0.8.15
       ajv:
         specifier: 8.20.0
         version: 8.20.0
@@ -183,6 +186,9 @@ importers:
 
   apps/desktop:
     dependencies:
+      '@christophervr/ole2':
+        specifier: 0.14.2
+        version: 0.14.2
       '@horae/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -201,6 +207,12 @@ importers:
       '@horae/storage':
         specifier: workspace:*
         version: link:../../packages/storage
+      '@silurus/ooxml':
+        specifier: 0.91.1
+        version: 0.91.1
+      '@silurus/ooxml-legacy-office':
+        specifier: 0.91.1
+        version: 0.91.1(@silurus/ooxml@0.91.1)
       '@xterm/addon-fit':
         specifier: 0.11.0
         version: 0.11.0
@@ -292,6 +304,12 @@ importers:
       '@modelcontextprotocol/client':
         specifier: 2.4.0
         version: 2.4.0
+      '@modelcontextprotocol/server':
+        specifier: 2.4.0
+        version: 2.4.0
+      '@xmldom/xmldom':
+        specifier: 0.8.15
+        version: 0.8.15
       ajv:
         specifier: 8.20.0
         version: 8.20.0
@@ -739,6 +757,10 @@ packages:
     resolution: {integrity: sha512-fGFfq6F3l0GCoKOZeyjjm3q+NHO7jo8ILtQ93U3rYJOgG2BGLS/QmBdoFLNEsoWPjyxAS8svWhTyo73MTDawog==}
     cpu: [x64]
     os: [win32]
+
+  '@christophervr/ole2@0.14.2':
+    resolution: {integrity: sha512-8qS4F8z2U0xxWLYl4CcnxW6p86DKfWE/g+xScABmekB1XZ13RGQDVSuvG/aot0aji77aBo3FzB+ByThID07h6A==}
+    engines: {node: '>=22'}
 
   '@daytona/analytics-api-client@0.233.0':
     resolution: {integrity: sha512-xsr4eJcG6XSUuudFfH8e/c7X1J8Bs6k/XgAenmuMtYVFf6ZUGAc60SH2khejxQ0x8yj5WDsLU552lnndj7QiRQ==}
@@ -1441,6 +1463,14 @@ packages:
 
   '@rolldown/pluginutils@1.0.1':
     resolution: {integrity: sha512-2j9bGt5Jh8hj+vPtgzPtl72j0yRxHAyumoo6TNfAjsLB04UtpSvPbPcDcBMxz7n+9CYB0c1GxQFxYRg2jimqGw==}
+
+  '@silurus/ooxml-legacy-office@0.91.1':
+    resolution: {integrity: sha512-VxeZtd07WTxabUCCXngG7T58G0hA/7TZwflbXU3yhHWXPcKpfl4LnebAUdoBzQH4CjPyliIYnh9WhIXv4m0Vwg==}
+    peerDependencies:
+      '@silurus/ooxml': 0.91.1
+
+  '@silurus/ooxml@0.91.1':
+    resolution: {integrity: sha512-msCE5HSNC5Z7gg81NCW/6QBT8urxAJHc7AjUJvSs6fHPzNhrDkEZAm1SGRBn4vwNpQmeu/Kdj+U5Ms+TS+JuWw==}
 
   '@sindresorhus/is@4.6.0':
     resolution: {integrity: sha512-t09vSN3MdfsyCHoFcTRCH/iUtG7OJ0CsjzB8cjAmKc/va/kIgeDI/TxsigdncE/4be734m0cvIYwNaV4i2XqAw==}
@@ -4062,6 +4092,8 @@ snapshots:
   '@cbor-extract/cbor-extract-win32-x64@2.2.3':
     optional: true
 
+  '@christophervr/ole2@0.14.2': {}
+
   '@daytona/analytics-api-client@0.233.0(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)':
     dependencies:
       axios: 1.21.1(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)
@@ -4786,6 +4818,12 @@ snapshots:
     optional: true
 
   '@rolldown/pluginutils@1.0.1': {}
+
+  '@silurus/ooxml-legacy-office@0.91.1(@silurus/ooxml@0.91.1)':
+    dependencies:
+      '@silurus/ooxml': 0.91.1
+
+  '@silurus/ooxml@0.91.1': {}
 
   '@sindresorhus/is@4.6.0': {}
 

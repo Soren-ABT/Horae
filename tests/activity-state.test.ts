@@ -253,6 +253,7 @@ describe('activity stream', () => {
       request({
         id: 'edit',
         resultArtifactHash: resultArtifact.hash,
+        receiptArtifactHash: 'd'.repeat(64),
         call: {
           name: 'workspace.edit',
           arguments: { expectedRevisionHash: base.revisionHash, edits: [] },
@@ -262,8 +263,22 @@ describe('activity stream', () => {
     );
     const entryView = env.authority.list({ taskId: 'task-1' }).entries[0]!;
     expect(entryView.kind).toBe('file-edit');
+    expect(entryView.writeScope).toBe('WORKING_COPY');
     expect(entryView.files).toHaveLength(1);
     expect(entryView.files[0]).toMatchObject({ path: 'src/main.ts', added: 1, removed: 0 });
+    const original = env.store.getRecord<UserToolRequest>('user-tool-request', 'edit')!;
+    for (const [state, resultStatus, status] of [
+      ['SUCCEEDED', 'CONFLICT', 'FAILED'],
+      ['SUCCEEDED', 'LIMIT_EXCEEDED', 'FAILED'],
+      ['STALE', 'OK', 'STALE'],
+    ] as const) {
+      env.store.putRecord('user-tool-request', 'edit', { ...original, state, resultStatus });
+      expect(env.authority.list({ taskId: 'task-1' }).entries[0]).toMatchObject({
+        status,
+        files: [],
+      });
+      expect(env.authority.list({ taskId: 'task-1' }).entries[0]?.writeScope).toBeUndefined();
+    }
   });
 
   it('publishes no files for a call whose receipt is missing or not an edit', () => {
@@ -278,6 +293,7 @@ describe('activity stream', () => {
     );
     const entry = env.authority.list({ taskId: 'task-1' }).entries[0]!;
     expect(entry.files).toEqual([]);
+    expect(entry.status).toBe('UNCONFIRMED');
     // Without a receipt the batch kind is the generic one, not a guessed create.
     expect(entry.kind).toBe('file-edit');
   });

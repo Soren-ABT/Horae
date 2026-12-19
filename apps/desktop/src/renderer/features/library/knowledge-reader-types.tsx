@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import type { z } from 'zod';
 import type { KnowledgeDocument } from '../../../../../../packages/contracts/src/knowledge.js';
 import { type KnowledgeDocumentScopeSchema } from '../../../../../../packages/contracts/src/pdf-api.js';
@@ -12,7 +13,7 @@ export interface KnowledgeReaderProps {
 }
 
 export const failureText = (error: unknown) =>
-  error instanceof Error ? error.message : '暂时无法读取，请重试。';
+  error instanceof Error ? error.message : t('暂时无法读取，请重试。');
 
 export const readerIdentity = (props: KnowledgeReaderProps) =>
   JSON.stringify([

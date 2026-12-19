@@ -66,7 +66,10 @@ function response(value: WorkProposal) {
   );
 }
 /** Only provider HTTP and credential protection are fixtures; import, actor and MCP stdio are real. */
-async function setup(respond: (packet: any, ordinal: number) => WorkProposal) {
+async function setup(
+  respond: (packet: any, ordinal: number) => WorkProposal,
+  mode: 'research' | 'general' | 'coding' = 'research',
+) {
   const root = fs.mkdtempSync(join(tmpdir(), 'horae-knowledge-runner-'));
   directories.push(root);
   const dataDir = join(root, 'state'),
@@ -74,7 +77,7 @@ async function setup(respond: (packet: any, ordinal: number) => WorkProposal) {
   fs.mkdirSync(source);
   fs.writeFileSync(
     join(source, 'notes.md'),
-    '# Harness observations\n\nConstraint reinjection preserves an explicit root record.\nA retrieved claim is not an independently validated result.\n',
+    '# Harness observations\n\nConstraint reinjection preserves an explicit root record.\nA retrieved claim is not an independently validated result.\nLoopTransformer信号分类\n',
   );
   fs.writeFileSync(join(source, 'unsupported.pdf'), 'excluded binary-format fixture');
   const client = await KernelClient.open(dataDir);
@@ -113,7 +116,7 @@ async function setup(respond: (packet: any, ordinal: number) => WorkProposal) {
   })) as KnowledgeSummary;
   const rate = { numerator: 1, denominator: 1 };
   let view = (await seedHistoricalTask(client, {
-    mode: 'research',
+    mode,
     goal: 'Review supplied evidence for constraint preservation.',
     hardConstraints: [
       { id: 'no-self-accept', text: 'Retrieval never proves the scientific claim.' },
@@ -165,6 +168,31 @@ async function authorize(s: Awaited<ReturnType<typeof setup>>, maxSteps = 3) {
 }
 
 describe('local knowledge / real MCP runner with offline model HTTP', () => {
+  it.each([
+    ['general', 0],
+    ['coding', 0],
+    ['research', 1],
+  ] as const)(
+    'pins %s ranking through MCP release and evidence validation',
+    async (mode, expected) => {
+      const s = await setup(
+        (_, n) =>
+          n === 1
+            ? proposal({ name: 'knowledge.search', arguments: { query: 'LoopTransformer' } })
+            : proposal(),
+        mode,
+      );
+      await s.service.handle('desktop.startUserTask', {
+        taskId: s.view.task.id,
+        expectedRevision: s.view.task.revision,
+        maxSteps: 2,
+      });
+      await s.service.drain();
+      expect((await state(s)).toolRequests[0]?.state).toBe('SUCCEEDED');
+      const observed = s.packets[1].projectToolObservations.at(-1);
+      expect(JSON.parse(observed.content).payload.totalMatches).toBe(expected);
+    },
+  );
   it('imports, binds and retrieves source evidence for a research task without a project', async () => {
     const s = await setup((p, n) => {
       expect(p.projectSnapshotAccess).toBeNull();

@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import { useEffect, useRef, useState } from 'react';
 import {
   PermissionNames,
@@ -49,7 +50,7 @@ function SiteExceptions({ view, act }: Props) {
   return (
     <div className="browser-site-exceptions">
       <div className="browser-panel-heading">
-        <h3>站点例外</h3>
+        <h3>{t('站点例外')}</h3>
         <button
           ref={addButton}
           className="st-button"
@@ -57,7 +58,7 @@ function SiteExceptions({ view, act }: Props) {
           aria-expanded={adding}
           onClick={() => (adding ? close() : setAdding(true))}
         >
-          {adding ? '收起' : '添加站点'}
+          {adding ? t('收起') : t('添加站点')}
         </button>
       </div>
       {adding && (
@@ -70,28 +71,28 @@ function SiteExceptions({ view, act }: Props) {
         >
           <input
             ref={formField}
-            aria-label="网站或子域模式"
+            aria-label={t('网站或子域模式')}
             placeholder="https://example.org"
             value={rule.pattern}
             onChange={(event) => setRule({ ...rule, pattern: event.target.value })}
             required
           />
           <Select
-            label="权限项目"
-            options={permissions}
+            label={t('权限项目')}
+            options={permissions.map((item) => ({ ...item, label: t(item.label) }))}
             value={rule.permission}
             onChange={(permission) => setRule({ ...rule, permission })}
           />
           <Select
-            label="站点策略"
-            options={decisions}
+            label={t('站点策略')}
+            options={decisions.map((item) => ({ ...item, label: t(item.label) }))}
             value={rule.decision}
             onChange={(decision) => setRule({ ...rule, decision })}
           />
           <div className="browser-controls">
-            <button className="st-button">保存规则</button>
+            <button className="st-button">{t('保存规则')}</button>
             <button type="button" onClick={close}>
-              取消
+              {t('取消')}
             </button>
           </div>
         </form>
@@ -103,8 +104,8 @@ function SiteExceptions({ view, act }: Props) {
               <span>
                 <span className="browser-record-name">{exception.pattern}</span>
                 <small>
-                  {permissionLabels[exception.permission]} ·{' '}
-                  {exception.decision === 'ask' ? '询问' : '阻止'}
+                  {t(permissionLabels[exception.permission])} ·{' '}
+                  {exception.decision === 'ask' ? t('询问') : t('阻止')}
                 </small>
               </span>
               <button
@@ -114,7 +115,7 @@ function SiteExceptions({ view, act }: Props) {
                   void act({ action: 'rule', profile: view.profile, rule: exception, remove: true })
                 }
               >
-                重置
+                {t('重置')}
               </button>
             </li>
           ))}
@@ -128,14 +129,14 @@ export function BrowserSitePermissions(props: Props) {
   const { view, act } = props;
   return (
     <>
-      <h3>默认权限</h3>
+      <h3>{t('默认权限')}</h3>
       <div className="browser-default-permissions">
         {permissions.map(({ value: permission, label }) => (
           <div key={permission}>
-            <span>{label}</span>
+            <span>{t(label)}</span>
             <Select
-              label={'默认' + label + '权限'}
-              options={decisions}
+              label={t('默认{name}权限', { name: t(label) })}
+              options={decisions.map((item) => ({ ...item, label: t(item.label) }))}
               value={
                 view.rules.find((rule) => rule.pattern === '*' && rule.permission === permission)
                   ?.decision ?? 'ask'
@@ -153,11 +154,11 @@ export function BrowserSitePermissions(props: Props) {
       </div>
       <div className="browser-panel-rows">
         <SettingsRow
-          label="发现网站工具"
-          description="调用时询问。"
+          label={t('发现网站工具')}
+          description={t('调用时询问。')}
           control={
             <Switch
-              label="发现网站工具"
+              label={t('发现网站工具')}
               checked={view.preferences.siteTools}
               onChange={(siteTools) => void act({ action: 'preferences', values: { siteTools } })}
             />
