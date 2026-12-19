@@ -13,6 +13,7 @@ import {
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const releases = {
   'win32-x64': [
@@ -28,6 +29,39 @@ const releases = {
     '8533d07f9ccbd7a65824b9e0459041bca34af1eb33daba48f59215593753a3b7',
   ],
 };
+const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+/** Retry transient transport errors, but never accept or cache an unverified binary. */
+export async function downloadArchive(url, expected, { request = fetch, wait = delay } = {}) {
+  for (let attempt = 1; ; attempt++) {
+    let response;
+    let bytes;
+    try {
+      response = await request(url, { signal: AbortSignal.timeout(120_000) });
+      if (response.ok) {
+        bytes = Buffer.from(await response.arrayBuffer());
+      } else {
+        await response.body?.cancel();
+        throw new Error('Tectonic download: HTTP ' + response.status);
+      }
+    } catch (error) {
+      const retryable =
+        response && !response.ok
+          ? [408, 429, 500, 502, 503, 504].includes(response.status)
+          : error instanceof TypeError || error?.name === 'TimeoutError';
+      if (!retryable || attempt >= 3) throw error;
+      const seconds = Number(response?.headers.get('retry-after'));
+      const pause = seconds > 0 ? seconds * 1000 : 1000 * 2 ** (attempt - 1);
+      if (pause > 60_000) throw error;
+      console.warn('Tectonic download interrupted, retrying in ' + pause + ' ms');
+      await wait(pause);
+      continue;
+    }
+    if (digest(bytes) !== expected) throw new Error('Tectonic archive checksum mismatch');
+    return bytes;
+  }
+}
+
 export async function prepareTexEngine(destination) {
   const platform = process.platform + '-' + process.arch;
   const release = releases[platform];
@@ -36,15 +70,11 @@ export async function prepareTexEngine(destination) {
   const cache = resolve('.cache', 'tex-engine', '0.17.0', platform);
   mkdirSync(cache, { recursive: true });
   const archive = join(cache, release[0]);
-  const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
   if (!existsSync(archive) || digest(readFileSync(archive)) !== release[1]) {
     const url =
       'https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%400.17.0/tectonic-0.17.0-' +
       release[0];
-    const response = await fetch(url);
-    if (!response.ok) throw new Error('Tectonic download: HTTP ' + response.status);
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (digest(bytes) !== release[1]) throw new Error('Tectonic archive checksum mismatch');
+    const bytes = await downloadArchive(url, release[1]);
     const tmp = join(cache, crypto.randomUUID() + '.tmp');
     writeFileSync(tmp, bytes);
     renameSync(tmp, archive);

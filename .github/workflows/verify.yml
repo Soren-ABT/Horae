@@ -31,6 +31,15 @@ jobs:
           npm install --global pnpm@11.25.0
           rustup toolchain install 1.96.0 --profile minimal --no-self-update
           rustup override set 1.96.0
+      - name: Use canonical paths for temporary workspaces
+        shell: pwsh
+        run: |
+          # Windows may give TEMP a short (8.3) alias. Use the actual directory for
+          # both admission and publication, without relaxing the product's path checks.
+          $root = node -p "require('node:fs').realpathSync.native(process.env.RUNNER_TEMP)"
+          if ($LASTEXITCODE -ne 0 -or !$root) { throw 'Cannot resolve the runner temp directory' }
+          "TEMP=$root" >> $env:GITHUB_ENV
+          "TMP=$root" >> $env:GITHUB_ENV
       - run: pnpm install --frozen-lockfile
       - run: pnpm native:build
       - run: pnpm native:documents

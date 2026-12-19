@@ -53,6 +53,7 @@ const suites = [
   'native-write-interruption',
   'paper-workflow',
   'permission-state',
+  'prepare-tex-engine',
   'provider-stream-integrity',
   'queued-input',
   'reasoning-directed-dialogue',
@@ -70,6 +71,7 @@ const suites = [
   'verification',
   'workspace-edit-matching',
   'workspace-kernel',
+  'workspace-publication-root-identity',
   'workspace-runner',
   'workspace-write-budget',
 ].map((name) => 'tests/' + name + '.test.ts');
