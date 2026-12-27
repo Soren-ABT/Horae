@@ -1,4 +1,6 @@
 import type { ProviderRequest } from '../../providers/src/types.js';
+import { restoreObservations } from './coding-observation-layout.js';
+import { restoreRecallLayout } from './coding-recall-layout.js';
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -40,6 +42,8 @@ export function nativeCurrentPacket(native: NonNullable<ProviderRequest['native'
   const user = parseRecord(text);
   if (!user) return;
   // Compaction wraps the actual task packet alongside retired-turn notes.
-  const packet = 'currentPacket' in user ? parseRecord(user.currentPacket) : user;
+  const raw = 'currentPacket' in user ? parseRecord(user.currentPacket) : user;
+  const view = raw && provider==='openai' && raw.mode==='coding' ? restoreRecallLayout(raw) : raw;
+  const packet = view && provider==='openai' && view.mode==='coding' ? restoreObservations(view) : view;
   if (packet) return { instructions, packet };
 }

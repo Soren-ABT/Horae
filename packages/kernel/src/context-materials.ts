@@ -354,6 +354,7 @@ function validateProjectInstructions(
 export function prepareContext(
   source: UserContextSource,
   selectedAgentMd?: UserContextSource['agentMd'],
+  compactText = false,
 ) {
   const input = SourceSchema.parse(JSON.parse(canonicalJson(source)));
   if (selectedAgentMd) {
@@ -410,8 +411,10 @@ export function prepareContext(
     ...(input.mcp?.allowedTools ?? []),
   ];
   const template = buildInstructionTemplate({
+    compactText,
     ...(input.checkDelivery && { checkDelivery: true }),
     ...(input.deliveryProgress && { fileTargets: true }),
+    ...(input.requestedRead && { requestedRead: true }),
     ...(input.toolRecovery && { toolRecovery: input.toolRecovery }),
     ...(input.deliveryGuide && { deliveryGuide: input.deliveryGuide }),
     mode: input.mode,
@@ -445,6 +448,7 @@ export function prepareContext(
   const maxBytes = input.maxBytes ?? DEFAULT_USER_CONTEXT_BYTES;
   return {
     input,
+    compactText,
     agentMd: input.agentMd ? agentMdPacket(input.agentMd) : undefined,
     autoFrame,
     knowledgeBindings,

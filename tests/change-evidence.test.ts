@@ -19,6 +19,8 @@ import {
   readReplyChanges,
   refreshingReplyChanges,
   replyWriteEvidence,
+  sameSingleEdit,
+  replyEditAnchor,
   transcriptChanges,
   type TranscriptChange,
 } from '../apps/desktop/src/renderer/features/chat/change-evidence.js';
@@ -62,6 +64,41 @@ const page: ListChangeSetsView = {
 };
 const receipts = (entries: ActivityEntry[]) =>
   replyWriteEvidence('task', [tool, answer], new Map([['t1', { turnId: 'first', entries }]]));
+it('combines only an exact single-file edit and its own settled receipt', () => {
+  const msg = { ...tool, taskId: edit.taskId };
+  const group = { turnId: 'first', entries: [edit] };
+  const set = { ...change, messageId: msg.id };
+  const row = { rowId: 'new', scope: edit.writeScope, set };
+  expect(sameSingleEdit(msg, group, [row])).toBe(true);
+  expect(sameSingleEdit(msg, group, [row, row])).toBe(false);
+  expect(
+    sameSingleEdit(msg, group, [{ rowId: 'new', paths: ['report.tex'], scope: row.scope }]),
+  ).toBe(false);
+  expect(sameSingleEdit(msg, group, [{ ...row, scope: 'PROJECT_DIRECTORY' }])).toBe(false);
+  for (const patch of [
+    { turnId: 'prior' },
+    { taskId: 'unrelated' },
+    { reasoningWorkUnitId: 'inner' },
+    { internal: true },
+  ])
+    expect(sameSingleEdit({ ...msg, ...patch }, group, [row])).toBe(false);
+  for (const patch of [
+    { messageId: 'reply' },
+    { taskId: 'other' },
+    { hiddenFiles: 1 },
+    { files: [{ ...set.files[0]!, path: 'other.tex' }] },
+    { files: [{ ...set.files[0]!, status: 'deleted' as const }] },
+  ])
+    expect(sameSingleEdit(msg, group, [{ ...row, set: { ...set, ...patch } }])).toBe(false);
+  for (const entries of [
+    [edit, edit],
+    [{ ...edit, waitingForApproval: true }],
+    [{ ...edit, status: 'FAILED' as const }],
+    [{ ...edit, files: [] }],
+    [{ ...edit, turnId: 'other' }],
+  ])
+    expect(sameSingleEdit(msg, { ...group, entries }, [row])).toBe(false);
+});
 const render = (set: TranscriptChange) =>
   renderToStaticMarkup(
     createElement(TranscriptChanges, {
@@ -272,3 +309,85 @@ describe('expanded command approval', () => {
     expect(output(pending!)).toContain('Awaiting confirmation');
   });
 });
+
+it('moves an adjacent edit under its answer only for a matching verified request and one revision', () => {
+  const m = {
+    ...tool,
+    taskId: edit.taskId,
+    operationId: 'model-edit',
+    sequence: 1,
+    contractVersion: 1,
+    inputVersion: 2,
+  };
+  const a = { ...m, ...answer, operationId: 'reply-op', sequence: 2 };
+  const group = { turnId: 'first', entries: [edit] };
+  const set = { ...change, revisionCount: 1 };
+  const row = { rowId: 'new', scope: edit.writeScope, set };
+  const map = new Map([[a.id, [row]]]);
+  const r = {
+    id: edit.id,
+    taskId: edit.taskId,
+    sourceTurnId: 'first',
+    sourceOperationId: 'model-edit',
+    state: 'SUCCEEDED',
+    resultStatus: 'OK',
+    inputVersion: 2,
+    contractVersion: 1,
+    receiptArtifactHash: 'proof',
+    revisionHash: 'old',
+  } as const;
+  expect(replyEditAnchor(m, a, group, map, [r])).toBe(a.id);
+  for (const patch of [
+    { id: 'another' },
+    { receiptArtifactHash: null },
+    { historical: true },
+    { state: 'FAILED' as const },
+    { resultStatus: null },
+    { revisionHash: 'different' },
+    { inputVersion: 1 },
+    { sourceOperationId: 'wrong' },
+    { sourceTurnId: 'wrong' },
+  ]) {
+    expect(replyEditAnchor(m, a, group, map, [{ ...r, ...patch }])).toBeUndefined();
+  }
+  for (const patch of [
+    { sequence: 3 },
+    { inputVersion: 4 },
+    { contractVersion: 2 },
+    { turnId: null },
+    { kind: 'needs_input' as const },
+    { internal: true },
+    { taskId: 'other' },
+  ])
+    expect(replyEditAnchor(m, { ...a, ...patch }, group, map, [r])).toBeUndefined();
+  for (const patch of [
+    { revisionCount: 2 },
+    { parentRevisionHash: null },
+    { messageId: 'other' },
+    { hiddenFiles: 1 },
+  ]) {
+    expect(
+      replyEditAnchor(m, a, group, new Map([[a.id, [{ ...row, set: { ...set, ...patch } }]]]), [r]),
+    ).toBeUndefined();
+  }
+});
+it.each(['zh-CN', 'en-US'] as const)(
+  'distinguishes a prevented write from a worker failure (%s)',
+  (language) => {
+    setInterfaceLanguage(language);
+    const declined = { ...edit, status: 'FAILED' as const, files: [] };
+    for (const reason of [
+      'FILE_OUTSIDE_REQUESTED_TARGETS',
+      'FILE_EXACT_CONTENT_MISMATCH',
+      'FILE_CREATE_CONFLICT',
+    ]) {
+      const row = rowsOf({ ...declined, reason })[0]!;
+      expect(row.prevented).toBe(true);
+      expect(row.verb).toBe(language === 'zh-CN' ? '未写入' : 'Not written');
+      expect(row.reason).not.toContain('FILE_');
+    }
+    expect(
+      rowsOf({ ...declined, reason: 'WORKSPACE_DISK_CONFLICT' })[0]?.prevented,
+    ).toBeUndefined();
+  },
+);

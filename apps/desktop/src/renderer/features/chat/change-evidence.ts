@@ -5,7 +5,10 @@ import {
   type ListChangeSetsInput,
   type ListChangeSetsView,
 } from '../../../../../../packages/contracts/src/review.js';
-import type { UserMessageRecord } from '../../../../../../packages/contracts/src/user-task.js';
+import type {
+  UserMessageRecord,
+  UserToolRequestView,
+} from '../../../../../../packages/contracts/src/user-task.js';
 import type { ActivityGroup } from './activity-format.js';
 
 export type ChangeMessage = Pick<
@@ -137,6 +140,132 @@ export async function readReplyChanges(
 export type TranscriptChange = { rowId: string; scope: Scope } & (
   { set: ChangeSetView } | { paths: string[]; retry?: () => void }
 );
+
+// An answer may cover many edits. Only a single successful tool can share
+// its heading with an exact, already-loaded change anchored to that same tool.
+export function sameSingleEdit(
+  message: ChangeMessage & { taskId: string },
+  group: ActivityGroup,
+  changes?: readonly TranscriptChange[],
+) {
+  return matchingEdit(message, group, changes, message.id);
+}
+
+type MessageIdentity = ChangeMessage &
+  Pick<
+    UserMessageRecord,
+    'taskId' | 'sequence' | 'operationId' | 'inputVersion' | 'contractVersion'
+  >;
+type DeliveredEdit = Pick<
+  UserToolRequestView,
+  | 'id'
+  | 'taskId'
+  | 'sourceTurnId'
+  | 'sourceOperationId'
+  | 'state'
+  | 'resultStatus'
+  | 'inputVersion'
+  | 'contractVersion'
+  | 'revisionHash'
+  | 'receiptArtifactHash'
+> & { historical?: boolean };
+
+// A finished reply owns its diff. Move an adjacent tool disclosure into
+// that summary only when the actual request and a single revision agree.
+// Paged, ambiguous and merged histories keep their individual rows.
+export function replyEditAnchor(
+  message: MessageIdentity,
+  next: MessageIdentity | undefined,
+  group: ActivityGroup,
+  changes: ReadonlyMap<string, readonly TranscriptChange[]> | undefined,
+  requests: readonly DeliveredEdit[],
+): string | undefined {
+  if (!changes || message.kind !== 'tool') return;
+  const own = changes.get(message.id);
+  if (own) return sameSingleEdit(message, group, own) ? message.id : undefined;
+  if (
+    !next ||
+    next.kind !== 'answer' ||
+    next.role !== 'assistant' ||
+    next.internal ||
+    next.reasoningWorkUnitId ||
+    !next.turnId ||
+    !next.operationId ||
+    !message.operationId ||
+    next.taskId !== message.taskId ||
+    next.sequence !== message.sequence + 1 ||
+    next.inputVersion !== message.inputVersion ||
+    next.contractVersion !== message.contractVersion
+  )
+    return;
+  const rows = changes.get(next.id);
+  const change = rows?.[0];
+  if (
+    !change ||
+    !('set' in change) ||
+    change.set.revisionCount !== 1 ||
+    !change.set.parentRevisionHash ||
+    !matchingEdit(message, group, rows, next.id)
+  )
+    return;
+  const request = requests.find((r) => r.id === group.entries[0]?.id);
+  if (
+    !request ||
+    request.historical ||
+    request.taskId !== message.taskId ||
+    request.sourceTurnId !== message.turnId ||
+    request.sourceOperationId !== message.operationId ||
+    request.inputVersion !== message.inputVersion ||
+    request.contractVersion !== message.contractVersion ||
+    request.state !== 'SUCCEEDED' ||
+    request.resultStatus !== 'OK' ||
+    !request.receiptArtifactHash ||
+    request.revisionHash !== change.set.parentRevisionHash
+  )
+    return;
+  return next.id;
+}
+
+function matchingEdit(
+  message: ChangeMessage & { taskId: string },
+  group: ActivityGroup,
+  changes: readonly TranscriptChange[] | undefined,
+  ownerId: string,
+) {
+  const change = changes?.[0],
+    call = group.entries[0];
+  if (
+    message.kind !== 'tool' ||
+    message.role !== 'assistant' ||
+    !message.turnId ||
+    message.internal ||
+    message.reasoningWorkUnitId ||
+    group.turnId !== message.turnId ||
+    group.entries.length !== 1 ||
+    call?.taskId !== message.taskId ||
+    call.turnId !== message.turnId ||
+    call.tool !== 'workspace.edit' ||
+    call.status !== 'OK' ||
+    call.files.length !== 1 ||
+    call.waitingForApproval ||
+    !call.writeScope ||
+    changes?.length !== 1 ||
+    !change ||
+    !('set' in change) ||
+    change.scope !== call.writeScope
+  )
+    return false;
+  const set = change.set;
+  const file = set.files[0];
+  return (
+    set.taskId === message.taskId &&
+    set.messageId === ownerId &&
+    !set.hiddenFiles &&
+    set.files.length === 1 &&
+    file?.path === call.files[0]?.path &&
+    file?.status === call.files[0]?.status
+  );
+}
 
 function sharedScope(scopes: Scope[]) {
   return scopes.every((scope) => scope === scopes[0]) ? scopes[0] : undefined;

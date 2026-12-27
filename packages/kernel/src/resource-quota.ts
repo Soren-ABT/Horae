@@ -155,6 +155,8 @@ export class ResourceQuotaAuthority {
       op.status !== 'DISPATCHED' ||
       !model ||
       model.taskId !== op.taskId ||
+      model.operationId !== operationId ||
+      model.legacyRetryAuthorizedAt !== undefined ||
       model.requestArtifactHash !== requestArtifactHash
     )
       return false;
@@ -191,7 +193,14 @@ export class ResourceQuotaAuthority {
     const lease = this.resources.credential(model.config.id, model.config.revision);
     if (!lease && !old) {
       const current = this.resources.connection(model.config.id);
-      return !!current && !current.deleted && current.revision === model.config.revision;
+      if (!current || current.deleted || current.revision !== model.config.revision) return false;
+      // The actor checks and consumes this once in the same transaction.
+      // Preserve the exact issued request. Never create a synthetic account lease.
+      this.store.putRecord('model-execution', operationId, {
+        ...model,
+        legacyRetryAuthorizedAt: Date.now(),
+      });
+      return true;
     }
     if (
       !lease ||

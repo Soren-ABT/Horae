@@ -31,8 +31,10 @@ function benchmarkGC(): (() => void) | undefined {
 }
 
 async function reportBenchmark(name: string, report: unknown) {
+  const label = process.env.HORAE_BENCH_LABEL ?? 'batch6';
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(label)) throw new Error('INVALID_BENCH_LABEL');
   await mkdir('.cache', { recursive: true });
-  await writeFile(`.cache/batch6-${name}.json`, JSON.stringify(report, null, 2) + '\n');
+  await writeFile(`.cache/${label}-${name}.json`, JSON.stringify(report, null, 2) + '\n');
 }
 
 function gatedStream(gate: Promise<void>, finish: Promise<void>) {

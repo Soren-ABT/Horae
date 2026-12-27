@@ -205,6 +205,33 @@ export class UserToolSettlement {
     return this.settleSnapshot(task, request, input.receiptArtifactHash, receipt, proof);
   }
 
+  /** A successful edit retires the frozen head used by its later siblings.
+   * Look up pending requests while the previous revision is still current.
+   * Never rebase or release these calls. Native replay needs a terminal state
+   * for each call, but a never-dispatched call has no executor receipt. */
+  private retireQueuedSiblings(task: Task, edited: UserToolRequest) {
+    const retired: Array<{ requestId: string; reason: string }> = [];
+    for (const sibling of this.read.pendingTools(task.id)) {
+      if (
+        sibling.state !== 'QUEUED' ||
+        sibling.taskId !== task.id ||
+        sibling.sourceTurnId !== edited.sourceTurnId ||
+        sibling.sourceOperationId !== edited.sourceOperationId ||
+        (sibling.batchIndex ?? 0) <= (edited.batchIndex ?? 0) ||
+        !sibling.call.name.startsWith('workspace.') ||
+        sibling.workspaceId !== edited.workspaceId ||
+        sibling.revisionHash !== edited.revisionHash
+      )
+        continue;
+      sibling.state = 'STALE';
+      sibling.reason = 'BATCH_WORKSPACE_CHANGED_NOT_EXECUTED';
+      sibling.settledAt = new Date().toISOString();
+      this.records.putRecord('user-tool-request', sibling.id, sibling);
+      retired.push({ requestId: sibling.id, reason: sibling.reason });
+    }
+    return retired;
+  }
+
   private settleSnapshot(
     task: Task,
     request: UserToolRequest,
@@ -247,6 +274,7 @@ export class UserToolSettlement {
             )
           : 0,
       );
+    let retired: Array<{ requestId: string; reason: string }> = [];
     if (workspace && workspace.id === request.workspaceId) {
       if (current && nextRevision && result.payload.kind === 'edit') {
         this.host.materialize(
@@ -255,6 +283,8 @@ export class UserToolSettlement {
           task.id,
           request.id,
         );
+        if (request.revisionHash !== result.payload.nextRevisionHash)
+          retired = this.retireQueuedSiblings(task, request);
         workspace.revisionHash = result.payload.nextRevisionHash;
         workspace.sequence = nextRevision.sequence;
         workspace.review = null;
@@ -324,6 +354,7 @@ export class UserToolSettlement {
       },
     });
     if (current) this.host.save(task, 'UserToolStateChanged', { requestId: request.id });
+    for (const detail of retired) this.host.save(task, 'UserToolStateChanged', detail);
     return this.read.view(task.id);
   }
 

@@ -48,7 +48,7 @@ export interface AssistantPreviewPage {
   /** Proposed calls still being assembled by the model, before admission or execution. */
   preparingTools?: number;
   /** Confirmed pre-generation rate limit. Times are Unix milliseconds. */
-  rateLimitWait?: { attempt: number; retryAt: number };
+  rateLimitWait?: { attempt: number; retryAt: number; reason?: 'overload' };
   /** Opt-in desktop snapshot, separate from the public answer delta. */
   reasoningSummary?: string;
   reasoningSummaryTruncated?: true;

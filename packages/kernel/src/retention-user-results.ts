@@ -95,6 +95,7 @@ export function lifecycleEventRetentionPolicy(
         operationId: Id,
         messageId: Id.nullable(),
         kind: z.union([WorkProposalSchema.shape.kind, z.enum(['answer', 'invalid'])]),
+        fileDelivery: z.enum(['RECHECK', 'UNVERIFIED']).optional(),
         parseLevel: z.enum(['strict', 'fenced', 'embedded', 'truncated', 'failed']),
         runState: z.enum(['ACTIVE', 'PAUSING', 'PAUSED', 'STOPPED']),
       }),

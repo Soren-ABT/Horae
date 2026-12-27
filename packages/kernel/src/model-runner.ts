@@ -362,7 +362,7 @@ export function reconcileModelTask(
   })();
 }
 
-/** Exactly one release grant. Only a confirmed pre-stream throttle can retry. */
+/** Exactly one release grant. Only a confirmed pre-stream refusal can retry. */
 export function runModelTask(
   client: KernelClient,
   dataDir: string,
@@ -483,13 +483,17 @@ async function execute(
   );
 }
 
-function interruptedStream(refused: boolean, timedOut: boolean, aborted: boolean): ProviderEvent {
+function interruptedStream(
+  refused: ModelRateLimit['refusalStatus'],
+  timedOut: boolean,
+  aborted: boolean,
+): ProviderEvent {
   return {
     type: 'error',
     error: refused
       ? {
-          code: 'RATE_LIMIT',
-          status: 429,
+          code: refused === 429 ? 'RATE_LIMIT' : 'SERVER_ERROR',
+          status: refused,
           retryable: false,
           message: 'Request refused before generation',
         }
@@ -634,7 +638,7 @@ export async function executePreparedModelTurn(
     recordingError = !throttle.refused;
     streamEnded = throttle.refused;
     abort();
-    const negative = interruptedStream(throttle.refused, timedOut, !!options.signal?.aborted);
+    const negative = interruptedStream(throttle.refusalStatus, timedOut, !!options.signal?.aborted);
     try {
       recordModelEvent(writer, negative, options.observeStream);
     } catch {
@@ -662,6 +666,15 @@ export async function executePreparedModelTurn(
         ? nativeTextCandidate(execution.request, evidence.candidateJson, evidence.candidateText)
         : null;
     if (candidate !== null) candidateArtifactHash = (await client.putArtifact(candidate)).hash;
+    if (throttle.refusalStatus === 529 || throttle.refusalStatus === 503) {
+      writer?.append({
+        type: 'model-overload-refused',
+        version: 1,
+        operationId,
+        requestArtifactHash: execution.requestArtifactHash,
+        status: throttle.refusalStatus,
+      });
+    }
     if (clock) writer?.append({ type: 'model-timing', version: 1, timing: clock.timing });
     writer?.append({
       type: 'runner-result',

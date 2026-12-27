@@ -21,6 +21,7 @@ import {
 import type { Store, ArtifactStore } from '../../storage/src/index.js';
 import { HistoricalToolOutcome } from './historical-tool-outcome.js';
 import { inspectTextToolEnvelope } from '../../contracts/src/text-tool-envelope.js';
+import { publicReplyFrame } from '../../contracts/src/public-reply-frame.js';
 import type { UserMessageRecord } from '../../contracts/src/user-task.js';
 import { isInternalMessage } from './report-work-message.js';
 import type { UserTurnRecord } from '../../contracts/src/user-task.js';
@@ -269,14 +270,17 @@ export class UserMessageSearchAuthority {
       const data = this.artifacts.read(source.artifactHash, L.messageBytes);
       const text = new TextDecoder('utf-8', { fatal: true }).decode(data);
       const envelope = inspectTextToolEnvelope(text);
-      if (envelope) {
+      if (envelope || publicReplyFrame(text)) {
         const row = this.store.getRecord<UserMessageRecord>('user-message', source.messageId);
         const history = new HistoricalToolOutcome(this.store, this.artifacts, source.taskId);
-        if (
-          row?.taskId === source.taskId &&
-          history.message(row, { hash: source.artifactHash, envelope })
-        )
-          return { text: '', size: data.length, invalid: true };
+        if (row?.taskId === source.taskId && row.artifactHash === source.artifactHash) {
+          if (envelope && history.message(row, { hash: source.artifactHash, envelope }))
+            return { text: '', size: data.length, invalid: true };
+          if (!envelope) {
+            const projected = history.message(row);
+            if (projected) return { text: projected, size: data.length };
+          }
+        }
       }
       return { text, size: data.length };
     } catch (error) {

@@ -192,7 +192,7 @@ function Row({
             {(row.status === 'FAILED' || row.status === 'DENIED') && (
               <Icon name="alert" size={14} />
             )}
-            {activityStatusLabel(row.status, row.pendingState)}
+            {row.prevented ? t('未写入') : activityStatusLabel(row.status, row.pendingState)}
           </span>
         )}
         {row.durationMs !== null && (open || row.durationMs >= 1000) && (

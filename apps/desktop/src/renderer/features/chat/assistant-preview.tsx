@@ -1,13 +1,17 @@
 import { t } from '../../i18n.js';
-import { useEffect, useState } from 'react';
-import type { AssistantPreviewPage } from '../../../../../../packages/contracts/src/assistant-preview.js';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  allowsAssistantPreview,
+  type AssistantPreviewPage,
+} from '../../../../../../packages/contracts/src/assistant-preview.js';
+import { taskReadIdentity } from '../../task-read-identity.js';
 import type {
   UserRunRecord,
   UserTaskView,
 } from '../../../../../../packages/contracts/src/user-task.js';
 import { Icon } from '../../icons.js';
 
-export function RateLimitWait({ retryAt }: { retryAt: number }) {
+export function RateLimitWait({ retryAt, reason }: { retryAt: number; reason?: 'overload' }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const tick = setInterval(() => {
@@ -22,7 +26,11 @@ export function RateLimitWait({ retryAt }: { retryAt: number }) {
     <div className="flow-head flow-note" role="status" aria-live="polite">
       <Icon name="refresh" running size={17} />
       <span>
-        {seconds > 0 ? t('模型服务限流，{seconds} 秒后重试', { seconds }) : t('正在重试模型请求')}
+        {seconds <= 0
+          ? t('正在重试模型请求')
+          : reason === 'overload'
+            ? t('模型服务繁忙，{seconds} 秒后重试', { seconds })
+            : t('模型服务限流，{seconds} 秒后重试', { seconds })}
       </span>
     </div>
   );
@@ -91,14 +99,18 @@ export function mergeAssistantPreview(
     : null;
 }
 
-function useAnswerPreview(taskId: string, runId: string | undefined, active: boolean) {
+function useAnswerPreview(taskId: string, runId: string | undefined, authority: string) {
+  const source = useMemo(
+    () => (runId ? { taskId, runId, authority } : null),
+    [taskId, runId, authority],
+  );
   const [preview, setPreview] = useState<{
-    taskId: string;
-    runId: string;
+    source: NonNullable<typeof source>;
     page: AssistantPreviewPage;
   } | null>(null);
   useEffect(() => {
-    if (!active || !runId) return;
+    if (!source) return;
+    const { taskId, runId } = source;
     let current: AssistantPreviewPage | null = null;
     const readerId = crypto.randomUUID();
     let stopped = false;
@@ -111,7 +123,7 @@ function useAnswerPreview(taskId: string, runId: string | undefined, active: boo
       if (frame !== undefined) cancelAnimationFrame(frame);
       clearTimeout(paintTimer);
       frame = undefined;
-      if (!stopped) setPreview(current ? { taskId, runId, page: current } : null);
+      if (!stopped) setPreview(current ? { source, page: current } : null);
       painted?.();
       painted = undefined;
     };
@@ -171,8 +183,8 @@ function useAnswerPreview(taskId: string, runId: string | undefined, active: boo
         .readAssistantPreview({ taskId, runId, readerId, release: true })
         .catch(() => {});
     };
-  }, [taskId, runId, active]);
-  return preview?.taskId === taskId && preview.runId === runId ? preview.page : null;
+  }, [source]);
+  return preview?.source === source ? preview.page : null;
 }
 
 function awaitingMessage(operationId: string, task: UserTaskView, run: UserRunRecord) {
@@ -180,20 +192,36 @@ function awaitingMessage(operationId: string, task: UserTaskView, run: UserRunRe
   const latest = task.turns.findLast(
     (item) => item.runId === run.id && !item.reasoning && !item.reasoningAdvisory,
   );
-  if (turn && latest && latest.ordinal > turn.ordinal) return false;
+  if (
+    turn &&
+    (turn.taskId !== run.taskId ||
+      turn.runId !== run.id ||
+      turn.inputVersion !== run.inputVersion ||
+      turn.contractVersion !== run.contractVersion ||
+      (turn.status !== 'ADMITTED' && turn.status !== 'DISPATCHED') ||
+      !allowsAssistantPreview(turn) ||
+      (latest && latest.ordinal > turn.ordinal))
+  )
+    return false;
+  // A history/search page can lag the live task. A committed answer on either
+  // surface supersedes provisional text, even before the other page refreshes.
   if (
     task.messages.some(
       (message) =>
         message.operationId === operationId && message.role === 'assistant' && !message.internal,
     )
   )
-    return true;
+    return false;
   const operation = task.view.operations.find((item) => item.id === operationId);
-  if (run.state === 'STOPPED' && run.reason === 'DELIVERED')
-    return !operation || operation.status === 'SUCCEEDED';
+  const current = task.view.task;
   return (
-    run.state === 'ACTIVE' &&
-    (!operation || operation.status === 'ADMITTED' || operation.status === 'DISPATCHED')
+    !operation ||
+    (operation.taskId === current.id &&
+      operation.inputVersion === current.inputVersion &&
+      operation.contractVersion === current.contractVersion &&
+      operation.ownerEpoch === current.ownerEpoch &&
+      operation.authorizationVersion === current.authorizationVersion &&
+      (operation.status === 'ADMITTED' || operation.status === 'DISPATCHED'))
   );
 }
 
@@ -234,14 +262,20 @@ export function useAssistantAnswerPreview(
   messages: ReadonlyArray<{ operationId: string | null }>,
 ) {
   const current = task.view.task;
-  const sameInput =
-    run &&
+  const active =
+    run?.state === 'ACTIVE' &&
+    current.status !== 'CANCELLED' &&
+    current.status !== 'ACCEPTED' &&
+    current.id === run.taskId &&
     current.inputVersion === run.inputVersion &&
     current.contractVersion === run.contractVersion;
-  const preview = useAnswerPreview(current.id, run?.id, !!sameInput && run?.state === 'ACTIVE');
+  const preview = useAnswerPreview(
+    current.id,
+    active ? run.id : undefined,
+    taskReadIdentity(current),
+  );
   return preview &&
-    run &&
-    sameInput &&
+    active &&
     !messages.some(({ operationId }) => operationId === preview.operationId) &&
     awaitingMessage(preview.operationId, task, run)
     ? preview

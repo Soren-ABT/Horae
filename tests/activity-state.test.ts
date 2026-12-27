@@ -319,6 +319,31 @@ describe('activity stream', () => {
 });
 
 describe('tool presentation projection', () => {
+  it.each(['READ_ALREADY_VISIBLE', 'READ_LOOP_STALLED'])(
+    'reports %s as an unexecuted read with no measured duration',
+    (reason) => {
+      const env = environment();
+      env.store.putRecord(
+        'user-tool-request',
+        'denied',
+        request({
+          id: 'denied',
+          call: {
+            name: 'workspace.read',
+            arguments: { path: 'a.txt', offsetBytes: 0, maxBytes: 256 },
+          },
+          state: 'FAILED',
+          reason,
+          attempt: 0,
+          attemptId: null,
+          resultStatus: null,
+        }),
+      );
+      const view = env.authority.list({ taskId: 'task-1' });
+      expect(view.entries[0]).toMatchObject({ status: 'DENIED', reason, durationMs: null });
+    },
+  );
+
   it('presents one recorded call the same way on a live read and on a replay', () => {
     const env = environment();
     const call = {

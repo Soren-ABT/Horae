@@ -63,6 +63,10 @@ export const inspector: Record<string, string> = {
     'Further calls stopped because the available budget is too low.',
   '连续 12 次提交了同一份提案，推进已暂停；补充方向后可以继续。':
     'The same proposal was submitted 12 times in a row. Add guidance to continue.',
+  '模型反复请求已读过的文件，自动推进已停止。工作区改动已保留，任务尚未交付。':
+    'The run stopped after repeated requests for files already read. Workspace changes are preserved. The task is still open.',
+  '模型再次提交了已处理的编辑，自动推进已停止。工作区改动已保留，任务尚未交付。':
+    'The run stopped after the model repeated an edit. Workspace changes are preserved. The task is still open.',
   '本轮没有任何可用输出（模型未返回文本）；诊断原件在消息菜单里。':
     'The model returned no text. Open the message menu to see the diagnostic record.',
   '历史引用无效，推进已停止。': 'The run stopped because a history reference was invalid.',

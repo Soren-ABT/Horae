@@ -40,10 +40,27 @@ export function workspaceAccessSource(task: UserTaskView) {
     turn.contractVersion !== current.contractVersion
   )
     return null;
-  if (run.reason === 'NEEDS_INPUT')
-    return current.stopReason === 'NEEDS_INPUT' && turn.proposalKind === 'needs_input'
+  if (run.reason === 'NEEDS_INPUT') {
+    // A kernel delivery check can ask after plain prose or a candidate.
+    // Preserve the original proposal kind and match the resulting message
+    // to this operation. Neither its text nor an option label is authority.
+    const last = task.messages.at(-1);
+    const kernelQuestion =
+      (turn.proposalKind === null || turn.proposalKind === 'candidate') &&
+      last?.kind === 'needs_input' &&
+      last.role === 'assistant' &&
+      !last.internal &&
+      !last.reasoningWorkUnitId &&
+      last.taskId === current.id &&
+      last.turnId === turn.id &&
+      last.operationId === turn.operationId &&
+      last.inputVersion === current.inputVersion &&
+      last.contractVersion === current.contractVersion;
+    return current.stopReason === 'NEEDS_INPUT' &&
+      (turn.proposalKind === 'needs_input' || kernelQuestion)
       ? { type: 'question' as const, id: turn.id }
       : null;
+  }
   const request = task.toolRequests.at(-1);
   if (
     !request ||

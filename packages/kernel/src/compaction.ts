@@ -26,7 +26,7 @@ export const COMPACTION_LIMITS = {
   suspensionMs: 30 * 60 * 1000,
 } as const;
 
-export type CompactionLimits = typeof COMPACTION_LIMITS;
+export type CompactionLimits = { [Key in keyof typeof COMPACTION_LIMITS]: number };
 
 export type CompactionTrigger = 'PRESSURE' | 'CONTEXT_OVERFLOW' | 'MANUAL';
 
@@ -127,7 +127,7 @@ export interface CompactionInput {
   from: number;
   to: number;
   turns: readonly CompactionTurn[];
-  /** The surviving packet's durable todo list; never derived from the model's prose. */
+  /** Structured planning notes from the surviving packet. Never evidence or a grant. */
   todo: CompactionTodo | null;
 }
 
@@ -138,7 +138,47 @@ export interface CompactionProvider {
 
 function clip(value: string, max: number): string {
   const text = value.replace(/\s+/g, ' ').trim();
-  return text.length <= max ? text : text.slice(0, max) + '…';
+  if (text.length <= max) return text;
+  const end = /[\uD800-\uDBFF]/.test(text.charAt(max - 1)) ? max - 1 : max;
+  return text.slice(0, end) + '…';
+}
+
+function bytePrefix(value: string, budget: number) {
+  const bytes = Buffer.from(value);
+  if (bytes.length <= budget) return value;
+  let end = Math.max(0, budget);
+  while (isContinuationByte(bytes[end])) end--;
+  return bytes.toString('utf8', 0, end);
+}
+
+/** Reserve space for all three kinds of todo before adding further entries.
+ * The exact arrays remain available in the cut's restore record. */
+function todoBlock(todo: CompactionTodo, chars: number, budget: number): string {
+  const heading = '[proposed next steps from the surviving packet, subject to user instructions]';
+  const rows = ['summary: ' + clip(todo.summary, chars)];
+  for (let i = 0; i < 32; i++) {
+    const next = todo.nextSteps[i],
+      open = todo.unresolved[i];
+    if (next !== undefined) rows.push('- next: ' + clip(next, chars));
+    if (open !== undefined) rows.push('- open: ' + clip(open, chars));
+  }
+  const count = 1 + todo.nextSteps.length + todo.unresolved.length;
+  const more = '\n[… see full todo in restore]';
+  const all = [heading, ...rows].join('\n');
+  if (rows.length === count && Buffer.byteLength(all) <= budget) return all;
+  let remaining = budget - Buffer.byteLength(heading + more);
+  if (remaining <= 0) return '';
+  const first = 1 + Number(todo.nextSteps.length > 0) + Number(todo.unresolved.length > 0);
+  const share = Math.floor(remaining / first) - 1;
+  let result = heading;
+  for (const row of rows) {
+    const entry = Buffer.byteLength(row) <= share ? row : bytePrefix(row, share - 3) + '…';
+    const size = 1 + Buffer.byteLength(entry);
+    if (size > remaining) break;
+    remaining -= size;
+    result += '\n' + entry;
+  }
+  return result + more;
 }
 
 /**
@@ -166,17 +206,29 @@ export const deterministicCompactionProvider: CompactionProvider = {
         input.trigger +
         '. Claims, verdicts and statuses stay in the recorded events and receipts, not here.',
     ];
-    const described = input.turns.slice(-limits.summarizedTurns);
-    const omitted = input.turns.length - described.length;
-    if (omitted > 0)
-      lines.push('Earlier ' + omitted + ' retired turn(s) are recorded by hash only.');
+    const header = lines.join('\n');
+    const budget = Math.max(0, Math.floor(limits.summaryBytes));
+    const available = budget - Buffer.byteLength(header);
+    const todo = input.todo
+      ? todoBlock(input.todo, limits.promptChars, Math.floor(available / 2))
+      : '';
+    const footer = todo ? '\n' + todo : '';
+    const notice = (count: number) =>
+      count ? '\nEarlier ' + count + ' retired turn(s) are recorded by hash only.' : '';
+    const kept: string[] = [];
+    let remaining = available - Buffer.byteLength(footer);
+    let omitted = input.turns.length;
     let pruned = 0;
-    for (const turn of described) {
-      lines.push('- turn ' + turn.seq + ': ' + clip(turn.prompt, limits.promptChars));
+    // The header, observations and artifact pointers form one indivisible turn.
+    // Choose a contiguous recent suffix, then present it in chronological order.
+    while (omitted > 0 && kept.length < limits.summarizedTurns) {
+      const turn = input.turns[omitted - 1]!;
+      const block = ['- turn ' + turn.seq + ': ' + clip(turn.prompt, limits.promptChars)];
+      let large = 0;
       for (const observation of turn.observations) {
         const bytes = Buffer.byteLength(observation.content, 'utf8');
-        if (bytes > limits.toolResultBytes) pruned += 1;
-        lines.push(
+        if (bytes > limits.toolResultBytes) large++;
+        block.push(
           '  · ' +
             observation.name +
             (observation.failed ? ' (failed)' : '') +
@@ -189,25 +241,15 @@ export const deterministicCompactionProvider: CompactionProvider = {
             ' bytes)',
         );
       }
+      const entry = '\n' + block.join('\n');
+      const size = Buffer.byteLength(entry);
+      if (size + Buffer.byteLength(notice(omitted - 1)) > remaining) break;
+      kept.push(entry);
+      remaining -= size;
+      pruned += large;
+      omitted--;
     }
-    if (input.todo) {
-      lines.push('[durable todo kept outside the retired range]');
-      lines.push('summary: ' + clip(input.todo.summary, limits.promptChars));
-      for (const step of input.todo.nextSteps.slice(0, 32))
-        lines.push('- next: ' + clip(step, limits.promptChars));
-      for (const open of input.todo.unresolved.slice(0, 32))
-        lines.push('- open: ' + clip(open, limits.promptChars));
-    }
-    let text = lines.join('\n');
-    while (Buffer.byteLength(text, 'utf8') > limits.summaryBytes && lines.length > 3) {
-      // Drop the oldest turn line first: the tail is the newest and most useful.
-      const index = lines.findIndex((line, at) => at > 2 && line.startsWith('- turn '));
-      if (index < 0) break;
-      lines.splice(index, 1);
-      text = lines.join('\n');
-    }
-    if (Buffer.byteLength(text, 'utf8') > limits.summaryBytes)
-      text = Buffer.from(text, 'utf8').subarray(0, limits.summaryBytes).toString('utf8');
+    const text = bytePrefix(header + notice(omitted) + kept.reverse().join('') + footer, budget);
     return { provider: this.id, text, pruned, omitted };
   },
 };
@@ -274,9 +316,13 @@ export function compactionRestore(input: {
   retainedSources: readonly CompactionSource[];
 }): CompactionRestore {
   const packet = input.packet ?? {};
-  const workspace = (packet.workspace ?? {}) as { revisionHash?: unknown };
-  const project = (packet.project ?? {}) as { snapshotId?: unknown };
-  const frontier = (packet.frontier ?? null) as {
+  // Current root packets spell out the access and trust boundaries. An explicit
+  // null on a current packet must not resurrect a legacy value.
+  const field = (current: string, legacy: string) =>
+    Object.hasOwn(packet, current) ? packet[current] : packet[legacy];
+  const workspace = (field('workspaceAccess', 'workspace') ?? {}) as { revisionHash?: unknown };
+  const project = (field('projectSnapshotAccess', 'project') ?? {}) as { snapshotId?: unknown };
+  const frontier = (field('untrustedFrontierProposal', 'frontier') ?? null) as {
     summary?: unknown;
     nextSteps?: unknown;
     unresolved?: unknown;

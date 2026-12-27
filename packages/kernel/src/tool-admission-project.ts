@@ -1,6 +1,6 @@
 import { writeFits } from './workspace-write-budget.js';
+import { replayedEdit } from './edit-replay.js';
 import { randomUUID } from 'node:crypto';
-import { dirname } from 'node:path';
 import { HoraeError, canonicalJson, type Task } from '../../contracts/src/index.js';
 import {
   ToolCapabilityManifestSchema,
@@ -17,7 +17,7 @@ import type { ProjectManifest, ProjectSnapshotSummary } from '../../contracts/sr
 import { projectToolBounds } from '../../contracts/src/project.js';
 import type { WorkspaceToolCall } from '../../contracts/src/workspace.js';
 import type { ExecutionJob } from '../../contracts/src/user-execution.js';
-import { workspaceToolBounds } from '../../workspaces/src/index.js';
+import { workspaceManifestBounds } from '../../workspaces/src/index.js';
 import { isObjectTool } from '../../contracts/src/objects.js';
 import { InstructionManifestSchema } from '../../contracts/src/instructions.js';
 import { agentMdEditRefreshRequired } from './agent-md-context.js';
@@ -38,13 +38,14 @@ import type { ToolAdmissionPolicy } from './tool-admission-policy.js';
 type ProjectAdmissionHost = Pick<
   ToolAdmissionHost,
   | 'refreshWorkspaceFromDisk'
-  | 'workspaceRevision'
+  | 'workspaceSnapshot'
   | 'projectSummary'
   | 'projectManifest'
   | 'logSource'
   | 'permission'
   | 'loadProjectInstructions'
   | 'userTurns'
+  | 'priorSuccessfulEdits'
   | 'clusters'
   | 'rootEffect'
   | 'pauseForApproval'
@@ -91,7 +92,7 @@ export class ProjectToolAdmission {
     private policy: ToolAdmissionPolicy,
   ) {}
   /** Only live reads follow a refreshed working head; edits keep their pinned revision. */
-  private syncReadRequest(task: Task, request: UserToolRequest): void {
+  private syncReadRequest(task: Task, request: UserToolRequest) {
     if (!request.workspaceId || !request.revisionHash) return;
     const before = request.revisionHash;
     this.host.refreshWorkspaceFromDisk(task);
@@ -100,24 +101,37 @@ export class ProjectToolAdmission {
     const capability = ToolCapabilityManifestSchema.parse(
       JSON.parse(this.artifacts.read(request.capabilityManifestHash).toString('utf8')),
     );
+    if (
+      workspace.id !== request.workspaceId ||
+      capability.workspaceId !== workspace.id ||
+      capability.revisionHash !== before
+    )
+      fail('TOOL_POLICY_DENIED', 'Live read does not match the authorized workspace revision');
+    const snapshot = this.host.workspaceSnapshot(workspace.revisionHash);
+    if (snapshot.revision.workspaceId !== workspace.id)
+      fail('TOOL_POLICY_DENIED', 'Refreshed revision belongs to a different workspace');
+    // The capability's project fields describe the read-only project grant.
+    // Only the request's snapshot fields bind the new working copy receipt.
     request.capabilityManifestHash = this.artifacts.put(
       canonicalJson({ ...capability, revisionHash: workspace.revisionHash }),
     ).hash;
     request.revisionHash = workspace.revisionHash;
+    request.snapshotId = snapshot.revision.project.id;
+    request.manifestHash = snapshot.revision.project.manifestHash;
     this.records.putRecord('user-tool-request', request.id, request);
+    return snapshot;
   }
   release(context: ToolReleaseContext): UserToolNextResult {
     const { task, request, recover, none } = context;
-    if (
+    const liveRead =
       !recover &&
-      request.workspaceId &&
-      ['workspace.read', 'workspace.list', 'workspace.search'].includes(request.call.name)
-    )
-      this.syncReadRequest(task, request);
-    const summary = request.workspaceId
-        ? this.host.workspaceRevision(request.revisionHash!).project
-        : this.host.projectSummary(request.snapshotId),
-      manifest = this.host.projectManifest(summary);
+      ['workspace.read', 'workspace.list', 'workspace.search'].includes(request.call.name);
+    const snapshot = request.workspaceId
+      ? ((liveRead ? this.syncReadRequest(task, request) : undefined) ??
+        this.host.workspaceSnapshot(request.revisionHash!))
+      : undefined;
+    const summary = snapshot?.revision.project ?? this.host.projectSummary(request.snapshotId),
+      manifest = snapshot?.manifest ?? this.host.projectManifest(summary);
     const capability = ToolCapabilityManifestSchema.parse(
       JSON.parse(this.artifacts.read(request.capabilityManifestHash).toString('utf8')),
     );
@@ -126,7 +140,10 @@ export class ProjectToolAdmission {
       capability.authorizationVersion !== task.authorizationVersion ||
       (request.workspaceId
         ? capability.workspaceId !== request.workspaceId ||
-          capability.revisionHash !== request.revisionHash
+          capability.revisionHash !== request.revisionHash ||
+          snapshot?.revision.workspaceId !== request.workspaceId ||
+          request.snapshotId !== summary.id ||
+          request.manifestHash !== summary.manifestHash
         : capability.snapshotId !== summary.id || capability.manifestHash !== summary.manifestHash)
     )
       fail('TOOL_POLICY_DENIED', 'Frozen tool capability does not authorize this request');
@@ -161,6 +178,17 @@ export class ProjectToolAdmission {
             : null
         : null);
 
+    if (
+      !recover &&
+      !localError &&
+      request.call.name === 'workspace.edit' &&
+      request.revisionHash === this.host.workspace(task.id)?.revisionHash
+    ) {
+      localError =
+        replayedEdit(this.artifacts, request, manifest, (targets) =>
+          this.host.priorSuccessfulEdits(request, targets),
+        ) ?? null;
+    }
     const approval = this.approve(context, localError);
     if (approval.waiting) return none();
     localError = approval.localError;
@@ -318,11 +346,7 @@ export class ProjectToolAdmission {
             : request.call.name === 'workspace.run'
               ? { maxResultBytes: 32768, maxScannedBytes: 0, maxWrittenBytes: 0 }
               : request.workspaceId
-                ? workspaceToolBounds(
-                    dirname(this.artifacts.directory),
-                    request.revisionHash!,
-                    request.call as WorkspaceToolCall,
-                  )
+                ? workspaceManifestBounds(manifest, request.call as WorkspaceToolCall)
                 : {
                     ...projectToolBounds(
                       manifest,

@@ -47,7 +47,7 @@ export function outputForPacket(packet: Record<string, unknown>, root: boolean):
 }
 
 const directRole =
-  'Continue the conversation with the user. Read rootAuthority and the ordered messages at the end of the task packet. Follow the latest active user instruction. Earlier assistant examples, guesses and suggested actions are proposals. Carry them forward as facts or commitments only when the user confirms them or an observation supports them.';
+  'Continue the conversation with the user. Read rootAuthority and the ordered messages in the current request packet. Follow the latest active user instruction. Earlier assistant examples, guesses and suggested actions are proposals. Carry them forward as facts or commitments only when the user confirms them or an observation supports them.';
 const directOutput = [
   'Return the final answer directly in the exact format required by rootAuthority and active user messages.',
   "Answer in the user's language by default and use the requested language or languages for translations and other deliverables.",
@@ -57,6 +57,22 @@ const directOutput = [
   'For one question or a line to say or send, return just the words addressed to that person. Match what the speaker knows and can promise. Leave an outcome open when someone else decides it. For creative writing, invent within the brief.',
   'When the user asks you to acknowledge something, acknowledge it briefly and stop there unless they also request specific details or an action. Include those details or complete that action in the same reply.',
 ].join(' ');
+
+// The append-only coding conversation already presents ordered calls and
+// outputs. Translate just these complete host strings. A user's requirements,
+// project-specific instructions and any unfamiliar header stay byte-for-byte.
+export function codingConversationLine(line: string) {
+  if(line===directRole)
+    return 'Read rootAuthority and the conversation in order. Follow the latest active user instruction. Treat earlier assistant suggestions as proposals until confirmed by the user or supported by observations.';
+  if(line===directOutput)
+    return [
+      "Answer directly in the user's language unless another is requested. Follow rootAuthority and active user messages. Do not add a different format or delivery location.",
+      'Keep exact JSON keys and structure. For JSON-only answers emit one valid JSON value with no prose, fences or control wrapper.',
+      'For a single question or line to send, give only the words to say. Respect speaker knowledge and promises. Leave decisions to their owners. Invent within creative briefs.',
+      'If asked to acknowledge, do so briefly and include requested details or actions.',
+    ].join(' ');
+  return line;
+}
 
 const authority =
   'Authority: harness protocol controls execution; rootAuthority and every active user message define the task. Preserve all root goals, hard constraints, acceptance criteria and unresolved obligations. Clarify conflicts instead of deleting or silently replacing requirements.';

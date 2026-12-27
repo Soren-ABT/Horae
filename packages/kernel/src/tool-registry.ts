@@ -1,3 +1,4 @@
+import { matchesRecordedShape, recordedSignatures } from './text-tool-signatures.js';
 import { createHash } from 'node:crypto';
 import { DelegateToolCallSchema } from '../../contracts/src/subagent.js';
 import { z } from 'zod';
@@ -195,12 +196,38 @@ export function toolDefinitions(names: readonly string[]): readonly ToolDefiniti
 
 const { $schema, ...knowledgeTargetParameters } = z.toJSONSchema(KnowledgeTargetSchema);
 
+// Called only with locally generated schemas. An ordinary edit never advertises a copy.
+export function withoutReadCopy(parameters: Record<string, unknown>) {
+  const normal = structuredClone(parameters) as {
+    properties: { edits: { items: { oneOf: { properties: { op: { const: string } } }[] } } };
+  };
+  const variants = normal.properties.edits.items;
+  variants.oneOf = variants.oneOf.filter((v) => v.properties.op.const !== 'copy');
+  return normal;
+}
+
 /** A tool name alone cannot upgrade an issued workspace request. Only inspect
  * the discriminant of this tool's own edit variants in the frozen envelope. */
 export function workspaceEditDeclaration(
   envelope: unknown,
-  operation: 'append' | 'patch',
+  operation: 'append' | 'patch' | 'copy',
 ): 'offered' | 'legacy' | undefined {
+  const compact = recordedSignatures(envelope);
+  if (compact) {
+    const parameters = DEFINITIONS.get('workspace.edit')?.parameters;
+    if (!parameters) return;
+    if (!matchesRecordedShape(compact['workspace.edit'], parameters)) {
+      if (!matchesRecordedShape(compact['workspace.edit'], withoutReadCopy(parameters))) return;
+      return operation === 'copy' ? 'legacy' : 'offered';
+    }
+    // Only consult the corresponding host schema. Never interpret prompt text as a permission.
+    const properties = parameters.properties as
+      | { edits?: { items?: { oneOf?: { properties?: { op?: { const?: string } } }[] } } }
+      | undefined;
+    if (properties?.edits?.items?.oneOf?.some((v) => v.properties?.op?.const === operation))
+      return 'offered';
+    return;
+  }
   const options = (envelope as { oneOf?: unknown } | null)?.oneOf;
   if (!Array.isArray(options)) return;
   const edit = options.find((item) => item?.properties?.name?.const === 'workspace.edit');
@@ -210,7 +237,8 @@ export function workspaceEditDeclaration(
   if (ops.has(operation)) return 'offered';
   // A missing or partial schema cannot prove that a historical call was rejected.
   const expected = ['create', 'write', 'replace', 'delete'];
-  if (operation === 'patch' && ops.has('append')) expected.push('append');
+  if (operation !== 'append' && ops.has('append')) expected.push('append');
+  if (operation === 'copy' && ops.has('patch')) expected.push('patch');
   if (variants.length === expected.length && expected.every((op) => ops.has(op))) return 'legacy';
 }
 
@@ -226,7 +254,7 @@ export function nativeToolSchemas(
       ...(name.startsWith('knowledge.') ? { knowledgeTarget: knowledgeTargetParameters } : {}),
       ...(coordination ? { coordination } : {}),
     };
-    if (name === 'workspace.edit' && issuedEnvelope !== undefined) {
+    if (name === 'workspace.edit') {
       // Project only trusted registry parameters. Never splice schema fragments from a prompt
       // into a native declaration or mutate the registry shared by other turns.
       const edits = structuredClone(properties.edits) as {
@@ -234,10 +262,12 @@ export function nativeToolSchemas(
       };
       edits.items.oneOf = edits.items.oneOf.filter((item) => {
         const op = item.properties.op.const;
-        return (
-          (op !== 'append' && op !== 'patch') ||
-          workspaceEditDeclaration(issuedEnvelope, op) === 'offered'
-        );
+        return op === 'copy'
+          ? names.includes('workspace.read') &&
+              workspaceEditDeclaration(issuedEnvelope, op) === 'offered'
+          : issuedEnvelope === undefined ||
+              (op !== 'append' && op !== 'patch') ||
+              workspaceEditDeclaration(issuedEnvelope, op) === 'offered';
       });
       properties.edits = edits;
     }
@@ -262,12 +292,14 @@ export function toolProjectionDigest(definitions: readonly ToolDefinition[]): st
 }
 
 /**
- * Names advertised by a legacy `{oneOf: [...]}` envelope.
+ * Names advertised by either a legacy schema or a compact text declaration.
  *
  * Reading the recorded envelope instead of recomputing from grants keeps replay
  * honest: the names come from the prompt the model actually received.
  */
 export function toolNamesFromEnvelope(envelope: unknown): string[] {
+  const compact = recordedSignatures(envelope);
+  if (compact) return Object.keys(compact).sort();
   const options = (envelope as { oneOf?: unknown } | null)?.oneOf;
   if (!Array.isArray(options)) return [];
   const names: string[] = [];
@@ -288,7 +320,7 @@ export function toolNamesFromEnvelope(envelope: unknown): string[] {
  */
 export function toolSurfaceDigest(mode: string, schema: unknown, names: readonly string[]): string {
   return createHash('sha256')
-    .update(canonicalJson({ mode, schema, tools: nativeToolSchemas(names) }))
+    .update(canonicalJson({ mode, schema, tools: nativeToolSchemas(names, undefined, schema) }))
     .digest('hex');
 }
 

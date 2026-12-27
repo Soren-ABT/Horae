@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildRequest,
+  classifyProviderError,
   ConnectionConfigSchema,
   createAdapter,
   normalizeStream,
@@ -592,6 +593,56 @@ describe('native stream projections', () => {
       delta: '{"headers":"user-data"}',
     });
     expect(result.at(-1)).toMatchObject({ reason: 'complete' });
+  });
+});
+
+describe('provider context limits', () => {
+  it('requires exact machine codes and gives cancellation and transport failures priority', () => {
+    const error = { code: 'context_length_exceeded', message: 'sensitive' };
+    for (const status of [400, 413]) {
+      expect(classifyProviderError({ status, error })).toMatchObject({
+        code: 'CONTEXT_WINDOW_EXCEEDED',
+        status,
+        retryable: false,
+      });
+      expect(classifyProviderError({ status, message: error.code }).code).toBe('INVALID_REQUEST');
+      expect(classifyProviderError({ status, code: 'not_' + error.code }).code).toBe(
+        'INVALID_REQUEST',
+      );
+      expect(classifyProviderError({ status, error }, true).code).toBe('CANCELLED');
+    }
+    expect(classifyProviderError({ status: 503, error }).code).toBe('SERVER_ERROR');
+    expect(classifyProviderError({ status: 429, error }).code).toBe('RATE_LIMIT');
+    expect(classifyProviderError({ status: 403, error }).code).toBe('AUTHENTICATION');
+    expect(classifyProviderError({ status: 400, name: 'AbortError', error }).code).toBe(
+      'CANCELLED',
+    );
+  });
+
+  it('preserves a stream error across a later success and never invents an HTTP status', async () => {
+    const events = await collect(
+      normalizeStream(
+        'openai',
+        chunks([
+          {
+            type: 'error',
+            error: {
+              code: 'context_length_exceeded',
+              type: 'invalid_request_error',
+              message: 'sensitive',
+            },
+          },
+          ...complete('openai'),
+        ]),
+      ),
+    );
+    const failure = events.find((e) => e.type === 'error');
+    expect(failure).toMatchObject({
+      error: { code: 'CONTEXT_WINDOW_EXCEEDED', status: null, retryable: false },
+    });
+    expect(JSON.stringify(failure)).not.toContain('sensitive');
+    expect(events.at(-1)).toMatchObject({ reason: 'error' });
+    expect(events.some((e) => e.type === 'text')).toBe(false);
   });
 });
 

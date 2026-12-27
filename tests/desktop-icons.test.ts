@@ -29,11 +29,11 @@ describe('desktop icon vocabulary', () => {
       .fn()
       .mockRejectedValueOnce(new Error('blocked'))
       .mockResolvedValueOnce(undefined);
-    const getArtifact = vi.fn().mockResolvedValue({ content: 'full text' });
+    const getArtifact = vi.fn().mockResolvedValue({ hash: 'a'.repeat(64), content: 'full text' });
     vi.stubGlobal('window', { horae: { copyText, getArtifact } });
     vi.useFakeTimers();
     try {
-      const message = { excerpt: 'excerpt', truncated: true, artifactHash: 'a'.repeat(64) };
+      const message = { excerpt: 'full', truncated: true, artifactHash: 'a'.repeat(64) };
       expect(await copyWorkspaceMessage(message)).toBe(false);
       expect(getToasts().at(-1)?.tone).toBe('error');
       expect(await copyWorkspaceMessage(message)).toBe(true);

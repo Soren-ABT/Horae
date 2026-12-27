@@ -51,7 +51,9 @@ export interface UserContextMessage {
 export interface UserContextSource {
   adaptiveHistory?: 'native' | 'text';
   checkDelivery?: boolean;
+  readPeriod?: import('./read-cycle.js').ReadPeriod;
   deliveryProgress?: import('./file-checkpoint.js').FileCheckpoint;
+  requestedRead?: import('./read-request.js').RequestedRead;
   toolRecovery?: import('./tool-recovery.js').ToolRecovery;
   deliveryGuide?: { outputTokens: number; smallerEdits: number };
   personalMemory?: import('../../contracts/src/global-memory.js').GlobalMemoryPacket;

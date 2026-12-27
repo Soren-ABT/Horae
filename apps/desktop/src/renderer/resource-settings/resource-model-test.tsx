@@ -49,6 +49,9 @@ export function ResourceModelTest({ model }: { model: ModelEntrySummary }) {
                     TIMEOUT: t('服务响应超时'),
                     NETWORK: t('无法连接，请检查 API 地址和网络'),
                     INVALID_REQUEST: t('服务拒绝请求，请检查协议和模型 ID'),
+                    CONTEXT_WINDOW_EXCEEDED: t(
+                      '模型的上下文窗口已满。请减少附带材料，或切换到支持更长上下文的模型。',
+                    ),
                     MODEL_MISMATCH: t('服务返回的模型与所选 ID 不符'),
                     CREDENTIAL_UNAVAILABLE: t('缺少可用密钥'),
                     CONNECTION_CHANGED: t('连接已变更，请重试'),

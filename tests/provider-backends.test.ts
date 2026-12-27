@@ -176,6 +176,9 @@ test.each(['stop-with-call', 'changed-id', 'after-finish', 'empty-call-finish'] 
     const events = await Array.fromAsync(adapter.stream({ prompt: 'test', maxOutputTokens: 8 }));
     expect(events.at(-1)).toMatchObject({ type: 'finish', usage: { totalTokens: 6 } });
     expect(() => completedNativeItems('openai', events)).toThrow('NATIVE_TOOL_INCOMPLETE');
+    expect(JSON.stringify(events).includes('"chatToolFinishMismatch":true')).toBe(
+      scenario === 'stop-with-call',
+    );
   },
 );
 

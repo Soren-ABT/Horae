@@ -1,12 +1,15 @@
+import { copySource } from '../../workspaces/src/edit-preflight.js';
 import { createHash } from 'node:crypto';
 import { HoraeError, canonicalJson } from '../../contracts/src/index.js';
 import { UserToolReceiptSchema, type UserToolRequest } from '../../contracts/src/user-task.js';
 import {
   ProjectToolResultSchema,
+  matchesProjectReadScan,
+  matchesReadCursor,
+  projectEntry,
   projectToolBounds,
   type ProjectSnapshotSummary,
   type ProjectManifest,
-  type ProjectEntry,
   type ProjectToolResult,
 } from '../../contracts/src/project.js';
 import {
@@ -16,7 +19,11 @@ import {
   type WorkspaceToolResult,
 } from '../../contracts/src/workspace.js';
 import type { ArtifactStore } from '../../storage/src/index.js';
-import { editedContent, workspaceToolBounds } from '../../workspaces/src/index.js';
+import {
+  editedContent,
+  workspaceManifestBounds,
+  workspaceManifestChanges,
+} from '../../workspaces/src/index.js';
 import type { z } from 'zod';
 
 export type SnapshotToolReceipt = Extract<
@@ -27,7 +34,7 @@ export type SnapshotToolResult = ProjectToolResult | WorkspaceToolResult;
 export interface SnapshotProofReads {
   summary(snapshotId: string): ProjectSnapshotSummary;
   manifest(summary: ProjectSnapshotSummary): ProjectManifest;
-  revision(hash: string): WorkspaceRevision;
+  snapshot(hash: string): { revision: WorkspaceRevision; manifest: ProjectManifest };
 }
 export interface ValidatedSnapshotResult {
   readonly bytes: Buffer;
@@ -38,34 +45,42 @@ function fail(code: string, message: string): never {
   throw new HoraeError(code, message);
 }
 
+/** Bind the persisted receipt to its original attempt without reading the file again. */
+export function snapshotReceipt(
+  artifacts: Pick<ArtifactStore, 'read'>,
+  request: UserToolRequest,
+  receiptHash: string,
+): SnapshotToolReceipt {
+  const receiptBytes = artifacts.read(receiptHash);
+  if (receiptBytes.length > 8192)
+    fail('INVALID_TOOL_RECEIPT', 'Tool receipt envelope is too large');
+  const receipt = UserToolReceiptSchema.parse(JSON.parse(receiptBytes.toString('utf8')));
+  if (!('snapshotId' in receipt))
+    fail('TOOL_RECEIPT_MISMATCH', 'Browser receipt cannot settle a project tool');
+  if (
+    receipt.requestId !== request.id ||
+    receipt.attemptId !== request.attemptId ||
+    receipt.argsHash !== request.argsHash ||
+    receipt.snapshotId !== request.snapshotId ||
+    receipt.manifestHash !== request.manifestHash ||
+    (request.workspaceId
+      ? receipt.executorVersion !== 'workspace-v1' ||
+        receipt.workspaceId !== request.workspaceId ||
+        receipt.revisionHash !== request.revisionHash
+      : receipt.executorVersion !== 'project-readonly-v1')
+  )
+    fail('TOOL_RECEIPT_MISMATCH', 'Receipt does not match the dispatched tool attempt');
+  return receipt;
+}
+
 /** Frozen project/workspace evidence validation only. No authority writes or materialization. */
 export class SnapshotToolProofs {
   constructor(
     private artifacts: Pick<ArtifactStore, 'read'>,
-    private dataDir: string,
     private read: SnapshotProofReads,
   ) {}
   receipt(request: UserToolRequest, receiptHash: string): SnapshotToolReceipt {
-    const receiptBytes = this.artifacts.read(receiptHash);
-    if (receiptBytes.length > 8192)
-      fail('INVALID_TOOL_RECEIPT', 'Tool receipt envelope is too large');
-    const receipt = UserToolReceiptSchema.parse(JSON.parse(receiptBytes.toString('utf8')));
-    if (!('snapshotId' in receipt))
-      fail('TOOL_RECEIPT_MISMATCH', 'Browser receipt cannot settle a project tool');
-    if (
-      receipt.requestId !== request.id ||
-      receipt.attemptId !== request.attemptId ||
-      receipt.argsHash !== request.argsHash ||
-      receipt.snapshotId !== request.snapshotId ||
-      receipt.manifestHash !== request.manifestHash ||
-      (request.workspaceId
-        ? receipt.executorVersion !== 'workspace-v1' ||
-          receipt.workspaceId !== request.workspaceId ||
-          receipt.revisionHash !== request.revisionHash
-        : receipt.executorVersion !== 'project-readonly-v1')
-    )
-      fail('TOOL_RECEIPT_MISMATCH', 'Receipt does not match the dispatched tool attempt');
-    return receipt;
+    return snapshotReceipt(this.artifacts, request, receiptHash);
   }
 
   result(request: UserToolRequest, receipt: SnapshotToolReceipt): ValidatedSnapshotResult {
@@ -85,13 +100,17 @@ export class SnapshotToolProofs {
       (request.state !== 'STALE' && result.scannedBytes > request.scannedBytesReserved)
     )
       fail('INVALID_TOOL_RECEIPT', 'Result exceeds or differs from its frozen allocation');
-    const summary = request.workspaceId
-        ? this.read.revision(request.revisionHash!).project
-        : this.read.summary(request.snapshotId),
-      manifest = this.read.manifest(summary),
-      entries = new Map(manifest.entries.map((entry) => [entry.path, entry]));
+    const snapshot = request.workspaceId ? this.read.snapshot(request.revisionHash!) : undefined;
+    const summary = snapshot?.revision.project ?? this.read.summary(request.snapshotId);
+    if (
+      summary.id !== request.snapshotId ||
+      summary.manifestHash !== request.manifestHash ||
+      (snapshot && snapshot.revision.workspaceId !== request.workspaceId)
+    )
+      fail('INVALID_TOOL_RECEIPT', 'Tool source differs from its frozen snapshot');
+    const manifest = snapshot?.manifest ?? this.read.manifest(summary);
     const bounds = request.workspaceId
-      ? workspaceToolBounds(this.dataDir, request.revisionHash!, request.call as WorkspaceToolCall)
+      ? workspaceManifestBounds(manifest, request.call as WorkspaceToolCall)
       : {
           ...projectToolBounds(
             manifest,
@@ -101,18 +120,18 @@ export class SnapshotToolProofs {
         };
     if (result.scannedBytes > bounds.maxScannedBytes)
       fail('INVALID_TOOL_RECEIPT', 'Tool scan exceeds its immutable input bound');
-    this.verifySources(request, result, entries);
-    const nextRevision = this.verifyEdit(request, result, entries, bounds);
+    this.verifySources(request, result, manifest);
+    const nextRevision = this.verifyEdit(request, result, manifest, bounds, snapshot?.revision);
     return { bytes, result, nextRevision };
   }
 
   private verifySources(
     request: UserToolRequest,
     result: SnapshotToolResult,
-    entries: Map<string, ProjectEntry>,
+    manifest: ProjectManifest,
   ): void {
     for (const ref of result.sourceRefs) {
-      const entry = entries.get(ref.path);
+      const entry = projectEntry(manifest, ref.path);
       if (
         !entry ||
         entry.artifactHash !== ref.artifactHash ||
@@ -130,12 +149,9 @@ export class SnapshotToolProofs {
       )
         fail('INVALID_TOOL_RECEIPT', 'Read result differs from its request');
       const { path, offsetBytes, bytesRead, text } = result.payload;
-      const entry = entries.get(path);
+      const entry = projectEntry(manifest, path);
       if (!entry) fail('INVALID_TOOL_SOURCE', 'Read target is absent from the snapshot');
       const [ref] = result.sourceRefs;
-      const end = offsetBytes + bytesRead;
-      const truncated = end < entry.size;
-      const warmScan = Math.min(entry.size - offsetBytes, request.call.arguments.maxBytes + 1);
       if (
         !ref ||
         result.sourceRefs.length !== 1 ||
@@ -143,12 +159,8 @@ export class SnapshotToolProofs {
         ref.offsetBytes !== offsetBytes ||
         ref.lengthBytes !== bytesRead ||
         Buffer.byteLength(text) !== bytesRead ||
-        end > entry.size ||
-        result.truncated !== truncated ||
-        (truncated && !bytesRead) ||
-        result.nextOffsetBytes !== (truncated ? end : null) ||
-        (result.scannedBytes !== entry.size &&
-          (!offsetBytes || result.scannedBytes !== warmScan)) ||
+        !matchesReadCursor(entry.size, result.payload, result) ||
+        !matchesProjectReadScan(entry.size, request.call.arguments, result.scannedBytes) ||
         (bytesRead === entry.size &&
           createHash('sha256').update(text).digest('hex') !== entry.artifactHash)
       )
@@ -162,12 +174,11 @@ export class SnapshotToolProofs {
         result.payload.entries.length > request.call.arguments.limit
       )
         fail('INVALID_TOOL_RECEIPT', 'List result differs from its request');
-      for (const entry of result.payload.entries)
-        if (
-          !entries.has(entry.path) ||
-          canonicalJson(entries.get(entry.path)) !== canonicalJson(entry)
-        )
+      for (const entry of result.payload.entries) {
+        const expected = projectEntry(manifest, entry.path);
+        if (!expected || canonicalJson(expected) !== canonicalJson(entry))
           fail('INVALID_TOOL_SOURCE', 'List result is not from the frozen manifest');
+      }
     } else if (result.payload.kind === 'search') {
       if (
         (request.call.name !== 'project.search' && request.call.name !== 'workspace.search') ||
@@ -175,7 +186,7 @@ export class SnapshotToolProofs {
       )
         fail('INVALID_TOOL_RECEIPT', 'Search result differs from its request');
       for (const match of result.payload.matches)
-        if (entries.get(match.path)?.artifactHash !== match.artifactHash)
+        if (projectEntry(manifest, match.path)?.artifactHash !== match.artifactHash)
           fail('INVALID_TOOL_SOURCE', 'Search result is not from the frozen manifest');
     }
   }
@@ -183,8 +194,9 @@ export class SnapshotToolProofs {
   private verifyEdit(
     request: UserToolRequest,
     result: SnapshotToolResult,
-    entries: Map<string, ProjectEntry>,
+    manifest: ProjectManifest,
     bounds: { maxWrittenBytes: number },
+    previous: WorkspaceRevision | undefined,
   ): WorkspaceRevision | null {
     let nextRevision: WorkspaceRevision | null = null;
     if (result.payload.kind === 'edit') {
@@ -192,12 +204,13 @@ export class SnapshotToolProofs {
         request.call.name !== 'workspace.edit' ||
         result.status !== 'OK' ||
         !request.workspaceId ||
+        !previous ||
         request.call.arguments.expectedRevisionHash !== request.revisionHash
       )
         fail('INVALID_TOOL_RECEIPT', 'Edit receipt does not match an authorized edit');
       const editCall = request.call;
-      const previous = this.read.revision(request.revisionHash!);
-      nextRevision = this.read.revision(result.payload.nextRevisionHash);
+      const child = this.read.snapshot(result.payload.nextRevisionHash);
+      nextRevision = child.revision;
       if (
         nextRevision.workspaceId !== request.workspaceId ||
         nextRevision.parentRevisionHash !== request.revisionHash ||
@@ -207,16 +220,7 @@ export class SnapshotToolProofs {
         canonicalJson(nextRevision.changes) !== canonicalJson(result.payload.changes)
       )
         fail('INVALID_TOOL_RECEIPT', 'Edit revision is not the dispatched immutable child');
-      const nextManifest = this.read.manifest(nextRevision.project);
-      const nextEntries = new Map(nextManifest.entries.map((entry) => [entry.path, entry]));
-      const changed = [...new Set([...entries.keys(), ...nextEntries.keys()])]
-        .sort()
-        .filter((path) => entries.get(path)?.artifactHash !== nextEntries.get(path)?.artifactHash)
-        .map((path) => ({
-          path,
-          beforeHash: entries.get(path)?.artifactHash ?? null,
-          afterHash: nextEntries.get(path)?.artifactHash ?? null,
-        }));
+      const changed = workspaceManifestChanges(manifest, child.manifest);
       if (
         canonicalJson(changed) !== canonicalJson(nextRevision.changes) ||
         changed.some(
@@ -230,23 +234,27 @@ export class SnapshotToolProofs {
       let written = 0;
       let scanned = 0;
       for (const edit of editCall.arguments.edits) {
-        if ((entries.get(edit.path)?.artifactHash ?? null) !== edit.expectedHash)
+        const before = projectEntry(manifest, edit.path),
+          after = projectEntry(child.manifest, edit.path);
+        if ((before?.artifactHash ?? null) !== edit.expectedHash)
           fail('INVALID_TOOL_RECEIPT', 'Edit precondition mismatch');
         const original = edit.expectedHash ? this.artifacts.read(edit.expectedHash) : undefined;
-        if (original && original.length !== entries.get(edit.path)?.size)
+        if (original && original.length !== before?.size)
           fail('INVALID_TOOL_RECEIPT', 'Original file size differs');
         scanned += original?.length ?? 0;
-        const candidate = editedContent(edit, original);
+        const source = copySource(this.artifacts, manifest, edit);
+        scanned += source?.length ?? 0;
+        const candidate = editedContent(edit, original, source);
         if (!candidate.matched) fail('INVALID_TOOL_RECEIPT', 'Replacement is not unique');
         const expectedHash =
           candidate.bytes === null
             ? null
             : createHash('sha256').update(candidate.bytes).digest('hex');
-        if ((nextEntries.get(edit.path)?.artifactHash ?? null) !== expectedHash)
+        if ((after?.artifactHash ?? null) !== expectedHash)
           fail('INVALID_TOOL_RECEIPT', 'Changed file does not match requested edit');
         if (expectedHash) {
           const content = this.artifacts.read(expectedHash);
-          if (content.length !== nextEntries.get(edit.path)?.size)
+          if (content.length !== after?.size)
             fail('INVALID_TOOL_RECEIPT', 'Edited content size differs');
           written += content.length;
         }

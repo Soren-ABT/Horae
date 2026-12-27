@@ -147,6 +147,7 @@ export interface ProviderError {
     | 'TIMEOUT'
     | 'NETWORK'
     | 'INVALID_REQUEST'
+    | 'CONTEXT_WINDOW_EXCEEDED'
     | 'SERVER_ERROR'
     | 'CANCELLED'
     | 'PROTOCOL_ERROR';
@@ -155,7 +156,7 @@ export interface ProviderError {
   status: number | null;
 }
 export type ProviderEvent =
-  | { type: 'rate-limit-wait'; attempt: number; retryAt: number }
+  | { type: 'rate-limit-wait'; attempt: number; retryAt: number; reason?: 'overload' }
   | { type: 'native'; provider: ProviderKind; raw: unknown }
   | { type: 'text'; delta: string }
   | {
@@ -184,23 +185,54 @@ export interface ProviderAdapter {
   stream(request: ProviderRequest, signal?: AbortSignal): AsyncIterable<ProviderEvent>;
 }
 
+// The SDK can throw the same structured error before the stream (HTTP status)
+// or while parsing an SSE frame (no HTTP status). Never inspect message text.
+export function contextWindowError(
+  error: unknown,
+  status: number | null = null,
+): ProviderError | undefined {
+  if (status !== null && status !== 400 && status !== 413) return;
+  const codes = [
+    'context_length_exceeded',
+    'context_window_exceeded',
+    'model_context_window_exceeded',
+  ];
+  let current = error;
+  // Some SDKs expose the error itself, others wrap the entire response body.
+  for (let level = 0; level < 3; level++) {
+    if (!current || typeof current !== 'object' || Array.isArray(current)) return;
+    const { code, type, error: nested } = current as Record<string, unknown>;
+    if (
+      (typeof code === 'string' && codes.includes(code)) ||
+      (typeof type === 'string' && codes.includes(type))
+    )
+      return {
+        code: 'CONTEXT_WINDOW_EXCEEDED',
+        message: 'The model context window was exceeded',
+        retryable: false,
+        status,
+      };
+    current = nested;
+  }
+}
+
 export function classifyProviderError(error: unknown, cancelled = false): ProviderError {
   const value =
     error !== null && typeof error === 'object' ? (error as Record<string, unknown>) : {};
   const status = typeof value.status === 'number' ? value.status : null;
   const name = typeof value.name === 'string' ? value.name : '';
-  if (name === 'ProviderProtocolError')
-    return {
-      code: 'PROTOCOL_ERROR',
-      message: 'Provider stream violates the selected protocol profile',
-      retryable: false,
-      status,
-    };
   // Never propagate SDK messages, headers, request bodies, endpoint paths or secret-bearing stack traces.
   if (cancelled || name === 'AbortError' || name === 'APIUserAbortError')
     return {
       code: 'CANCELLED',
       message: 'Request cancelled; remote effects and usage may remain unknown',
+      retryable: false,
+      status,
+    };
+  if (name === 'ProviderProtocolError')
+    return {
+      code: 'PROTOCOL_ERROR',
+      message: 'Provider stream violates the selected protocol profile',
       retryable: false,
       status,
     };
@@ -222,6 +254,8 @@ export function classifyProviderError(error: unknown, cancelled = false): Provid
     };
   if (status !== null && status >= 500)
     return { code: 'SERVER_ERROR', message: 'Provider server failed', retryable: true, status };
+  const context = contextWindowError(value, status);
+  if (context) return context;
   if (status !== null && status >= 400)
     return {
       code: 'INVALID_REQUEST',

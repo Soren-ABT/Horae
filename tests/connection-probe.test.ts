@@ -205,6 +205,7 @@ describe('bounded connection probe', () => {
   });
   it.each([
     ['max_tokens', true, '', 'REACHABLE', 'OUTPUT_LIMIT'],
+    ['model_context_window_exceeded', true, '', 'FAILED', 'CONTEXT_WINDOW_EXCEEDED'],
     ['end_turn', false, 'OK', 'FAILED', 'INCOMPLETE_RESPONSE'],
     ['end_turn', true, '', 'FAILED', 'EMPTY_RESPONSE'],
   ])(
@@ -214,6 +215,23 @@ describe('bounded connection probe', () => {
       expect(await s.coordinator.test(input)).toMatchObject({ status, code });
     },
   );
+  it('distinguishes an explicit context rejection from a generic HTTP body size limit', async () => {
+    for (const code of ['context_length_exceeded', 'payload_too_large']) {
+      const fetch = vi.fn(async () =>
+        Response.json(
+          { type: 'error', error: { code, message: secret + ' private body' } },
+          { status: 413 },
+        ),
+      );
+      const result = await setup(fetch).coordinator.test(input);
+      expect(result).toMatchObject({
+        status: 'FAILED',
+        code: code === 'context_length_exceeded' ? 'CONTEXT_WINDOW_EXCEEDED' : 'INVALID_REQUEST',
+      });
+      expect(JSON.stringify(result)).not.toMatch(/private body|probe-offline-secret/);
+      expect(fetch).toHaveBeenCalledTimes(1);
+    }
+  });
   it.each([
     [401, 'AUTHENTICATION'],
     [429, 'RATE_LIMIT'],

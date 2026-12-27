@@ -5,6 +5,7 @@ import {
   USER_TASK_LIMITS,
   type UserToolRequest,
   type UserToolBatchPlan,
+  type UserToolBatchHeld,
   type UserToolBudget,
   type ToolCapabilityManifest,
 } from '../../contracts/src/user-task.js';
@@ -35,7 +36,7 @@ type PolicyAdmissionHost = Pick<
   | 'userTurns'
 >;
 
-import { toolBatchLane } from './tool-batch.js';
+import { isIndependentRead, TOOL_BATCH_LIMITS, toolBatchLane } from './tool-batch.js';
 import { dialogueSearchFrameCurrent, dialogueSearchTurn } from './reasoning-dialogue-search.js';
 function fail(code: string, message: string): never {
   throw new HoraeError(code, message);
@@ -365,7 +366,7 @@ export class ToolAdmissionPolicy {
   }
   invalidateTools(taskId: string, reason: string): void {
     this.host.executions().stop(taskId, reason);
-    for (const request of this.host.toolRequests(taskId)) {
+    for (const request of this.host.toolRequests(taskId, 'pending')) {
       if (request.state === 'QUEUED') {
         request.state = 'CANCELLED';
         request.reason = reason;
@@ -378,7 +379,7 @@ export class ToolAdmissionPolicy {
   pending(taskId: string): UserToolRequest[] {
     const task = this.host.task(taskId);
     return [
-      ...this.host.toolRequests(task.id),
+      ...this.host.toolRequests(task.id, 'pending'),
       ...this.host.scopedKnowledgePending(task.id),
     ].filter(
       (request) =>
@@ -386,19 +387,44 @@ export class ToolAdmissionPolicy {
         ['QUEUED', 'DISPATCHED', 'RECOVERY_REQUIRED'].includes(request.state),
     );
   }
-  batch(taskId: string): UserToolBatchPlan {
-    const task = this.host.task(taskId);
-    return toolBatchLane(
-      this.host
-        .toolRequests(task.id)
-        .filter(
-          (request) =>
-            request.state === 'QUEUED' &&
-            this.toolCurrent(task, request) &&
-            request.inputVersion === task.inputVersion &&
-            request.contractVersion === task.contractVersion &&
-            request.authorizationVersion === task.authorizationVersion,
-        ),
+  batch(task: Task): UserToolBatchPlan {
+    const pending = this.host
+      .toolRequests(task.id, 'pending')
+      .filter(
+        (request) =>
+          ['QUEUED', 'DISPATCHED', 'RECOVERY_REQUIRED'].includes(request.state) &&
+          request.inputVersion === task.inputVersion &&
+          request.contractVersion === task.contractVersion &&
+          request.authorizationVersion === task.authorizationVersion &&
+          this.toolCurrent(task, request),
+      );
+    const plan = toolBatchLane(pending);
+    const active = pending.filter((request) => request.state !== 'QUEUED');
+    if (!active.length || !plan.members.length) return plan;
+
+    // A second caller may re-plan between any two releases. In-flight reads
+    // occupy slots in their own lane only. Recovery must reconcile first.
+    const shared =
+      plan.lane === 'PARALLEL_READS' &&
+      active.every(
+        (request) =>
+          request.state === 'DISPATCHED' &&
+          request.sourceTurnId === plan.sourceTurnId &&
+          request.sourceOperationId === plan.sourceOperationId &&
+          isIndependentRead(request.call.name),
+      );
+    const available = shared ? Math.max(0, TOOL_BATCH_LIMITS.maxParallelReads - active.length) : 0;
+    const held = plan.members.splice(available);
+    if (!plan.members.length) plan.reason = shared ? 'LANE_FULL' : 'AWAITING_SETTLEMENT';
+    plan.held.unshift(
+      ...held.map<UserToolBatchHeld>(({ requestId, batchIndex, name, concurrency }) => ({
+        requestId,
+        batchIndex,
+        name,
+        concurrency,
+        reason: shared ? 'LANE_FULL' : 'AWAITS_EFFECT',
+      })),
     );
+    return plan;
   }
 }

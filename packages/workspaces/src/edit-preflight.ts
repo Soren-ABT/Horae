@@ -1,10 +1,12 @@
-import type { ProjectManifest } from '../../contracts/src/project.js';
+import { createHash } from 'node:crypto';
+import type { ArtifactStore } from '../../storage/src/index.js';
+import { projectEntry, type ProjectManifest } from '../../contracts/src/project.js';
 import type { WorkspaceEdit } from '../../contracts/src/workspace.js';
 import { projectPathExclusion } from '../../projects/src/index.js';
 
 export const editDiagnostics: Readonly<Record<string, string>> = {
   WORKSPACE_REVISION_CONFLICT:
-    'Nothing was applied. Re-read the affected files at the current revision, then use that revision hash and the corresponding file hashes.',
+    'Nothing was applied. Re-read current files. Skip already applied changes. Use fresh revision and file hashes for remaining work.',
   WORKSPACE_CALL_LIMIT:
     'Nothing was applied. Reduce the UTF-8 request below 64 KiB. For a long document, create a short first section and append more sections using the returned hashes.',
   WORKSPACE_WRITE_LIMIT:
@@ -16,21 +18,35 @@ export const editDiagnostics: Readonly<Record<string, string>> = {
 /** Check every path and version before scanning the first body. A batch can
  * never satisfy a later precondition with output from an earlier edit. */
 export function checkEditBase(manifest: ProjectManifest, edits: readonly WorkspaceEdit[]) {
-  const entries = new Map(manifest.entries.map((entry) => [entry.path, entry.artifactHash]));
   for (const [index, edit] of edits.entries()) {
-    if (projectPathExclusion(edit.path))
+    if (
+      projectPathExclusion(edit.path) ||
+      (edit.op === 'copy' && projectPathExclusion(edit.sourcePath))
+    )
       return {
         status: 'INVALID_REQUEST',
         code: 'WORKSPACE_EXCLUDED_PATH',
         message: 'Edit ' + (index + 1) + ' targets an excluded path. Nothing was applied.',
       } as const;
-    const current = entries.get(edit.path);
+    if (
+      edit.op === 'copy' &&
+      (edits.length !== 1 ||
+        edit.sourcePath.toLowerCase() === edit.path.toLowerCase() ||
+        !projectEntry(manifest, edit.sourcePath))
+    )
+      return {
+        status: 'CONFLICT',
+        code: 'WORKSPACE_COPY_SOURCE_CONFLICT',
+        message:
+          'A copy requires one verified source in this revision and a different, new destination. Nothing was applied.',
+      } as const;
+    const current = projectEntry(manifest, edit.path)?.artifactHash;
     if ((current ?? null) === edit.expectedHash) continue;
     const issue =
-      edit.op === 'create'
+      edit.op === 'create' || edit.op === 'copy'
         ? 'already exists. Preserve it and choose a fresh path for a separate file.'
         : current
-          ? 'has changed. Re-read it with workspace.read and use the current file hash.'
+          ? 'changed. Use workspace.read. Skip applied work and use fresh hashes.'
           : 'is absent. Confirm the path with workspace.list before choosing create.';
     return {
       status: 'CONFLICT',
@@ -39,4 +55,23 @@ export function checkEditBase(manifest: ProjectManifest, edits: readonly Workspa
     } as const;
   }
   return undefined;
+}
+
+// Resolve by path only. Neither a caller-supplied digest nor an old receipt
+// can name arbitrary content. Verify at preview, execution and settlement.
+export function copySource(
+  artifacts: Pick<ArtifactStore, 'read'>,
+  manifest: ProjectManifest,
+  edit: WorkspaceEdit,
+) {
+  if (edit.op !== 'copy') return;
+  const entry = projectEntry(manifest, edit.sourcePath);
+  if (!entry || projectPathExclusion(entry.path)) throw new Error('WORKSPACE_COPY_SOURCE_CONFLICT');
+  const bytes = artifacts.read(entry.artifactHash, entry.size || 1);
+  if (
+    bytes.length !== entry.size ||
+    createHash('sha256').update(bytes).digest('hex') !== entry.artifactHash
+  )
+    throw new Error('WORKSPACE_COPY_SOURCE_CONFLICT');
+  return bytes;
 }

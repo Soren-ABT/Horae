@@ -31,6 +31,8 @@ export interface ModelResultFacts {
   answerInterrupted?: true;
   /** The sealed native turn narrated an action but supplied no invocation. */
   nativeToolAbsent?: true;
+  /** Contradictory finish on the sealed Chat stream. No invocation was admitted. */
+  nativeToolDiscarded?: true;
   /** A provider-confirmed exhausted context cannot be repaired by a longer answer. */
   contextWindowExceeded?: true;
   /** An HTTP rejection received before any provider frame. No model terminal or usage is implied. */
@@ -63,6 +65,9 @@ export interface UserResultContext {
   toolProtocolError: boolean;
   recovery?: import('./tool-recovery.js').ToolRecovery;
   fileCheck?: import('./file-delivery.js').FileCheck;
+  verification?: import('./coding-verification.js').CodingExecutionEvidence;
+  visibleGoal?: WorkProposal['goalProgress'];
+  refusedBatch?: string | undefined;
   staleReport: boolean;
   messageId: string | null;
 }

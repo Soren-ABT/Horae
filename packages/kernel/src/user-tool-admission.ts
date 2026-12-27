@@ -46,18 +46,13 @@ export class UserToolAdmission {
     const task = this.host.task(input.taskId),
       state = this.host.userState(task.id);
     this.host.fence(task, input);
-    const request = input.scope
-      ? this.records.getRecord<UserToolRequest>('user-tool-request', input.scope.requestId)
-      : recover
-        ? this.records.getRecord<UserToolRequest>(
-            'user-tool-request',
-            (input as ReturnType<typeof UserToolRecoverInputSchema.parse>).requestId,
-          )
-        : input.requestId
-          ? this.records.getRecord<UserToolRequest>('user-tool-request', input.requestId)
-          : this.host
-              .toolRequests(task.id)
-              .find((item) => item.state === 'QUEUED' && this.policy.toolCurrent(task, item));
+    // Recompute inside the release transaction even when the caller supplies
+    // a member id. Scoped reads and recovery have their own identity checks.
+    const lane = !recover && !input.scope ? this.policy.batch(task) : null;
+    const requestId = input.scope?.requestId ?? input.requestId ?? lane?.members[0]?.requestId;
+    const request = requestId
+      ? this.records.getRecord<UserToolRequest>('user-tool-request', requestId)
+      : undefined;
     const none = (): UserToolNextResult => ({
       view: this.host.view(task.id),
       released: false,
@@ -74,6 +69,7 @@ export class UserToolAdmission {
 
     this.validateScope(input, request, recover);
     const context = this.admit(task, state, request, recover, none);
+    if (lane && !lane.members.some((member) => member.requestId === request.id)) return none();
     return context ? this.route(context) : none();
   }
   private validateScope(
@@ -277,7 +273,7 @@ export class UserToolAdmission {
     return this.policy.pending(taskId);
   }
   batch(taskId: string) {
-    return this.policy.batch(taskId);
+    return this.policy.batch(this.host.task(taskId));
   }
   invalidateTools(taskId: string, reason: string): void {
     this.policy.invalidateTools(taskId, reason);

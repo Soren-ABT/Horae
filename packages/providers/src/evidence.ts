@@ -13,6 +13,15 @@ export const MODEL_STREAM_LIMITS = Object.freeze({
 });
 const MAX_CHAT_RESPONSE_BYTES = 1024 * 1024;
 const MAX_EVIDENCE_BYTES = 64 * 1024 * 1024;
+const ANTHROPIC_TERMINAL_REASONS = new Set([
+  'end_turn',
+  'stop_sequence',
+  'tool_use',
+  'pause_turn',
+  'max_tokens',
+  'model_context_window_exceeded',
+  'refusal',
+]);
 type RecordValue = Record<string, unknown>;
 const object = (value: unknown): RecordValue | undefined =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -140,6 +149,7 @@ export async function collectModelEvidence(
   let responseShapeSupported = true;
   let sawTools = false;
   let toolProtocolError = false;
+  let contextWindowExceeded = false;
   let reason: StopReason = 'missing_terminal';
 
   async function* nativeFrames(): AsyncGenerator<unknown> {
@@ -234,17 +244,7 @@ export async function collectModelEvidence(
             if (usage) anthropicUsage = overlay(anthropicUsage, usage);
           }
           if (raw.type === 'message_stop') {
-            if (
-              ![
-                'end_turn',
-                'stop_sequence',
-                'tool_use',
-                'pause_turn',
-                'max_tokens',
-                'model_context_window_exceeded',
-                'refusal',
-              ].includes(String(anthropicStop))
-            ) {
+            if (!ANTHROPIC_TERMINAL_REASONS.has(String(anthropicStop))) {
               invalid = true;
               break;
             }
@@ -286,6 +286,9 @@ export async function collectModelEvidence(
   for await (const event of normalizeStream(provider, nativeFrames())) {
     if (event.type === 'error') {
       if (event.toolProtocolError) toolProtocolError = true;
+      // A native response.failed can still have valid terminal usage. Standalone
+      // error frames are already invalidated in nativeFrames and cannot attest it.
+      else if (event.error.code === 'CONTEXT_WINDOW_EXCEEDED') contextWindowExceeded = true;
       else hasErrors = true;
     }
     if (event.type === 'tool') sawTools = true;
@@ -322,7 +325,8 @@ export async function collectModelEvidence(
     candidateText,
     ...(sawTools ? { hasToolCalls: true as const } : {}),
     ...(toolProtocolError && { toolProtocolError: true as const }),
-    ...(terminal && reason === 'truncated' && anthropicStop === 'model_context_window_exceeded'
+    ...((contextWindowExceeded && reason === 'error') ||
+    (terminal && reason === 'truncated' && anthropicStop === 'model_context_window_exceeded')
       ? { contextWindowExceeded: true as const }
       : {}),
     candidateJson:

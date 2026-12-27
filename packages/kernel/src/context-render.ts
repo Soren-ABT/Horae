@@ -1,3 +1,4 @@
+import { smallWindowReply } from './context-text-tools.js';
 import { TOOL_SURFACE_PROTOCOL } from '../../contracts/src/tool-surface.js';
 import { GLOBAL_MEMORY_USAGE } from '../../contracts/src/global-memory.js';
 import { canonicalJson } from '../../contracts/src/index.js';
@@ -35,6 +36,7 @@ export function renderContext(material: ContextMaterial, history: ContextHistory
     ...(input.sessionGoal ? { sessionGoal: input.sessionGoal } : {}),
     ...(input.taskPlan ? { taskPlan: input.taskPlan } : {}),
     ...(input.deliveryProgress ? { deliveryProgress: input.deliveryProgress } : {}),
+    ...(input.requestedRead ? {requestedRead:input.requestedRead} : {}),
     projectInstructions,
     ...(material.agentMd ? { agentMd:material.agentMd } : {}),
     ...(input.skillCatalog ? { skillCatalog: input.skillCatalog } : {}),
@@ -51,5 +53,10 @@ export function renderContext(material: ContextMaterial, history: ContextHistory
   const goal = input.sessionGoal
     ? '\nAdvance sessionGoal alongside the root authority. An intermediate delivery does not finish the goal. After verifying the full objective, add goalProgress {goalId:sessionGoal.id, revision:sessionGoal.revision, state:"COMPLETE", reason:"public evidence"} to a candidate. To stop for required input, report state:"BLOCKED" with a specific reason in a needs_input proposal.'
     : '';
-  return `${template.text}${goal}\nBEGIN_TASK_PACKET\n${canonicalJson(payload)}\nEND_TASK_PACKET\nFollow the root authority and active user supplements; ${input.toolSurface ? TOOL_SURFACE_PROTOCOL : 'return only the proposal JSON.'}`;
+  const reply = material.compactText
+    ? smallWindowReply(material, payload)
+    : input.toolSurface
+      ? TOOL_SURFACE_PROTOCOL
+      : 'return only the proposal JSON.';
+  return `${template.text}${goal}\nBEGIN_TASK_PACKET\n${canonicalJson(payload)}\nEND_TASK_PACKET\nFollow the root authority and active user supplements; ${reply}`;
 }

@@ -25,6 +25,7 @@ import { assertEvaluationCanIssue } from './evaluation-budget.js';
 import { readPermissionState } from './permission-state.js';
 import { toolRuleView } from './tool-rule-state.js';
 import { locationIsActive } from './execution-location-state.js';
+import { executionOutputRange, EXCERPT_BYTES, excerptTruncated } from './execution-output.js';
 
 const digest = (v: unknown) => createHash('sha256').update(canonicalJson(v)).digest('hex');
 function fail(code: string, message: string): never {
@@ -112,7 +113,7 @@ export class ExecutionAuthority {
   }
   job(taskId: string, id: string): ExecutionJob {
     const job = this.store.getRecord<ExecutionJob>('execution-job', id);
-    if (!job || job.taskId !== taskId)
+    if (!job || job.id !== id || job.taskId !== taskId)
       fail('EXECUTION_NOT_FOUND', 'Execution job is not in this task');
     return job;
   }
@@ -367,12 +368,8 @@ export class ExecutionAuthority {
             'EXECUTION_RESULT_MISMATCH',
             'Only a stopped process can produce final execution output',
           );
-        for (const [hash, size] of [
-          [output.stdoutHash, output.stdoutBytes],
-          [output.stderrHash, output.stderrBytes],
-        ] as const)
-          if (this.artifacts.read(hash).length !== size)
-            fail('EXECUTION_OUTPUT_MISMATCH', 'Execution output is incomplete or changed');
+        for (const stream of ['stdout', 'stderr'] as const)
+          executionOutputRange(this.artifacts, output, stream, 0, 0);
         if (output.completeness === 'OUTPUTS_VERIFIED') {
           if (!output.artifactManifestHash)
             fail('EXECUTION_OUTPUT_MISMATCH', 'Verified exports require a manifest');
@@ -446,10 +443,12 @@ export class ExecutionAuthority {
   }
   private finish(job: ExecutionJob) {
     const request = this.store.getRecord<UserToolRequest>('user-tool-request', job.toolRequestId)!;
-    // Keep JSON escaping (six bytes per control character) within the 32 KiB receipt limit.
-    // Original bytes remain hash-addressed; text is explicitly only a lossy excerpt.
-    const excerpt = (hash: string | null) =>
-      hash ? this.artifacts.read(hash).subarray(0, 2048).toString('utf8') : '';
+    const excerpt = (stream: 'stdout' | 'stderr') =>
+      job.output
+        ? executionOutputRange(this.artifacts, job.output, stream, 0, EXCERPT_BYTES).bytes.toString(
+            'utf8',
+          )
+        : '';
     const result = ExecutionToolResultSchema.parse({
       snapshotId: request.snapshotId,
       manifestHash: request.manifestHash,
@@ -481,11 +480,9 @@ export class ExecutionAuthority {
         exitCode: job.observation?.exitCode ?? null,
         stdoutHash: job.output?.stdoutHash ?? null,
         stderrHash: job.output?.stderrHash ?? null,
-        stdout: excerpt(job.output?.stdoutHash ?? null),
-        stderr: excerpt(job.output?.stderrHash ?? null),
-        truncated:
-          !!job.output &&
-          (job.output.truncated || job.output.stdoutBytes > 2048 || job.output.stderrBytes > 2048),
+        stdout: excerpt('stdout'),
+        stderr: excerpt('stderr'),
+        truncated: excerptTruncated(job.output),
         completeness: 'NOT_PROVEN',
       },
     });
@@ -501,20 +498,24 @@ export class ExecutionAuthority {
     const job = this.job(taskId, id);
     if (!job.output)
       fail('EXECUTION_OUTPUT_UNAVAILABLE', 'Execution output has not been collected');
-    const hash = stream === 'stdout' ? job.output.stdoutHash : job.output.stderrHash,
-      bytes = this.artifacts.read(hash);
-    if (offset > bytes.length) fail('INVALID_LOG_OFFSET', 'Log offset is outside retained output');
-    const end = Math.min(bytes.length, offset + max);
+    const { hash, bytes, size } = executionOutputRange(
+      this.artifacts,
+      job.output,
+      stream,
+      offset,
+      max,
+    );
+    const end = offset + bytes.length;
     return {
       encoding: 'utf8-replacement',
       jobId: id,
       stream,
       artifactHash: hash,
       offsetBytes: offset,
-      bytesRead: end - offset,
-      totalBytes: bytes.length,
-      content: bytes.subarray(offset, end).toString('utf8'),
-      nextOffsetBytes: end < bytes.length ? end : null,
+      bytesRead: bytes.length,
+      totalBytes: size,
+      content: bytes.toString('utf8'),
+      nextOffsetBytes: end < size ? end : null,
       truncated: job.output.truncated,
       completeness: 'NOT_PROVEN',
     };

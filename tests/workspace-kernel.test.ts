@@ -314,6 +314,80 @@ async function review(env: Env, decision: 'APPROVE' | 'REJECT') {
   });
 }
 describe('working copy actor authority', () => {
+  it.each([
+    ['workspace.read', { path: 'src/main.ts' }],
+    ['workspace.list', {}],
+    ['workspace.search', { query: 'observed' }],
+  ] as const)(
+    'settles %s against one refreshed revision and manifest after a direct file change',
+    async (name, args) => {
+      const env = await setup(true, 1, 'export const value = 1;\n', true);
+      const workspace = await enable(env);
+      expect(workspace.rootPath).toBe(env.sourceRoot);
+      await start(env, 2);
+      const turn = await modelTurn(env);
+      await modelResult(env, turn, { name, arguments: args });
+      const next = 'export const value = "observed";\n';
+      writeFileSync(join(env.sourceRoot, 'src', 'main.ts'), next);
+      const released = await nextTool(env);
+      expect(released.released).toBe(true);
+      const { request, descriptor } = released;
+      expect(request!.revisionHash).not.toBe(workspace.revisionHash);
+      const revision = loadWorkspaceRevision(env.dataDir, request!.revisionHash!);
+      expect(descriptor!.summary).toEqual(revision.project);
+      expect(request!.manifestHash).toBe(revision.project.manifestHash);
+      expect(request!.snapshotId).toBe(revision.project.id);
+      const original = loadWorkspaceRevision(env.dataDir, workspace.revisionHash);
+      expect(original.project.manifestHash).not.toBe(revision.project.manifestHash);
+      const stale = await toolEnvelope(env, released, (result) => {
+        result.manifestHash = original.project.manifestHash;
+      });
+      await expect(submitTool(env, request!.id, stale)).rejects.toMatchObject({
+        code: 'INVALID_TOOL_RECEIPT',
+      });
+      const receipt = await toolEnvelope(env, released, (result) => {
+        expect(result.status).toBe('OK');
+        if (name === 'workspace.read') expect(result.payload.text).toBe(next);
+      });
+      await submitTool(env, request!.id, receipt);
+      expect((await state(env)).toolRequests.at(-1)).toMatchObject({
+        id: request!.id,
+        state: 'SUCCEEDED',
+        revisionHash: request!.revisionHash,
+        manifestHash: revision.project.manifestHash,
+        receiptArtifactHash: receipt,
+      });
+    },
+  );
+
+  it('keeps a queued edit pinned and preserves a direct file changed before release', async () => {
+    const env = await setup(true, 1, 'original\n', true);
+    const workspace = await enable(env);
+    await start(env, 2);
+    const path = 'src/main.ts';
+    await modelResult(env, await modelTurn(env), {
+      name: 'workspace.edit',
+      arguments: {
+        expectedRevisionHash: workspace.revisionHash,
+        edits: [{ op: 'write', path, expectedHash: env.file.hash, content: 'proposal\n' }],
+      },
+    });
+    const target = join(env.sourceRoot, 'src', 'main.ts');
+    writeFileSync(target, 'user edit\n');
+    const issued = await nextTool(env);
+    expect(issued.released).toBe(true);
+    expect(issued.request!.revisionHash).toBe(workspace.revisionHash);
+    const receipt = await toolEnvelope(env, issued, (result) => {
+      expect(result).toMatchObject({
+        status: 'CONFLICT',
+        payload: { code: 'WORKSPACE_DISK_CONFLICT' },
+      });
+    });
+    await submitTool(env, issued.request!.id, receipt);
+    expect((await state(env)).toolRequests.at(-1)?.resultStatus).toBe('CONFLICT');
+    expect(readFileSync(target, 'utf8')).toBe('user edit\n');
+  });
+
   it('continues an existing project chat and writes to its source without an approval step', async () => {
     const env = await setup(true, 1, 'export const value = 7;\n', true);
     let current = await state(env);

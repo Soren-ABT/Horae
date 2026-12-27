@@ -11,7 +11,7 @@ import { orderedScopeToolResults, type ScopeToolResult } from './scope-tool-hist
 import { bindingWithin } from './context-provenance.js';
 import type { KnowledgeBinding } from '../../contracts/src/knowledge.js';
 import { KnowledgeAuthority } from './knowledge-state.js';
-import { readContextRange } from './context-candidates.js';
+import { readSourceRange } from './context-range.js';
 export type LocalRecall = Pick<
   WorkProposal,
   'history' | 'recallMessageIds' | 'recallToolRequestIds' | 'recallStages' | 'recallSources'
@@ -223,16 +223,7 @@ export class ScopeHistoryAuthority {
               : turns.find((t) => t.id === r.id)?.responseArtifactHash;
         if (!hash || hash !== r.expectedArtifactHash)
           throw new HoraeError('SCOPE_HISTORY_DENIED', 'Paged source is outside this scope');
-        const block = {
-          blockId: r.id,
-          kind: r.kind,
-          label: r.id,
-          artifactHash: hash,
-          required: true,
-          offsetBytes: 0,
-          lengthBytes: this.artifacts.read(hash).length,
-        };
-        const page = readContextRange(this.artifacts, block, r.offsetBytes, r.maxBytes);
+        const page = readSourceRange(this.artifacts, hash, r.offsetBytes, r.maxBytes);
         loaded += page.lengthBytes;
         if (loaded > 98304) throw new HoraeError('SCOPE_RECALL_LIMIT', 'Recall exceeds 96 KiB');
         return { id: r.id, kind: r.kind, artifactHash: hash, ...page };

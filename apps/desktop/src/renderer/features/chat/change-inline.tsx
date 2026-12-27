@@ -1,5 +1,5 @@
 import { t } from '../../i18n.js';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { ChangeSetView } from '../../../../../../packages/contracts/src/review.js';
 import type { UserTaskView } from '../../../../../../packages/contracts/src/user-task.js';
 import { Icon } from '../../icons.js';
@@ -134,10 +134,33 @@ type ChangeControls = Pick<
   'task' | 'busy' | 'perform' | 'showWorkspaceTab' | 'openWorkbenchFile'
 >;
 
+export function transcriptChangeRows(
+  props: ChangeControls,
+  changes: ReturnType<typeof useTranscriptChanges>,
+  receipts: ReadonlyMap<string, (label: string) => ReactNode>,
+) {
+  const changeRows = new Map<string, ReactNode[]>();
+  for (const [key, sets] of changes ?? []) {
+    changeRows.set(
+      key,
+      sets.map((set) => (
+        <TranscriptChanges
+          key={'change-' + set.rowId}
+          {...props}
+          {...(receipts.has(key) && { receipt: receipts.get(key)! })}
+          set={set}
+        />
+      )),
+    );
+  }
+  return changeRows;
+}
+
+type ReceiptDetails = { receipt?: (label: string) => ReactNode };
 export function TranscriptChanges({
   set: change,
   ...props
-}: ChangeControls & { set: TranscriptChange }) {
+}: ChangeControls & ReceiptDetails & { set: TranscriptChange }) {
   return 'paths' in change ? (
     <ChangeReceipt {...change} />
   ) : (
@@ -146,7 +169,7 @@ export function TranscriptChanges({
 }
 
 function ChangeDetails(
-  props: ChangeControls & { set: ChangeSetView; scope: TranscriptChange['scope'] },
+  props: ChangeControls & ReceiptDetails & { set: ChangeSetView; scope: TranscriptChange['scope'] },
 ) {
   const { task, set, busy, perform, openWorkbenchFile: onFile } = props;
   const taskId = task.view.task.id;
@@ -204,7 +227,7 @@ function ChangeDetails(
       <div className="change-inline-body">
         <span className="change-inline-summary">
           <span className="change-inline-title">{title}</span>
-          {label && <span className="change-inline-detail">{label}</span>}
+          {label && !props.receipt && <span className="change-inline-detail">{label}</span>}
         </span>
         <span className="change-inline-stats">
           {added !== null && added > 0 && <span className="is-added">+{added}</span>}
@@ -258,6 +281,9 @@ function ChangeDetails(
           </button>
         </div>
       </div>
+      {props.receipt && label && (
+        <div className="change-inline-receipt">{props.receipt(label)}</div>
+      )}
       {!single && (
         <div className="change-inline-files">
           <ul>

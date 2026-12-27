@@ -18,6 +18,7 @@ export const ModelFailureSchema = z.object({
     'TIMEOUT',
     'NETWORK',
     'INVALID_REQUEST',
+    'CONTEXT_WINDOW_EXCEEDED',
     'SERVER_ERROR',
     'CANCELLED',
     'PROTOCOL_ERROR',
@@ -33,6 +34,7 @@ export function modelFailureMessage(failure: ModelFailure): string {
     RATE_LIMIT: `模型服务限流${http}。请稍后重新发送。`,
     TIMEOUT: `等待模型回复超时${http}。`,
     NETWORK: '与模型服务的连接中断。请检查网络和 API 地址。',
+    CONTEXT_WINDOW_EXCEEDED: `模型的上下文窗口已满${http}。请减少附带材料，或切换到支持更长上下文的模型。`,
     INVALID_REQUEST:
       failure.status === 402
         ? '模型服务要求付款（HTTP 402）。请检查模型账户余额或计费设置。'
@@ -164,6 +166,8 @@ export const ModelAdapterConfigSchema = z.strictObject({
   }),
 });
 export const ModelExecutionRecordSchema = z.strictObject({
+  // A one-use actor permit for connections without a managed resource lease.
+  legacyRetryAuthorizedAt: z.number().int().nonnegative().optional(),
   attemptHash: Hash.optional(),
   contextJobId: Id.optional(),
   originRuntime: RuntimeRefSchema.optional(),

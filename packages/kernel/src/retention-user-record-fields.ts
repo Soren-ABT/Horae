@@ -81,9 +81,9 @@ export const USER_RECORD_FIELDS: Readonly<Record<string, string>> = {
     'sourceTaskId consumerTaskId memoryId version applicationId conditions differences calibration feedback',
   'memory-transfer-snapshot': 'tasks',
   'model-execution':
-    'operationId taskId requestArtifactHash request maxOutputTokens config priceProfile priceProfileHash binding turnKey inputVersion contractVersion attemptHash contextJobId originRuntime consumer nativeSessionId contextArtifactHash turnId',
+    'legacyRetryAuthorizedAt operationId taskId requestArtifactHash request maxOutputTokens config priceProfile priceProfileHash binding turnKey inputVersion contractVersion attemptHash contextJobId originRuntime consumer nativeSessionId contextArtifactHash turnId',
   'model-result':
-    'operationId taskId nativeUsage nativeCompletionHash reason terminal hasErrors candidateArtifactHash responseArtifactHash partialResponseArtifactHash reasoningSummary reasoningSummaryTruncated billing streamArtifactHash timing paymentRequired failure requestRejected toolProtocolError nativeWriteTruncated textWriteTruncated emptyReply contextWindowExceeded answerInterrupted nativeToolAbsent',
+    'operationId taskId nativeUsage nativeCompletionHash reason terminal hasErrors candidateArtifactHash responseArtifactHash partialResponseArtifactHash reasoningSummary reasoningSummaryTruncated billing streamArtifactHash timing paymentRequired failure requestRejected toolProtocolError nativeWriteTruncated textWriteTruncated emptyReply contextWindowExceeded answerInterrupted nativeToolAbsent nativeToolDiscarded',
   'model-task-plan': 'taskId kind prompt modelBinding priceProfile maxOutputTokens reservation',
   'native-pending': 'sessionId operationId turnId promptHash advertisedTools',
   'native-session':
@@ -201,7 +201,7 @@ export const USER_RECORD_FIELDS: Readonly<Record<string, string>> = {
   'user-knowledge-grant':
     'taskId collectionId generationHash catalogHash authorizationVersion state documentIds',
   'user-message':
-    'internal attachments attachmentAssociationId reasoningWorkUnitId id taskId sequence role inputVersion contractVersion artifactHash operationId turnId kind workspaceCheckpoint',
+    'internal attachments attachmentAssociationId reasoningWorkUnitId id taskId sequence role inputVersion contractVersion artifactHash operationId turnId kind workspaceCheckpoint fileDelivery',
   'user-question': 'taskId questionId question createdAt',
   'user-root':
     'taskId goal hardConstraints acceptanceCriteria acceptancePolicy modelBinding priceProfile maxOutputTokens',

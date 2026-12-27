@@ -1,4 +1,5 @@
 import { t } from '../../i18n.js';
+import { guardChatPaste } from '../../composer-paste.js';
 import { useEffect, useId, useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { UserTaskView } from '../../../../../../packages/contracts/src/user-task.js';
 import { readSideChat, saveSideChat, type SideChatDraft } from '../../draft-storage.js';
@@ -188,6 +189,7 @@ export function SideChatPanel({
             placeholder={branchId ? t('继续在侧边提问') : t('在侧边提问')}
             rows={2}
             maxLength={32_768}
+            onPaste={guardChatPaste}
             readOnly={sending}
             onKeyDown={(event) => {
               if (!shouldSubmitOnEnter(event)) return;

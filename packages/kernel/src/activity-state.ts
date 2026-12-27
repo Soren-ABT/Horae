@@ -70,6 +70,18 @@ function statusOf(request: UserToolRequest): Pick<ActivityEntry, 'status' | 'pen
       if (request.resultStatus && request.resultStatus !== 'OK') return { status: 'FAILED' };
       return { status: 'OK' };
     case 'FAILED':
+      if (
+        request.call.name === 'workspace.edit' &&
+        request.attempt === 0 &&
+        request.reason === 'EDIT_LOOP_STALLED'
+      )
+        return { status: 'DENIED' };
+      if (
+        request.call.name === 'workspace.read' &&
+        request.attempt === 0 &&
+        (request.reason === 'READ_ALREADY_VISIBLE' || request.reason === 'READ_LOOP_STALLED')
+      )
+        return { status: 'DENIED' };
       // The engine turns a policy refusal into a tool error, so an invalid
       // request is a decision far more often than a crash. `reason` tells the
       // reader which one it was.

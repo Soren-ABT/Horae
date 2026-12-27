@@ -1,4 +1,5 @@
 import { memoryRetrievalState } from './memory-retrieval-state.js';
+import { projectNativeSources } from './native-source-projection.js';
 import { evaluationMemoryDisabled, treatmentReplacement } from './evaluation-intervention.js';
 import { ObjectAuthority } from './object-state.js';
 import {
@@ -59,17 +60,6 @@ function historyReferences(
   }
 }
 
-function mergeRetainedSources(sources: ContextSourceRef[], retained?: ContextSourceRef[]) {
-  if (!retained?.length) return;
-  const seen = new Set(sources.map(canonicalJson));
-  for (const source of retained) {
-    const key = canonicalJson(source);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    sources.push(source);
-  }
-}
-
 interface ContextIssue {
   task: Task;
   scopeId: string | null;
@@ -81,6 +71,7 @@ interface ContextIssue {
   sessionId?: string;
   retainedNativeTurns?: RuntimeContextView['retainedNativeTurns'];
   retainedSources?: ContextSourceRef[];
+  projectedReferences?: ReadonlySet<string> | undefined;
   toolResultPruning?: RuntimeContextView['toolResultPruning'];
   consumerKey?: string;
 }
@@ -297,7 +288,7 @@ export class RuntimeContextAuthority {
       if (row.document) sources[sources.length - 1]!.document = row.document;
     }
     const ownSources = sources.slice();
-    mergeRetainedSources(sources, input.retainedSources);
+    projectNativeSources(sources, input.retainedSources, input.projectedReferences, this.artifacts);
     const requiredIds = new Set([
       ...(packet.messages ?? []).filter((m: Obj) => m.role === 'user').map((m: Obj) => m.id),
       ...(packet.recalledMessageIds ?? []),

@@ -185,6 +185,62 @@ describe('source-bound context and memory', () => {
       expect.arrayContaining([expect.objectContaining({ id: 'read' })]),
     );
   });
+  it('binds a workspace note to the actual read even when another tool exposed the same file', () => {
+    const e = setup();
+    const views = new RuntimeContextAuthority(e.store, e.artifacts);
+    const memory = new TaskMemoryAuthority(e.store, e.artifacts);
+    const payload = { kind: 'read', path: 'index.ts', text: 'export const n = 1;\n' };
+    const bytes = canonicalJson(payload);
+    function source(id: string) {
+      const receipt = canonicalJson({ id, payload });
+      return {
+        id,
+        kind: 'tool',
+        exposure: 'CONTENT' as const,
+        artifactHash: e.artifacts.put(receipt).hash,
+        contentHash: e.artifacts.put(bytes).hash,
+        offsetBytes: Buffer.byteLength(receipt.slice(0, receipt.indexOf(bytes))),
+        lengthBytes: Buffer.byteLength(bytes),
+      };
+    }
+    const project = source('project');
+    const workspace = source('workspace');
+    expect(project.contentHash).toBe(workspace.contentHash);
+    expect(project.artifactHash).not.toBe(workspace.artifactHash);
+    const { id, artifactHash, offsetBytes, lengthBytes } = workspace;
+    const c = context(e);
+    for (const operationId of ['reference', 'derived', 'literal']) {
+      const literal = operationId === 'literal';
+      const loaded =
+        operationId === 'derived'
+          ? { ...project, derivedFrom: [{ id, artifactHash, offsetBytes, lengthBytes }] }
+          : project;
+      views.issue({
+        ...c,
+        task: e.task,
+        scopeId: null,
+        operationId,
+        turnId: operationId,
+        inputCeiling: 10000,
+        request: {
+          prompt: [bytes, literal ? bytes : 'workspace read reference', c.prompt].join('\n'),
+          maxOutputTokens: 100,
+        },
+        retainedSources: [loaded, { ...workspace, exposure: literal ? 'CONTENT' : 'REFERENCE' }],
+      });
+      expect(
+        memory.apply(e.task, null, operationId, [
+          {
+            key: 'current-file',
+            expectedVersion: null,
+            content: 'Workspace file exports n.',
+            sources: [{ id, artifactHash }],
+            disposition: 'REMEMBER',
+          },
+        ]),
+      ).toMatchObject([{ status: literal ? 'COMMITTED' : 'SOURCE_NOT_LOADED' }]);
+    }
+  });
   it('distinguishes loaded contents from references and commits memory with version checks', () => {
     const e = setup(),
       c = context(e),

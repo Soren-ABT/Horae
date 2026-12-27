@@ -75,7 +75,9 @@ export const SessionStreamEventSchema = z.discriminatedUnion('type', [
     fromSequence: count.optional(),
     nextSequence: count,
     preparingTools: count.optional(),
-    rateLimitWait: z.object({ attempt: count, retryAt: count }).optional(),
+    rateLimitWait: z
+      .object({ attempt: count, retryAt: count, reason: z.literal('overload').optional() })
+      .optional(),
     text: z.string(),
     reset: z.boolean(),
     truncated: z.boolean(),

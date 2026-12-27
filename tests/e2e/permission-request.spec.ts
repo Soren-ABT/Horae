@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { captureDesktopPage } from './helpers/capture-desktop-page.js';
-import { electronProcessExit } from './helpers/electron-process.js';
+import { shutdownProjectDesktop } from './helpers/electron-process.js';
 import { launchProjectDesktop, temporaryProjectSource } from './helpers/local-model-project.js';
 
 type CompletionRequest = {
@@ -54,8 +54,18 @@ function checkNativeContinuation(packet: CompletionRequest) {
   expect(JSON.parse(results[0]!.content)).toMatchObject({ status: 'REQUESTED', granted: false });
 }
 
-for (const scenario of ['text', 'native', 'keep-read-only']) {
-  const nativeTools = scenario !== 'text';
+for (const scenario of [
+  'text',
+  'native',
+  'keep-read-only',
+  'kernel-native',
+  'kernel-text',
+  'followup-native',
+  'followup-text',
+]) {
+  const nativeTools = !scenario.endsWith('text');
+  const followup = scenario.startsWith('followup-');
+  const generated = scenario.startsWith('kernel-');
   const keepReadOnly = scenario === 'keep-read-only';
   test(
     keepReadOnly
@@ -69,7 +79,11 @@ for (const scenario of ['text', 'native', 'keep-read-only']) {
       const target = join(project.path, file);
       writeFileSync(join(project.path, 'anchor.md'), 'Existing file.\n');
       const model = 'local-permission-test';
-      const goal = '请在项目目录中单独创建 notes.md 文件。';
+      const goal = followup
+        ? '请创建 notes.md，内容必须精确为“# Notes\\n”（\\n 表示换行）。不要改动其他文件。'
+        : '请在项目目录中单独创建 notes.md 文件。';
+      const initial = followup ? '简要说明 Markdown 标题的用途。' : goal;
+      let welcome = followup;
       const content = '# Notes\n';
       let revision = '';
       let calls = 0;
@@ -86,8 +100,10 @@ for (const scenario of ['text', 'native', 'keep-read-only']) {
         }
         const chunks: Buffer[] = [];
         for await (const chunk of req) chunks.push(chunk);
-        requests.push(JSON.parse(Buffer.concat(chunks).toString('utf8')) as CompletionRequest);
-        const attempt = ++calls;
+        const packet = JSON.parse(Buffer.concat(chunks).toString('utf8')) as CompletionRequest;
+        const attempt = welcome ? 0 : ++calls;
+        welcome = false;
+        if (attempt > 0) requests.push(packet);
         if (attempt === 1) await configured;
         const edit = {
           expectedRevisionHash: revision,
@@ -120,15 +136,43 @@ for (const scenario of ['text', 'native', 'keep-read-only']) {
                   frontier,
                 }
               : { version: 1, kind: 'candidate', message: '已创建 notes.md。', frontier };
-        const delta = !nativeTools
-          ? { content: JSON.stringify(answer) }
-          : attempt === 1
-            ? functionCall(questionCallId, 'horae_request_workspace', { question: answer.message })
-            : keepReadOnly
-              ? { content: '未获得写入权限，文件未更改。' }
-              : attempt === 2
-                ? { content: answer.message, ...functionCall(editCallId, 'workspace_edit', edit) }
-                : { content: answer.message };
+        const delta =
+          attempt === 0
+            ? {
+                content: nativeTools
+                  ? '标题可以划分章节。'
+                  : JSON.stringify({
+                      version: 1,
+                      kind: 'candidate',
+                      message: '标题可以划分章节。',
+                      frontier,
+                    }),
+              }
+            : generated && attempt === 1
+              ? {
+                  content: nativeTools
+                    ? 'Here is your document.'
+                    : JSON.stringify({
+                        version: 1,
+                        kind: 'candidate',
+                        message: '已保存。',
+                        frontier,
+                      }),
+                }
+              : !nativeTools
+                ? { content: JSON.stringify(answer) }
+                : attempt === 1
+                  ? functionCall(questionCallId, 'horae_request_workspace', {
+                      question: answer.message,
+                    })
+                  : keepReadOnly
+                    ? { content: '未获得写入权限，文件未更改。' }
+                    : attempt === 2
+                      ? {
+                          content: answer.message,
+                          ...functionCall(editCallId, 'workspace_edit', edit),
+                        }
+                      : { content: answer.message };
         res.writeHead(200, { 'Content-Type': 'text/event-stream' });
         const common = { id: randomUUID(), model, object: 'chat.completion.chunk', created: 1 };
         for (const fields of [
@@ -184,9 +228,28 @@ for (const scenario of ['text', 'native', 'keep-read-only']) {
           { endpoint, model, nativeTools },
         );
         await page.reload();
-        await root.fill(goal);
+        await root.fill(initial);
         const button = (name: string) => page.getByRole('button', { name, exact: true });
         await button('发送并开始').click();
+        if (followup) {
+          await expect
+            .poll(
+              () =>
+                page.evaluate(async () => {
+                  const taskId = (await window.horae.getSnapshot()).tasks[0]?.task.id;
+                  return (
+                    taskId &&
+                    (await window.horae.getUserTask({ taskId, latest: true }))?.run?.reason
+                  );
+                }),
+              { timeout: 30_000 },
+            )
+            .toBe('DELIVERED');
+          expect(calls).toBe(0);
+          const input = page.locator('#followup-message');
+          await input.fill(goal);
+          await input.press('Enter');
+        }
         await expect.poll(() => calls, { timeout: 30_000 }).toBe(1);
         // Seed the legacy state before the first answer settles.
         const taskId = await page.evaluate(async () => {
@@ -221,10 +284,13 @@ for (const scenario of ['text', 'native', 'keep-read-only']) {
           await button('继续任务').click();
           await expect.poll(() => calls, { timeout: 20_000 }).toBe(2);
           checkNativeContinuation(requests[1]!);
+          // The read-only decision ends this attempt. An honest blocker is
+          // visible but cannot be a verified file delivery or a second ask.
           await expect
             .poll(async () => (await read())?.run?.reason, { timeout: 20_000 })
-            .toBe('DELIVERED');
+            .toBe('FILE_DELIVERY_UNVERIFIED');
           const stillPrivate = (await read())!;
+          expect(stillPrivate.messages.at(-1)?.excerpt).toContain('未获得写入权限');
           expect(stillPrivate.workspace).toBeNull();
           expect(stillPrivate.projectGrant).toBeNull();
           expect(stillPrivate.view.task.authorizationVersion).toBe(
@@ -277,6 +343,23 @@ for (const scenario of ['text', 'native', 'keep-read-only']) {
             requests[1]!.messages.filter((m) => m.role === 'tool' || m.tool_calls?.length),
           ).toHaveLength(0);
         }
+        if (followup) {
+          const raw = requests[1]!.messages.findLast((m) => m.role === 'user')!.content;
+          const text =
+            typeof raw === 'string'
+              ? raw
+              : (raw as { text: string }[]).map((p) => p.text ?? '').join('');
+          const pkt = nativeTools
+            ? JSON.parse(text)
+            : JSON.parse(text.split('BEGIN_TASK_PACKET\n')[1]!.split('\nEND_TASK_PACKET')[0]!);
+          expect(
+            (pkt.currentPacket ? JSON.parse(pkt.currentPacket) : pkt).deliveryProgress,
+          ).toEqual({
+            targets: [{ path: file, state: 'unverified' }],
+            exclusivePaths: true,
+            exactContentRequired: true,
+          });
+        }
         const approval = page.getByRole('region', { name: '待批准操作', exact: true });
         await expect(approval).toBeVisible({ timeout: 20_000 });
         await expect(approval).toContainText(project.path);
@@ -303,8 +386,10 @@ for (const scenario of ['text', 'native', 'keep-read-only']) {
           .toBe('DELIVERED');
         expect(readFileSync(target, 'utf8')).toBe(content);
         expect(await policy()).toMatchObject({ sandbox: 'read-only', approval: 'ask' });
-        expect((await read())!.root.goal).toBe(goal);
-        expect((await read())!.messages.some((m) => m.role === 'user')).toBe(false);
+        expect((await read())!.root.goal).toBe(initial);
+        expect((await read())!.messages.filter((m) => m.role === 'user')).toHaveLength(
+          followup ? 1 : 0,
+        );
         expect(calls).toBe(3);
         if (nativeTools) {
           expect(requests[2]!.messages.filter((m) => m.role === 'tool').at(-1)?.tool_call_id).toBe(
@@ -316,11 +401,7 @@ for (const scenario of ['text', 'native', 'keep-read-only']) {
       } finally {
         ready();
         try {
-          if (app) {
-            const exit = electronProcessExit(app);
-            await (await app.firstWindow()).evaluate(() => window.horae.shutdownAndExit());
-            await exit;
-          }
+          if (app) await shutdownProjectDesktop(app);
         } finally {
           server.closeAllConnections();
           await new Promise<void>((done) => server.close(() => done()));

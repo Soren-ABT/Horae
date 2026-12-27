@@ -219,6 +219,7 @@ export class ConnectionProbeCoordinator {
     if (!evidence.terminal || evidence.hasErrors) return result('INCOMPLETE_RESPONSE');
     if (!responseScopeMatches(record.provider, record.model, events, 'modelCalls'))
       return result('MODEL_MISMATCH');
+    if (evidence.contextWindowExceeded) return result('CONTEXT_WINDOW_EXCEEDED');
     const truncated = evidence.reason === 'truncated';
     if (!truncated && (evidence.reason !== 'complete' || !evidence.candidateText.trim()))
       return result('EMPTY_RESPONSE');

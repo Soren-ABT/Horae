@@ -14,6 +14,40 @@ export const PROJECT_LIMITS = Object.freeze({
   searchMatches: 50,
 });
 export const PROJECT_POLICY_VERSION = 'project-readonly-v1' as const;
+
+type ProjectReadRange = { offsetBytes: number; maxBytes: number };
+
+/** A page may inspect one extra byte to avoid splitting a UTF-8 character.
+ * The inspected range is independent of the text that fits in the receipt. */
+export function projectReadWindowBytes(size: number, { offsetBytes, maxBytes }: ProjectReadRange) {
+  return Math.max(0, Math.min(size - offsetBytes, maxBytes + 1));
+}
+
+/** Offset zero verifies the entire immutable artifact. At later offsets a
+ * cache miss (or a legacy read) can still require that same full scan. */
+export function matchesProjectReadScan(size: number, range: ProjectReadRange, scanned: number) {
+  return (
+    range.offsetBytes >= 0 &&
+    range.offsetBytes <= size &&
+    (scanned === size || (range.offsetBytes > 0 && scanned === projectReadWindowBytes(size, range)))
+  );
+}
+
+/** A truncated result must advance to the first unread byte; a final
+ * result must reach the end without advertising another page. */
+export function matchesReadCursor(
+  size: number,
+  { offsetBytes, bytesRead }: { offsetBytes: number; bytesRead: number },
+  { truncated, nextOffsetBytes }: { truncated: boolean; nextOffsetBytes: number | null },
+) {
+  const end = offsetBytes + bytesRead;
+  return (
+    end <= size &&
+    truncated === end < size &&
+    (truncated ? bytesRead > 0 && nextOffsetBytes === end : nextOffsetBytes === null)
+  );
+}
+
 const Id = z
   .string()
   .min(1)
@@ -104,6 +138,22 @@ export const ProjectManifestSchema = z
       context.addIssue({ code: 'custom', message: 'Manifest paths must be sorted and unique' });
   });
 export type ProjectManifest = z.infer<typeof ProjectManifestSchema>;
+
+/** Use only after ProjectManifestSchema has checked strict path order and
+ * uniqueness. Compare the original UTF-16 strings exactly as the schema does. */
+export function projectEntry(manifest: ProjectManifest, path: string): ProjectEntry | undefined {
+  const entries = manifest.entries;
+  let lo = 0,
+    hi = entries.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    const entry = entries[mid]!;
+    if (entry.path === path) return entry;
+    if (entry.path < path) lo = mid + 1;
+    else hi = mid;
+  }
+}
+
 const Prefix = ProjectPathSchema.optional();
 export const ProjectToolCallSchema = z.discriminatedUnion('name', [
   z.strictObject({
@@ -203,6 +253,6 @@ export function projectToolBounds(manifest: ProjectManifest, call: ProjectToolCa
       ? 0
       : call.name === 'project.search'
         ? manifest.totalBytes
-        : (manifest.entries.find((entry) => entry.path === call.arguments.path)?.size ?? 0);
+        : (projectEntry(manifest, call.arguments.path)?.size ?? 0);
   return { maxScannedBytes: scannedBytes, maxResultBytes: PROJECT_LIMITS.resultBytes };
 }

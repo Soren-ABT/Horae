@@ -16,6 +16,7 @@
     "@horae/workspaces": "workspace:*",
     "@vscode/tree-sitter-wasm": "0.3.1",
     "better-sqlite3": "13.0.3",
+    "typescript": "6.0.3",
     "zod": "4.6.7"
   }
 }

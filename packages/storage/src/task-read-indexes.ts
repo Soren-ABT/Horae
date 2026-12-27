@@ -52,6 +52,9 @@ export function installTaskReadIndexes(db: Database.Database): void {
     CREATE INDEX IF NOT EXISTS records_tool_request_turn
       ON records(json_extract(json,'$.taskId'),json_extract(json,'$.sourceTurnId'))
       WHERE kind='user-tool-request';
+    CREATE INDEX IF NOT EXISTS records_execution_revision
+      ON records(json_extract(json,'$.taskId'),json_extract(json,'$.revisionHash'))
+      WHERE kind='user-tool-request' AND json_extract(json,'$.call.name')='workspace.run';
     CREATE INDEX IF NOT EXISTS records_human_review_page
       ON records(json_extract(json,'$.taskId'),json_extract(json,'$.createdAt'),id)
       WHERE kind='human-review';

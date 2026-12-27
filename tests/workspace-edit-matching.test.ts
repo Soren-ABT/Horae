@@ -174,6 +174,137 @@ describe('versioned workspace replacement', () => {
     });
   });
 
+  it.each([
+    ['\uFEFF甲\r\n乙\n丙', '\n乙', '\r\n乙', '后', '\uFEFF甲后\n丙'],
+    ['甲\r\n乙\n丙', '甲\r', '甲\r\n', '前', '前乙\n丙'],
+    ['甲\r\n乙', '甲\r', '甲\r\n', '前\r\n', '前\r\n乙'],
+    ['甲\r\n乙\r\n丙', '\n乙\r\n', '\r\n乙\r\n', '后', '甲后丙'],
+  ])(
+    'refuses a split CRLF consistently for a single replacement in %j',
+    (body, bad, full, next, after) => {
+      const f = workspace(body);
+      const edit = replace(body, bad, next);
+      expect(editedContent(edit, Buffer.from(body))).toEqual({
+        matched: false,
+        count: 1,
+        splitCRLF: true,
+      });
+      expect(f.preview(edit)).toEqual({ status: 'conflict' });
+      const result = f.edit(
+        { op: 'create', path: 'other.txt', expectedHash: null, content: 'unpublished' },
+        edit,
+      );
+      expect(result).toMatchObject({
+        status: 'CONFLICT',
+        payload: {
+          code: 'WORKSPACE_REPLACE_SPLITS_CRLF',
+          message: expect.stringMatching(/Edit 2 in the batch splits a CRLF.*Nothing was applied/),
+        },
+      });
+      expect(() => f.artifacts.read(hash('unpublished'))).toThrow();
+      expect(f.artifacts.read(hash(body))).toEqual(Buffer.from(body));
+      const corrected = replace(body, full, next);
+      expect(f.preview(corrected)).toEqual({ status: 'ready', before: body, after });
+      expect(f.edit(corrected)).toMatchObject({
+        status: 'OK',
+        payload: { changes: [{ path, beforeHash: hash(body), afterHash: hash(after) }] },
+      });
+    },
+  );
+
+  it.each([
+    ['甲\r\n乙\n丙', '甲\r\n乙\n丙'],
+    ['\n甲\r\n乙', '\n甲\r\n乙'],
+    ['\uFEFF甲\r\n乙\n丙', '\uFEFF甲\r\n乙\n丙'],
+    ['\uFEFF甲\r\n乙\n丙', '甲\r\n乙\n丙'],
+    ['甲\r\n乙\n丙', '\uFEFF甲\r\n乙\n丙'],
+    ['\uFEFF甲\r\n\uFEFF乙\n丙', '甲\r\n\uFEFF乙\n丙'],
+    ['\uFEFF\uFEFF甲\r\n乙\n丙', '\uFEFF\uFEFF甲\r\n乙\n丙'],
+  ])('leaves an unchanged body and its original line endings intact in %j', (body, content) => {
+    const f = workspace(body);
+    const same = { op: 'write' as const, path, expectedHash: hash(body), content };
+    expect(f.preview(same)).toEqual({ status: 'ready', before: body, after: body });
+    expect(f.edit(same)).toMatchObject({
+      status: 'CONFLICT',
+      payload: { code: 'WORKSPACE_NO_CHANGE' },
+    });
+    const created = {
+      op: 'create' as const,
+      path: 'other.txt',
+      expectedHash: null,
+      content: 'changed',
+    };
+    const result = f.edit(same, created);
+    expect(result).toMatchObject({
+      status: 'OK',
+      payload: {
+        changes: [{ path: created.path, beforeHash: null, afterHash: hash(created.content) }],
+        writtenBytes: Buffer.byteLength(body) + Buffer.byteLength(created.content),
+      },
+    });
+    expect(f.artifacts.read(hash(body))).toEqual(Buffer.from(body));
+  });
+
+  it('treats only the first BOM as metadata and still validates every no-op anchor', () => {
+    const body = '\uFEFF\uFEFF甲\r\n乙';
+    const before = Buffer.from(body);
+    for (const edit of [replace(body, '乙', '乙'), patch(body, ['甲', '甲'], ['乙', '乙'])]) {
+      const result = editedContent(edit, before);
+      expect(result).toEqual({ matched: true, bytes: before });
+      if (result.matched) expect(result.bytes).not.toBe(before);
+    }
+    expect(editedContent(replace(body, 'missing', 'missing'), before)).toEqual({
+      matched: false,
+      count: 0,
+    });
+    expect(editedContent(patch(body, ['甲', '甲'], ['甲', '甲']), before)).toMatchObject({
+      matched: false,
+      overlaps: 1,
+    });
+    const mixed = '\uFEFF甲\r\n\uFEFF乙\n';
+    const removeInner = {
+      op: 'write' as const,
+      path,
+      expectedHash: hash(mixed),
+      content: '\uFEFF甲\r\n乙\n',
+    };
+    expect(editedContent(removeInner, Buffer.from(mixed))).toEqual({
+      matched: true,
+      bytes: Buffer.from('\uFEFF甲\n乙\n'),
+    });
+  });
+
+  it.each([
+    ['\uFEFF\uFEFF甲\r\n乙', '\uFEFF\uFEFF甲\r\n新\r\n段'],
+    ['\uFEFF\uFEFF\uFEFF甲\n乙', '\uFEFF\uFEFF\uFEFF甲\n新\n段'],
+    ['\uFEFF\uFEFF甲\r\n字\n乙', '\uFEFF\uFEFF甲\r\n字\n新\n段'],
+    ['\uFEFF甲\r\n乙', '\uFEFF甲\r\n新\r\n段'],
+  ])('keeps body U+FEFF outside the selected range in %j', (before, after) => {
+    for (const edit of [
+      replace(before, '乙', '新\n段'),
+      patch(before, ['乙', '新\n段'], ['甲', '甲']),
+    ]) {
+      expect(editedContent(edit, Buffer.from(before))).toEqual({
+        matched: true,
+        bytes: Buffer.from(after),
+      });
+    }
+  });
+
+  it('permits explicitly replacing the character after the first file marker', () => {
+    const body = '\uFEFF\uFEFF甲\r\n乙';
+    const retain = patch(body, ['乙', '后'], ['\uFEFF甲', '\uFEFF前']);
+    expect(editedContent(retain, Buffer.from(body))).toEqual({
+      matched: true,
+      bytes: Buffer.from('\uFEFF\uFEFF前\r\n后'),
+    });
+    const edit = patch(body, ['乙', '后'], ['\uFEFF甲', '前']);
+    expect(editedContent(edit, Buffer.from(body))).toEqual({
+      matched: true,
+      bytes: Buffer.from('\uFEFF前\r\n后'),
+    });
+  });
+
   it('previews and hashes the same BOM and CRLF bytes for LF and CRLF inputs', () => {
     const original = '\uFEFF前言\r\n第一行\r\n第二行\r\n尾声';
     const after = '\uFEFF前言\r\n新段\r\n下一行\r\n尾声';

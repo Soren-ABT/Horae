@@ -9,7 +9,7 @@ import {
 } from './helpers/local-model-project.js';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { electronProcessExit } from './helpers/electron-process.js';
+import { shutdownProjectDesktop } from './helpers/electron-process.js';
 
 type Observation = {
   name: string;
@@ -181,11 +181,9 @@ test('streamed Keil project and source copies reach the bound directory and surv
   let app: ElectronApplication | undefined;
   const close = async () => {
     if (!app) return;
-    const exited = electronProcessExit(app);
-    const page = await app.firstWindow();
-    await page.evaluate(() => window.horae.shutdownAndExit());
-    await exited;
+    const closing = app;
     app = undefined;
+    await shutdownProjectDesktop(closing);
   };
   try {
     app = await launch();

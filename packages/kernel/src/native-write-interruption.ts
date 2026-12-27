@@ -3,7 +3,9 @@ import { hasDuplicateJsonKeys } from '../../contracts/src/json-member-keys.js';
 import { WorkspaceToolCallSchema } from '../../contracts/src/workspace.js';
 import type { ProviderRequest } from '../../providers/src/types.js';
 import { declaresNativeFunction } from './native-dialogue-control.js';
+import { filePin, issuedCodingChat, resolveReceiptPins } from './coding-chat-receipts.js';
 
+type Issued = ReturnType<typeof issuedCodingChat>;
 type Item = Record<string, unknown>;
 const record = (x: unknown): x is Item => !!x && typeof x === 'object' && !Array.isArray(x);
 const obj = (x: unknown): Item => (record(x) ? x : {});
@@ -68,6 +70,20 @@ export function absentChatCall(events: readonly unknown[]): boolean {
   );
 }
 
+export function contradictoryChatFinish(events: readonly unknown[]): boolean {
+  const last = obj(events.at(-1));
+  const raw = obj(last.raw);
+  const response = obj(raw.response);
+  return (
+    last.provider === 'openai' &&
+    raw.type === 'response.completed' &&
+    response.chatToolProtocolError === true &&
+    response.chatToolFinishMismatch === true &&
+    Array.isArray(response.output) &&
+    response.output.some((item) => obj(item).type === 'function_call')
+  );
+}
+
 function unfinishedString(input: string, start: number): boolean {
   if (input[start] !== '"') return false;
   for (let i = start + 1; i < input.length; i++) {
@@ -84,18 +100,28 @@ function unfinishedString(input: string, start: number): boolean {
 
 // Recognize only a cut inside the first edit's string value. Bound the header
 // scan and never reconstruct, store or dispatch any portion of the arguments.
-export function interruptedEditArguments(args: unknown): boolean {
+export function interruptedEditArguments(args: unknown, issued?: Issued): boolean {
   if (typeof args !== 'string') return false;
   const header = args.slice(0, 4096);
   const start =
-    /^\s*\{\s*(?:"expectedRevisionHash"\s*:\s*"[a-f0-9]{64}"\s*,\s*)?"edits"\s*:\s*\[\s*\{/.exec(
+    /^\s*\{\s*(?:"expectedRevisionHash"\s*:\s*"([a-f0-9]{64}|@[0-9]{1,6})"\s*,\s*)?"edits"\s*:\s*\[\s*\{/.exec(
       header,
     );
   if (!start) return false;
+  const revision = start[1];
+  if (
+    revision?.startsWith('@') &&
+    (!issued ||
+      issued.fullRevision ||
+      !record(issued.packet.workspaceAccess) ||
+      issued.pins.get(revision)?.revision !== issued.packet.workspaceAccess.revisionHash)
+  )
+    return false;
   const key = /\s*"(op|path|expectedHash|content|oldText|newText)"\s*:\s*/y;
   const value = /(null|"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[a-fA-F\d]{4}))*")\s*,/y;
   const seen = new Set<string>();
   let op: string | undefined;
+  let path: string | undefined, alias: string | undefined;
   key.lastIndex = start[0].length;
   for (;;) {
     const field = key.exec(header)?.[1];
@@ -104,6 +130,8 @@ export function interruptedEditArguments(args: unknown): boolean {
     value.lastIndex = key.lastIndex;
     const token = value.exec(header)?.[1];
     if (token === undefined) {
+      if (alias && (!issued || !path || op === 'create' || !filePin(issued.pins, alias, path)))
+        return false;
       const body =
         op === 'replace'
           ? field === 'oldText' || field === 'newText'
@@ -112,8 +140,11 @@ export function interruptedEditArguments(args: unknown): boolean {
     }
     if (field === 'op') op = token.slice(1, -1);
     if (field === 'path' && (token === 'null' || token === '""')) return false;
-    if (field === 'expectedHash' && token !== 'null' && !/^"[a-f\d]{64}"$/.test(token))
-      return false;
+    if (field === 'path') path = JSON.parse(token);
+    if (field === 'expectedHash' && token !== 'null' && !/^"[a-f\d]{64}"$/.test(token)) {
+      if (!issued || !/^"@[0-9]{1,6}"$/.test(token)) return false;
+      alias = token.slice(1, -1);
+    }
     if (field === 'content' || field === 'newText') return false;
     if (field === 'oldText' && (op !== 'replace' || token === 'null')) return false;
     key.lastIndex = value.lastIndex;
@@ -122,12 +153,12 @@ export function interruptedEditArguments(args: unknown): boolean {
 
 // A provider may report length immediately after the closing brace. Require a
 // single unambiguous edit, but return only the need for a fresh proposal.
-export function closedEditArguments(value: unknown): boolean {
+export function closedEditArguments(value: unknown, issued?: Issued): boolean {
   try {
     if (typeof value === 'string' && hasDuplicateJsonKeys(value)) return false;
     const parsed = WorkspaceToolCallSchema.safeParse({
       name: 'workspace.edit',
-      arguments: typeof value === 'string' ? JSON.parse(value) : value,
+      arguments: resolveReceiptPins(typeof value === 'string' ? JSON.parse(value) : value, issued),
     });
     return (
       parsed.success &&
@@ -140,8 +171,8 @@ export function closedEditArguments(value: unknown): boolean {
   }
 }
 
-function stoppedEdit(args: unknown) {
-  return interruptedEditArguments(args) || closedEditArguments(args);
+function stoppedEdit(args: unknown, issued?: Issued) {
+  return interruptedEditArguments(args, issued) || closedEditArguments(args, issued);
 }
 
 function anthropicWrite(events: readonly unknown[]) {
@@ -198,7 +229,7 @@ function anthropicWrite(events: readonly unknown[]) {
   return limited && stoppedEdit(chunks.join(''));
 }
 
-function responsesWrite(events: readonly unknown[]) {
+function responsesWrite(events: readonly unknown[], issued?: Issued) {
   let started: Item | undefined;
   const chunks: string[] = [];
   for (const [index, event] of events.entries()) {
@@ -262,7 +293,7 @@ function responsesWrite(events: readonly unknown[]) {
       (call.id === undefined || validId(call.id)) &&
       (!started || (started.call_id === call.call_id && started.id === call.id)) &&
       (!chunks.length || chunks.join('') === call.arguments) &&
-      stoppedEdit(call.arguments)
+      stoppedEdit(call.arguments, issued)
     );
   }
   return false;
@@ -304,9 +335,13 @@ function googleWrite(events: readonly unknown[]) {
 export function interruptedNativeWrite(
   native: ProviderRequest['native'],
   events: readonly unknown[],
+  request?: ProviderRequest,
 ) {
   if (!native || !declaresNativeFunction(native, wireName)) return false;
   if (native.provider === 'anthropic') return anthropicWrite(events);
   if (native.provider === 'google') return googleWrite(events);
-  return native.provider === 'openai' && responsesWrite(events);
+  return (
+    native.provider === 'openai' &&
+    responsesWrite(events, request?.native === native ? issuedCodingChat(request) : undefined)
+  );
 }

@@ -3,6 +3,7 @@ import { locale, t, useInterfaceLanguage } from '../../i18n.js';
 import { Icon } from '../../icons.js';
 import { locatedTranscriptMessage, type TranscriptLocation } from '../../message-navigation.js';
 import { StoredMessageContent } from './stored-message-content.js';
+import { DeliveryNotice } from './delivery-notice.js';
 
 type Message = UserTaskView['messages'][number];
 const outputLimit = '回复达到模型输出上限。';
@@ -17,9 +18,26 @@ export function isRecoveryNotice(message: Message) {
     !message.internal &&
     !message.reasoningWorkUnitId &&
     !message.truncated &&
-    (message.excerpt === '写入请求过长，未执行。将改为分段生成。' ||
+    (isReadRecheck(message) ||
+      isFileRecheck(message) ||
+      message.excerpt === '写入请求过长，未执行。将改为分段生成。' ||
       message.excerpt === '模型未返回正文。将重新生成一次。' ||
       message.excerpt === '工具请求格式有误，未执行。将重新生成。')
+  );
+}
+
+function isReadRecheck(message: Message) {
+  return (
+    message.excerpt === '还没有完整的读取回执，正在核对源文件。' ||
+    message.excerpt === 'Checking the source file for a complete read receipt.'
+  );
+}
+
+function isFileRecheck(message: Message) {
+  return (
+    message.fileDelivery?.phase === 'RECHECK' ||
+    message.excerpt === '还没有收到目标文件的写入回执，正在重新核对请求。' ||
+    message.excerpt === 'No write receipt for the requested file yet. Rechecking the request.'
   );
 }
 
@@ -126,6 +144,8 @@ export function TranscriptFailure({
 }) {
   useInterfaceLanguage();
   if (!count || message.internal) return null;
+  if (message.fileDelivery?.phase === 'UNVERIFIED')
+    return <DeliveryNotice message={message} highlighted={highlighted} side={side} />;
   const recovery = isRecoveryNotice(message);
   // The live activity owns the current status. A saved recovery record does
   // not prove a particular retry ran, succeeded, or was the first attempt.
@@ -148,7 +168,11 @@ export function TranscriptFailure({
       <Icon name={recovery ? 'refresh' : 'alert'} size={16} />
       <div className="transcript-notice-body">
         {recovery ? (
-          message.excerpt === '模型未返回正文。将重新生成一次。' ? (
+          isReadRecheck(message) ? (
+            t('还没有完整的读取回执，正在核对源文件。')
+          ) : isFileRecheck(message) ? (
+            t('当时尚未确认保存，已请求复核。')
+          ) : message.excerpt === '模型未返回正文。将重新生成一次。' ? (
             t('本轮没有收到可用的模型回复。')
           ) : (
             t('这次操作未执行。')

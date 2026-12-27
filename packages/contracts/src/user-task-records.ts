@@ -94,6 +94,8 @@ export interface UserTurnRecord {
 }
 
 export interface UserMessageRecord {
+  /** Authorized kernel observation at settlement, independent of model prose. */
+  fileDelivery?: import('./file-delivery.js').FileDeliveryStatus;
   /** Workspace head when this public user message entered the task. */
   workspaceCheckpoint?: WorkspaceCheckpoint;
   /**
@@ -235,6 +237,8 @@ export interface UserTaskView {
       excerpt: string;
       failure?: import('./model-execution.js').ModelFailure;
       truncated: boolean;
+      /** An older artifact includes a protocol frame outside the displayed message. */
+      bodyProjection?: 'reply' | 'tool-commentary';
       historical: boolean;
       modelSource: Pick<RealModelBinding, 'provider' | 'model' | 'revision'> | null;
     }

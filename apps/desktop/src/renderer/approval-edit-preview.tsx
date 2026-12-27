@@ -45,6 +45,7 @@ export function ApprovalFile({
         {
           {
             create: t('新增'),
+            copy: t('复制'),
             write: t('写入'),
             append: t('追加'),
             replace: t('替换'),
@@ -52,6 +53,12 @@ export function ApprovalFile({
             delete: t('删除'),
           }[edit.op]
         }{' '}
+        {edit.op === 'copy' && (
+          <>
+            <code>{edit.sourcePath}</code>
+            {' → '}
+          </>
+        )}
         <code>{edit.path}</code>
       </summary>
       {open &&

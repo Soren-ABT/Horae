@@ -100,6 +100,32 @@ afterEach(() => {
 });
 
 describe('workspace access questions', () => {
+  it.each([null, 'candidate'] as const)(
+    'binds a kernel access prompt to the settled operation (%s)',
+    (kind) => {
+      const current = taskWith();
+      current.turns[0]!.proposalKind = kind;
+      expect(workspaceAccessQuestion(current, question())).toBe(false);
+      current.messages[0]!.kind = 'needs_input';
+      expect(workspaceAccessQuestion(current, question())).toBe(true);
+      for (const patch of [
+        { role: 'user' },
+        { taskId: 'elsewhere' },
+        { operationId: 'older' },
+        { turnId: 'older' },
+        { inputVersion: 2 },
+        { contractVersion: 1 },
+        { internal: true },
+        { reasoningWorkUnitId: 'inner' },
+      ]) {
+        const changed = structuredClone(current);
+        Object.assign(changed.messages[0]!, patch);
+        expect(workspaceAccessQuestion(changed, question())).toBe(false);
+      }
+      current.view.task.status = 'CANCELLED';
+      expect(workspaceAccessQuestion(current, question())).toBe(false);
+    },
+  );
   it('requires a current stopped root question with a dedicated option, never a label or stale record', () => {
     const task = taskWith();
     expect(workspaceAccessQuestion(task, question())).toBe(true);

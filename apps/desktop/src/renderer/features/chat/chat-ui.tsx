@@ -1,4 +1,5 @@
 import { t } from '../../i18n.js';
+import { guardChatPaste } from '../../composer-paste.js';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
 import { Icon, type IconName } from '../../icons.js';
 import { usePanelResize, PanelResizeHandle } from '../../panel-resize.js';
@@ -9,7 +10,17 @@ export { ChatContent } from './chat-content.js';
 
 /** Chromium sizes the editor from its value and available inline space. */
 export function ChatInput(props: Omit<ComponentProps<'textarea'>, 'rows'>) {
-  return <textarea {...props} rows={1} className={'chat-input ' + (props.className ?? '')} />;
+  return (
+    <textarea
+      {...props}
+      onPaste={(e) => {
+        props.onPaste?.(e);
+        guardChatPaste(e);
+      }}
+      rows={1}
+      className={'chat-input ' + (props.className ?? '')}
+    />
+  );
 }
 
 export function ChatDictationButton({

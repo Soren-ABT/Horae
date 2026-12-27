@@ -1,7 +1,6 @@
-import { checkFileDelivery } from './file-delivery.js';
+import { canCorrectFileTarget, checkFileDelivery, fileAccessQuestion } from './file-delivery.js';
 import { CoordinationValidationAuthority } from './coordination-validation.js';
-import { isReportWork } from './report-work-message.js';
-import { resultMessage } from './user-result-message.js';
+import { recordResultMessage, resultFrontier } from './user-result-message.js';
 import { WorkPlanAuthority } from './work-plan.js';
 import { pendingArchitectureSwitch } from './runtime-switch.js';
 
@@ -15,7 +14,6 @@ import { TaskMemoryAuthority } from './context-runtime.js';
 
 import { CandidateAuthority } from './candidate-state.js';
 
-import { randomUUID } from 'node:crypto';
 import {
   issuedDirectedReport,
   validDialogueUse,
@@ -24,8 +22,11 @@ import {
 import { remainingReasoningSteps } from '../../contracts/src/reasoning-run-allowance.js';
 
 import { planToolRecovery } from './tool-recovery.js';
+import { inspectReadLoop } from './read-loop-recovery.js';
+import { inspectEditLoop } from './edit-loop-recovery.js';
 import { parseEnvelope, type ParseLevel } from './proposal-parse.js';
 import { isTextToolEnvelope } from './text-tool-proposal.js';
+import { publicReplyFrame } from '../../contracts/src/public-reply-frame.js';
 
 import { ContextReadingAuthority } from './context-reading.js';
 import { recordConsumerInputExposure } from './directed-dialogue-consumer-input.js';
@@ -39,7 +40,6 @@ import { ArtifactStore, type Store } from '../../storage/src/index.js';
 import {
   WorkProposalSchema,
   USER_TASK_LIMITS,
-  type UserMessageRecord,
   type WorkProposal,
 } from '../../contracts/src/user-task.js';
 
@@ -147,20 +147,39 @@ export class UserResultSettlement {
     if (!turn.reasoning) this.host.clusters().ackRootTurn(taskId, turn.id);
     if (this.feedback(ctx)) return;
     const toolProposals = this.host.toolProposals();
-    toolProposals.recordNativeRefusals(task, turn, operationId, facts);
-    const rejectedTool = toolProposals.admit(task, turn, operationId, parsed, facts);
+    ctx.refusedBatch = toolProposals.recordNativeRefusals(task, turn, operationId, facts);
+    const admission = toolProposals.admit(
+      task,
+      turn,
+      operationId,
+      parsed,
+      facts,
+      (batch) =>
+        inspectReadLoop(this.store, this.artifacts, ctx, batch) ??
+        inspectEditLoop(this.store, this.artifacts, ctx, batch),
+    );
+    const rejectedTool = !!admission;
     if (turn.reasoning) {
       this.reasoningStage(ctx, rejectedTool);
       return;
     }
-    this.settleDisposition(ctx, rejectedTool);
+    const targetBlocked =
+      admission === 'FILE_TARGET_REJECTED' &&
+      (state.nextMessageSequence > USER_TASK_LIMITS.messages ||
+        !canCorrectFileTarget(this.store, this.host, ctx));
+    this.settleDisposition(ctx, admission === true, targetBlocked);
+    if (
+      (admission === 'READ_LOOP_STALLED' || admission === 'EDIT_LOOP_STALLED') &&
+      run.state === 'ACTIVE'
+    )
+      this.stop(ctx, admission, 'READY');
     if (report && run.reason === 'DELIVERED' && messageId) {
       const use =
         parsed?.dialogueUse && validDialogueUse(report, parsed) ? parsed.dialogueUse : undefined;
       recordDialogueUse(this.store, report, turn.id, use);
     }
-    if (!ctx.fileCheck)
-      settleGoalProgress(this.store, taskId, operationId, run, parsed?.goalProgress, messageId);
+    if (!ctx.fileCheck && (!ctx.verification || ctx.visibleGoal?.state === 'BLOCKED'))
+      settleGoalProgress(this.store, taskId, operationId, run, ctx.visibleGoal, messageId);
     this.store.putRecord('user-run', run.id, run);
     this.store.putRecord('user-state', taskId, state);
     this.host.save(task, 'UserProposalRecorded', {
@@ -173,6 +192,7 @@ export class UserResultSettlement {
           ? 'invalid'
           : (parsed?.kind ?? (degraded ? 'answer' : 'invalid')),
       ...(ctx.fileCheck && { fileDelivery: ctx.fileCheck.retry ? 'RECHECK' : 'UNVERIFIED' }),
+      ...(ctx.verification && { verification: ctx.verification }),
       parseLevel,
       runState: run.state,
     });
@@ -204,7 +224,7 @@ export class UserResultSettlement {
     const parsed = valid && proposal?.kind !== 'review' ? proposal : null;
     turn.proposalKind = parsed?.kind ?? null;
     this.store.putRecord('user-turn', turn.id, turn);
-    const responseText =
+    let responseText =
       parsed?.message ??
       (valid && proposal?.kind === 'review' ? proposal.message : undefined) ??
       (facts.responseArtifactHash
@@ -277,6 +297,14 @@ export class UserResultSettlement {
             toolProtocolError,
           })
         : undefined;
+    if (degraded && !recovery && !facts.nativeCompletionHash) {
+      const frame = publicReplyFrame(responseText);
+      if (frame?.kind === 'public') {
+        const model = this.store.getRecord<ModelExecutionRecord>('model-execution', operationId);
+        if (model && !model.request.native && model.request.prompt.includes('BEGIN_TASK_PACKET\n'))
+          responseText = frame.message;
+      }
+    }
     const result: UserResultContext = {
       taskId,
       operationId,
@@ -295,44 +323,19 @@ export class UserResultSettlement {
       messageId: null,
     };
     if (canRecord) {
-      if (!report && state.nextMessageSequence < USER_TASK_LIMITS.messages) {
-        const check = checkFileDelivery(this.store, this.artifacts, this.host, result);
+      if (!report) {
+        const check = checkFileDelivery(
+          this.store,
+          this.artifacts,
+          this.host,
+          result,
+          state.nextMessageSequence < USER_TASK_LIMITS.messages,
+        );
         if (check) result.fileCheck = check;
       }
-      result.messageId = this.recordMessage(result);
+      result.messageId = recordResultMessage(result, this.host, this.store, this.artifacts);
     }
     return result;
-  }
-  private recordMessage(ctx: UserResultContext): string {
-    const { taskId, operationId, state, turn, parsed, degraded } = ctx;
-    const artifact = this.artifacts.put(resultMessage(ctx, this.host, this.store, this.artifacts));
-    const message: UserMessageRecord = {
-      ...(parsed && isReportWork(parsed.kind, turn) ? { internal: true } : {}),
-      ...(turn.reasoning
-        ? { reasoningWorkUnitId: turn.reasoning.workUnitId }
-        : turn.reasoningAdvisory?.consumer?.scopeId &&
-            turn.reasoningAdvisory.consumer.scopeId !== 'root'
-          ? { reasoningWorkUnitId: turn.reasoningAdvisory.workUnitId }
-          : {}),
-      id: randomUUID(),
-      taskId,
-      sequence: state.nextMessageSequence++,
-      role: 'assistant',
-      inputVersion: turn.inputVersion,
-      contractVersion: turn.contractVersion,
-      artifactHash: artifact.hash,
-      operationId,
-      turnId: turn.id,
-      kind: ctx.fileCheck
-        ? ctx.fileCheck.ask
-          ? 'needs_input'
-          : 'invalid'
-        : parsed?.kind === 'candidate' || ctx.recovery === 'answer'
-          ? 'answer'
-          : (parsed?.kind ?? (degraded ? 'answer' : 'invalid')),
-    };
-    this.store.putRecord('user-message', message.id, message);
-    return message.id;
   }
   private reasoningGuard(ctx: UserResultContext): boolean {
     const { taskId, operationId, facts, task, state, turn, run, parsed } = ctx;
@@ -508,7 +511,11 @@ export class UserResultSettlement {
     });
     return;
   }
-  private settleDisposition(ctx: UserResultContext, rejectedTool: boolean): void {
+  private settleDisposition(
+    ctx: UserResultContext,
+    rejectedTool: boolean,
+    targetBlocked: boolean,
+  ): void {
     const {
       messageId,
       parseLevel,
@@ -529,25 +536,21 @@ export class UserResultSettlement {
       this.stop(ctx, 'UNKNOWN_EFFECT_OR_BILL', 'BLOCKED');
     else if (this.host.costBoundViolated(taskId)) this.stop(ctx, 'COST_BOUND_EXCEEDED', 'BLOCKED');
     else if (facts.requestRejected) this.stop(ctx, 'MODEL_REQUEST_REJECTED', 'READY');
+    else if (targetBlocked) this.stop(ctx, 'FILE_DELIVERY_UNVERIFIED', 'READY');
     else if (ctx.fileCheck?.ask) {
-      const zh = ctx.fileCheck.ask === 'zh';
       this.store.putRecord('user-question', taskId, {
         taskId,
         questionId: turn.id,
         createdAt: new Date().toISOString(),
-        question: {
-          prompt: ctx.fileCheck.notice,
-          multiSelect: false,
-          allowCustom: false,
-          options: [
-            { id: 'workspace_access', label: zh ? '检查项目权限' : 'Review project access' },
-            { id: 'keep_read_only', label: zh ? '保持只读' : 'Keep read-only' },
-          ],
-        },
+        question: fileAccessQuestion(ctx.fileCheck),
       });
       this.stop(ctx, 'NEEDS_INPUT', 'READY');
     } else if (ctx.fileCheck && !ctx.fileCheck.retry)
-      this.stop(ctx, 'FILE_DELIVERY_UNVERIFIED', 'READY');
+      this.stop(
+        ctx,
+        ctx.fileCheck.read ? 'FILE_READ_UNVERIFIED' : 'FILE_DELIVERY_UNVERIFIED',
+        'READY',
+      );
     else if ((ctx.recovery || ctx.fileCheck?.retry) && !rejectedTool) {
       task.status = 'READY';
       task.stopReason = run.reason = null;
@@ -610,7 +613,7 @@ export class UserResultSettlement {
   private applyParsed(ctx: UserResultContext) {
     const { operationId, taskId, facts, task, state, turn, messageId } = ctx;
     const parsed = ctx.parsed!;
-    const proposalHash = rootProposalHash(parsed);
+    const proposalHash = rootProposalHash(parsed, ctx.refusedBatch);
     state.repeatedProposals =
       state.lastProposalHash === proposalHash ? state.repeatedProposals + 1 : 1;
     state.lastProposalHash = proposalHash;
@@ -633,9 +636,9 @@ export class UserResultSettlement {
         workspaceRevisionHash: this.host.workspace(taskId)?.revisionHash ?? null,
         dossierRef: parsed.researchDossierRef ?? null,
       });
-    state.frontier = parsed.frontier;
+    state.frontier = resultFrontier(ctx, this.host, this.store, this.artifacts);
     state.frontierSourceMessageId = messageId;
-    task.frontier = parsed.frontier;
+    task.frontier = state.frontier;
 
     const invalidRecall = !applyResultRecall(this.store, this.host, ctx);
     this.disposition(ctx, invalidRecall);

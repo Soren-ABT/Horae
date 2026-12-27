@@ -19,7 +19,9 @@ import { createCallProfile, type PriceProfile } from '../packages/contracts/src/
 import { runtimeContextViewRetention } from '../packages/kernel/src/retention-user-context.js';
 import { RuntimeAuthority } from '../packages/kernel/src/runtime-state.js';
 import { NativeSessionAuthority } from '../packages/kernel/src/native-session.js';
+import { historicalProtocolProjection } from '../packages/kernel/src/native-agent-md-history.js';
 import { nativeCurrentPacket } from '../packages/kernel/src/native-current-packet.js';
+import { userToolContextSchema } from '../packages/kernel/src/user-context.js';
 import {
   COMPACTION_LIMITS,
   CompactionAuthority,
@@ -384,10 +386,211 @@ const binding = {
 } as RealModelBinding;
 
 describe('native session compaction', () => {
+  it('tracks a historical message as a reference only for the retained coding request', () => {
+    const e = nativeSetup();
+    const native = new NativeSessionAuthority(e.store, e.artifacts);
+    const text = 'past work '.repeat(120);
+    const artifactHash = e.artifacts.put(text).hash;
+    const allowedTools = ['workspace.read', 'workspace.edit'];
+    const prepare = (ordinal: number) => {
+      const packet = {
+        version: 1,
+        taskId: e.task.id,
+        turnOrdinal: ordinal,
+        mode: 'coding',
+        inputVersion: 1,
+        contractVersion: 1,
+        workspaceAccess: { id: 'ws', authorizationVersion: 1, state: 'ACTIVE', allowedTools },
+        availableToolCallSchema: userToolContextSchema(allowedTools),
+        availableProcedureProposalSchema: { title: 'procedure' },
+        rootAuthority: { goal: 'keep actual user requests' },
+        messages: [
+          {
+            id: 'assistant-id',
+            role: 'assistant',
+            authority: 'untrusted-assistant-work',
+            text,
+            artifactHash,
+            currentVersion: true,
+            inputVersion: 1,
+            contractVersion: 1,
+          },
+        ],
+      };
+      const prompt =
+        'Instructions\nBEGIN_TASK_PACKET\n' + canonicalJson(packet) + '\nEND_TASK_PACKET';
+      const contextArtifactHash = e.artifacts.put(
+        canonicalJson({ prompt, manifest: { sourceRefs: [{ id: 'assistant-id', artifactHash }] } }),
+      ).hash;
+      return native.prepare({
+        task: e.task,
+        operationId: 'op-' + ordinal,
+        turnId: 'turn-' + ordinal,
+        scopeId: null,
+        scopeEpoch: 1,
+        binding,
+        prompt,
+        contextArtifactHash,
+        maxOutputTokens: 256,
+        inputCeiling: 200000,
+      });
+    };
+    const first = prepare(1);
+    native.commit(
+      {
+        operationId: 'op-1',
+        nativeSessionId: first.sessionId,
+        binding,
+        config: { provider: 'openai' },
+      } as ModelExecutionRecord,
+      e.artifacts.put(
+        canonicalJson({
+          version: 1,
+          provider: 'openai',
+          calls: [],
+          items: [
+            {
+              type: 'message',
+              role: 'assistant',
+              content: [{ type: 'output_text', text: 'continuing' }],
+            },
+          ],
+        }),
+      ).hash,
+    );
+    const second = prepare(2);
+    expect(JSON.stringify(second.request.native!.body)).toContain('textReference');
+    expect(nativeCurrentPacket(second.request.native!)!.packet.messages).toMatchObject([{ text }]);
+    const sources = e.store.getRecord<RuntimeContextView>('runtime-context-view', 'op-2')!.sources;
+    expect(
+      sources
+        .filter((x) => x.id === 'assistant-id')
+        .map((x) => x.exposure)
+        .sort(),
+    ).toEqual(['CONTENT', 'REFERENCE']);
+  });
+  function codingObservation() {
+    const source = { snapshotId: 'frozen', manifestHash: 'a'.repeat(64) };
+    const content = canonicalJson({
+      ...source,
+      status: 'OK',
+      truncated: false,
+      nextCursor: null,
+      nextOffsetBytes: null,
+      payload: { kind: 'read', text: 'UNIQUE_READ_BODY' },
+    });
+    return {
+      ...source,
+      inputVersion: 1,
+      contractVersion: 1,
+      authorizationVersion: 1,
+      requestId: 'read-1',
+      name: 'project.read',
+      authority: 'untrusted-source-evidence',
+      status: 'OK',
+      currentVersion: true,
+      receiptArtifactHash: 'b'.repeat(64),
+      resultArtifactHash: createHash('sha256').update(content).digest('hex'),
+      content,
+    };
+  }
+  it('preserves changed, truncated, unauthorized and non-coding historical observations', () => {
+    const row = codingObservation();
+    const task = { id: 'task', inputVersion: 1, contractVersion: 1, authorizationVersion: 1 };
+    const packet = {
+      version: 1,
+      taskId: 'task',
+      rootAuthority: {},
+      mode: 'coding',
+      inputVersion: 1,
+      contractVersion: 1,
+      projectToolObservations: [row],
+    };
+    const current = JSON.stringify(packet);
+    const project = historicalProtocolProjection(current, task)!;
+    const unexpected = () => {
+      throw Error('wrong reference');
+    };
+    const partial = row.content.replace('"truncated":false', '"truncated":true');
+    for (const patch of [
+      { requestId: 'other' },
+      { receiptArtifactHash: 'd'.repeat(64) },
+      { authorizationVersion: 2 },
+      { status: 'ERROR' },
+      { name: 'workspace.edit' },
+      { currentVersion: false },
+      { content: partial, resultArtifactHash: createHash('sha256').update(partial).digest('hex') },
+      { content: row.content + ' ' },
+    ]) {
+      const text = JSON.stringify({ ...packet, projectToolObservations: [{ ...row, ...patch }] });
+      expect(project(text, unexpected)).toBe(text);
+      if (!('requestId' in patch || 'receiptArtifactHash' in patch))
+        expect(historicalProtocolProjection(text, task)!(text, unexpected)).toBe(text);
+    }
+    const other = JSON.stringify({ ...packet, mode: 'general' });
+    expect(historicalProtocolProjection(other, task)).toBeUndefined();
+    const future = JSON.stringify({ ...packet, codingCheckpoint: { format: 'future' } });
+    expect(project(future)).toBe(future);
+    const notice = { reason: 'READ_ALREADY_VISIBLE', executed: false };
+    const recovery = JSON.stringify({ ...packet, readRecovery: notice });
+    expect(project(recovery)).toBe(current);
+    expect(JSON.parse(recovery).readRecovery).toEqual(notice);
+    const otherNotice = JSON.stringify({ ...packet, readRecovery: { reason: 'future' } });
+    expect(project(otherNotice)).toBe(otherNotice);
+  });
+  it('only folds exact protocol copies within the same authorized native root', () => {
+    const task = { id: 'task', inputVersion: 3, contractVersion: 4, authorizationVersion: 5 };
+    const packet = {
+      version: 1,
+      taskId: task.id,
+      mode: 'coding',
+      inputVersion: 3,
+      contractVersion: 4,
+      workspaceAccess: { authorizationVersion: 5 },
+      rootAuthority: { goal: 'repair' },
+      availableMemoryUpdateSchema: { type: 'object' },
+      availableExperienceActionSchema: { oneOf: ['PROPOSE'] },
+      memoryPolicy: 'use loaded evidence',
+      projectToolObservations: [{ requestId: 'read', content: 'retain this result' }],
+    };
+    const project = historicalProtocolProjection(JSON.stringify(packet), task)!;
+    const changed = { oneOf: ['PROPOSE', 'ACCEPT'] };
+    const projected = JSON.parse(
+      project(JSON.stringify({ ...packet, availableExperienceActionSchema: changed })),
+    );
+    expect(projected.availableExperienceActionSchema).toEqual(changed);
+    expect(projected.projectToolObservations).toEqual(packet.projectToolObservations);
+    expect(projected).not.toHaveProperty('availableMemoryUpdateSchema');
+    expect(projected).not.toHaveProperty('memoryPolicy');
+    for (const override of [
+      { taskId: 'another' },
+      { inputVersion: 2 },
+      { contractVersion: 2 },
+      { authorizationVersion: 4 },
+      { workspaceAccess: { authorizationVersion: 4 } },
+      { rootAuthority: null },
+      { readOnly: true },
+      { scopeId: 'branch' },
+      { version: 2 },
+    ]) {
+      const stale = JSON.stringify({ ...packet, ...override });
+      expect(project(stale)).toBe(stale);
+      expect(historicalProtocolProjection(stale, task)).toBeUndefined();
+    }
+    expect(project('plain message')).toBe('plain message');
+  });
   it('sends AgentMD once on a follow-up request while retaining the original issued prompt', () => {
     const e = nativeSetup(),
       native = new NativeSessionAuthority(e.store, e.artifacts);
+    const row = codingObservation();
     const packet = {
+      mode: 'coding',
+      codingCheckpoint: { format: 'workspace-progress-v1', hint: 'CURRENT_CHECKPOINT' },
+      projectToolObservations: [row],
+      version: 1,
+      inputVersion: e.task.inputVersion,
+      contractVersion: e.task.contractVersion,
+      availableProcedureProposalSchema: { description: 'UNIQUE_PROCEDURE_SCHEMA' },
       taskId: e.task.id,
       rootAuthority: { goal: 'preserve this goal' },
       messages: [{ text: 'customer note' }],
@@ -395,7 +598,16 @@ describe('native session compaction', () => {
     };
     const prompt =
       'Instructions\nBEGIN_TASK_PACKET\n' + canonicalJson(packet) + '\nEND_TASK_PACKET';
-    const contextArtifactHash = e.artifacts.put(canonicalJson({ prompt, manifest: {} })).hash;
+    const contextArtifactHash = e.artifacts.put(
+      canonicalJson({
+        prompt,
+        manifest: {
+          toolSourceRefs: [
+            { requestId: row.requestId, resultArtifactHash: row.resultArtifactHash },
+          ],
+        },
+      }),
+    ).hash;
     const base = {
       task: e.task,
       scopeId: null,
@@ -431,6 +643,23 @@ describe('native session compaction', () => {
     const next = native.prepare({ ...base, operationId: 'second-md', turnId: 'two' });
     const wire = JSON.stringify(next.request.native!.body);
     expect(wire.match(/PINNED_GUIDE_UNIQUE/g)).toHaveLength(1);
+    expect(wire.match(/CURRENT_CHECKPOINT/g)).toHaveLength(1);
+    expect(wire.match(/UNIQUE_READ_BODY/g)).toHaveLength(1);
+    expect(wire).toContain('contentReference');
+    expect(nativeCurrentPacket(next.request.native!)!.packet.projectToolObservations).toEqual([
+      row,
+    ]);
+    const view = e.store.getRecord<RuntimeContextView>('runtime-context-view', 'second-md')!;
+    expect(
+      view.sources
+        .filter((s) => s.id === row.requestId)
+        .map((s) => s.exposure)
+        .sort(),
+    ).toEqual(['CONTENT', 'REFERENCE']);
+    expect(wire.match(/UNIQUE_PROCEDURE_SCHEMA/g)).toHaveLength(1);
+    expect(
+      nativeCurrentPacket(next.request.native!)!.packet.availableProcedureProposalSchema,
+    ).toEqual(packet.availableProcedureProposalSchema);
     expect(wire.match(/customer note/g)).toHaveLength(2);
     expect(wire).toContain('previous reply');
     const session = e.store.getRecord<{ turns: Array<{ promptHash: string }> }>(
@@ -440,14 +669,16 @@ describe('native session compaction', () => {
     expect(e.artifacts.read(session.turns[0]!.promptHash).toString()).toContain(
       'PINNED_GUIDE_UNIQUE',
     );
+    expect(e.artifacts.read(session.turns[0]!.promptHash).toString()).toContain(
+      'UNIQUE_PROCEDURE_SCHEMA',
+    );
+    expect(e.artifacts.read(session.turns[0]!.promptHash).toString()).toContain('UNIQUE_READ_BODY');
   });
-  it('attributes only the replaced result node on the issued request and keeps the exact original', () => {
+  function recordedReadPair(original: string, operations = ['previous']) {
     const e = nativeSetup();
     const native = new NativeSessionAuthority(e.store, e.artifacts);
     const frozenBinding = { ...binding, priceProfileHash: 'd'.repeat(64) };
     const short = 'unmodified observation';
-    const head = 'H'.repeat(COMPACTION_LIMITS.headBytes - 2);
-    const original = head + '𠀋' + '内'.repeat(15000) + '\ufffd' + 'T'.repeat(256);
     const hash = e.artifacts.put(original).hash;
     const prompt =
       'BEGIN_TASK_PACKET\n' +
@@ -466,7 +697,6 @@ describe('native session compaction', () => {
       maxOutputTokens: 100,
       inputCeiling: 200000,
     };
-    const { sessionId } = native.prepare({ ...base, operationId: 'previous', turnId: 'turn-1' });
     const reads = ['large', 'small'].map((id) => ({
       id,
       providerId: id,
@@ -485,24 +715,29 @@ describe('native session compaction', () => {
         arguments: JSON.stringify(item.arguments),
       })),
     };
-    native.commit(
-      {
-        operationId: 'previous',
-        nativeSessionId: sessionId,
-        binding: frozenBinding,
-        config: { provider: 'openai' },
-      } as ModelExecutionRecord,
-      e.artifacts.put(canonicalJson(completion)).hash,
-    );
-    for (const [batchIndex, artifactHash] of [hash, e.artifacts.put(short).hash].entries())
-      e.store.putRecord('user-tool-request', `receipt-${batchIndex}`, {
-        id: `receipt-${batchIndex}`,
-        taskId: e.task.id,
-        sourceOperationId: 'previous',
-        batchIndex,
-        state: 'SUCCEEDED',
-        resultArtifactHash: artifactHash,
-      });
+    for (const operationId of operations) {
+      const { sessionId } = native.prepare({ ...base, operationId, turnId: operationId });
+      native.commit(
+        {
+          operationId,
+          nativeSessionId: sessionId,
+          binding: frozenBinding,
+          config: { provider: 'openai' },
+        } as ModelExecutionRecord,
+        e.artifacts.put(canonicalJson(completion)).hash,
+      );
+      for (const [batchIndex, artifactHash] of [hash, e.artifacts.put(short).hash].entries()) {
+        const id = `${operationId}-receipt-${batchIndex}`;
+        e.store.putRecord('user-tool-request', id, {
+          id,
+          taskId: e.task.id,
+          sourceOperationId: operationId,
+          batchIndex,
+          state: 'SUCCEEDED',
+          resultArtifactHash: artifactHash,
+        });
+      }
+    }
     const allowance = createCallProfile({
       id: 'prune',
       provider: 'openai',
@@ -525,6 +760,13 @@ describe('native session compaction', () => {
         cacheWriteShort: rate,
       },
     };
+    return { e, native, base, short, hash, priced, allowance };
+  }
+
+  it('attributes only the replaced result node on the issued request and keeps the exact original', () => {
+    const head = 'H'.repeat(COMPACTION_LIMITS.headBytes - 2);
+    const original = head + '𠀋' + '内'.repeat(15000) + '\ufffd' + 'T'.repeat(256);
+    const { e, native, base, short, hash, priced, allowance } = recordedReadPair(original);
     const first = native.prepare({
       ...base,
       operationId: 'next',
@@ -567,6 +809,112 @@ describe('native session compaction', () => {
       .toolResultPruning![0]!;
     expect(unpriced.replacementDigest).toBe(record!.replacementDigest);
     expect(unpriced.estimate.inputMicroUsdSaved).toBeNull();
+  });
+
+  it.each([
+    { inputCeiling: 8192, characters: 8192 },
+    { inputCeiling: 4096, characters: 20000 },
+  ])(
+    'rescues the last paired reads with an input ceiling of $inputCeiling',
+    ({ inputCeiling, characters }) => {
+      const original = 'HEAD' + '录'.repeat(characters) + 'TAIL';
+      const { e, native, base, short, hash, priced } = recordedReadPair(original);
+      const { request } = native.prepare({
+        ...base,
+        inputCeiling,
+        operationId: 'tight',
+        turnId: 'turn-2',
+        priceProfile: priced,
+      });
+      const view = e.store.getRecord<RuntimeContextView>('runtime-context-view', 'tight')!;
+      expect(view.inputTokens + view.outputReserve).toBeLessThanOrEqual(inputCeiling);
+      expect(view.retainedNativeTurns.map((turn) => turn.operationId)).toEqual(['previous']);
+      const nodes = request.native!.body.input as Array<{
+        type: string;
+        call_id: string;
+        output: string;
+      }>;
+      expect(
+        nodes.filter((node) => node.type === 'function_call').map((node) => node.call_id),
+      ).toEqual(['large', 'small']);
+      const outputs = nodes.filter((node) => node.type === 'function_call_output');
+      expect(outputs.map((node) => node.call_id)).toEqual(['large', 'small']);
+      expect(outputs[1]!.output).toBe(short);
+      const replaced = outputs[0]!.output;
+      expect(replaced.startsWith('HEAD')).toBe(true);
+      expect(replaced.endsWith('TAIL')).toBe(true);
+      expect(replaced).not.toContain('\ufffd');
+      expect(replaced.match(/result pruned/g)).toHaveLength(1);
+      expect(replaced).toContain(hash);
+      const saved =
+        Buffer.byteLength(JSON.stringify(original)) - Buffer.byteLength(JSON.stringify(replaced));
+      expect(view.toolResultPruning).toHaveLength(1);
+      expect(view.toolResultPruning![0]).toMatchObject({
+        sourceOperationId: 'previous',
+        providerCallId: 'large',
+        originalArtifactHash: hash,
+        replacementDigest: createHash('sha256').update(replaced).digest('hex'),
+        originalBytes: Buffer.byteLength(original),
+        replacementBytes: Buffer.byteLength(replaced),
+        estimate: { inputTokensSaved: saved, inputMicroUsdSaved: saved },
+      });
+      expect(view.sources.find((s) => s.artifactHash === hash)?.exposure).toBe('REFERENCE');
+      expect(e.artifacts.read(hash).toString('utf8')).toBe(original);
+      expect(() => runtimeContextViewRetention(view)).not.toThrow();
+      if (Buffer.byteLength(original) <= COMPACTION_LIMITS.toolResultBytes) {
+        const next = native.prepare({ ...base, operationId: 'roomy', turnId: 'turn-3' });
+        expect(JSON.stringify(next.request.native!.body)).toContain(original);
+        expect(
+          e.store.getRecord<RuntimeContextView>('runtime-context-view', 'roomy')!.toolResultPruning,
+        ).toBeUndefined();
+      }
+    },
+  );
+
+  it('drops the whole exchange without recording discarded projections when neither tier fits', () => {
+    const { e, native, base, hash, priced } = recordedReadPair('A'.repeat(24000));
+    const { request } = native.prepare({
+      ...base,
+      inputCeiling: 2100,
+      operationId: 'too-small',
+      turnId: 'turn-2',
+      priceProfile: priced,
+    });
+    const view = e.store.getRecord<RuntimeContextView>('runtime-context-view', 'too-small')!;
+    expect(view.inputTokens + view.outputReserve).toBeLessThanOrEqual(view.inputCeiling);
+    expect(view.retainedNativeTurns).toEqual([]);
+    expect(view.toolResultPruning).toBeUndefined();
+    expect(view.sources.some((s) => s.artifactHash === hash)).toBe(false);
+    expect(JSON.stringify(request.native!.body)).not.toContain('function_call');
+  });
+
+  it('attributes identical results to their own exchanges when only the older copy is shortened', () => {
+    const { e, native, base, hash } = recordedReadPair('A'.repeat(24000), ['older', 'newer']);
+    native.prepare({ ...base, inputCeiling: 34000, operationId: 'mixed', turnId: 'turn-3' });
+    const view = e.store.getRecord<RuntimeContextView>('runtime-context-view', 'mixed')!;
+    expect(view.toolResultPruning?.map((r) => r.sourceOperationId)).toEqual(['older']);
+    expect(
+      view.sources.filter((s) => s.artifactHash === hash).map((s) => [s.id, s.exposure]),
+    ).toEqual([
+      ['older-receipt-0', 'REFERENCE'],
+      ['newer-receipt-0', 'CONTENT'],
+    ]);
+  });
+
+  it('counts only complete retained tool results in the cut restore record', () => {
+    const { e, native, base } = recordedReadPair('A'.repeat(24000), ['old', 'new']);
+    const { sessionId } = native.prepare({
+      ...base,
+      inputCeiling: 8192,
+      operationId: 'cut',
+      turnId: 'turn-3',
+    });
+    const view = e.store.getRecord<RuntimeContextView>('runtime-context-view', 'cut')!;
+    expect(view.retainedNativeTurns.map((t) => t.operationId)).toEqual(['new']);
+    const [cut] = new CompactionAuthority(e.store, e.artifacts).records(sessionId!);
+    const outcome = JSON.parse(e.artifacts.read(cut!.summaryHash!).toString('utf8'));
+    expect(outcome.restore.originals).toBe(1);
+    expect(outcome.coverage.retainedSources).toEqual(['new-receipt-0', 'new-receipt-1']);
   });
 
   function run(
@@ -624,87 +972,107 @@ describe('native session compaction', () => {
     return { sessionId, windowAfterLastPrepare };
   }
 
-  it('retains an issued multi-file checkpoint across repeated pressure cuts and a store reopen', () => {
-    const e = nativeSetup();
-    const c = nativeContext(e);
-    const rootAuthority = { goal: 'Create draft.tex and refs.bib. Do not touch other files.' };
-    const deliveryProgress = {
-      exclusivePaths: true,
-      exactContentRequired: false,
-      targets: [
-        { path: 'draft.tex', state: 'confirmed' },
-        { path: 'refs.bib', state: 'unverified' },
-      ],
-    };
-    const frontier = {
-      summary: 'Draft saved',
-      nextSteps: ['write refs.bib'],
-      unresolved: ['compile'],
-    };
-    const prompt =
-      'Static instructions\nBEGIN_TASK_PACKET\n' +
-      canonicalJson({
-        rootAuthority,
-        deliveryProgress,
-        frontier,
-        messages: [{ id: 'read', text: 'Actual source content' }],
-      }) +
-      '\nEND_TASK_PACKET';
-    const contextArtifactHash = e.artifacts.put(
-      canonicalJson({ prompt, manifest: { sourceRefs: [{ id: 'read', artifactHash: c.source }] } }),
-    ).hash;
-    const { sessionId } = run(
-      new NativeSessionAuthority(e.store, e.artifacts),
-      e,
-      { ...c, prompt, contextArtifactHash },
-      12,
-    );
-    const cuts = new CompactionAuthority(e.store, e.artifacts)
-      .records(sessionId)
-      .filter((x) => x.applied);
-    expect(cuts.length).toBeGreaterThanOrEqual(3);
-    for (const cut of cuts) {
-      const summary = JSON.parse(e.artifacts.read(cut.summaryHash!).toString('utf8'));
-      expect(summary.restore.todo).toEqual(frontier);
-    }
-    const tracked = roots.find((x) => x.dir === e.dir)!;
-    e.artifacts.close();
-    e.store.close();
-    const reopened = openStore(e.dir);
-    tracked.store = reopened;
-    const artifacts = new ArtifactStore(e.dir);
-    try {
-      const restored = JSON.parse(artifacts.read(contextArtifactHash).toString('utf8')) as {
-        prompt: string;
+  it.each(['legacy', 'current'])(
+    'retains a %s multi-file checkpoint across repeated pressure cuts and a store reopen',
+    (format) => {
+      const e = nativeSetup();
+      const c = nativeContext(e);
+      const rootAuthority = { goal: 'Create draft.tex and refs.bib. Do not touch other files.' };
+      const deliveryProgress = {
+        exclusivePaths: true,
+        exactContentRequired: false,
+        targets: [
+          { path: 'draft.tex', state: 'confirmed' },
+          { path: 'refs.bib', state: 'unverified' },
+        ],
       };
-      const prepared = new NativeSessionAuthority(reopened, artifacts).prepare({
-        task: e.task,
-        scopeId: null,
-        scopeEpoch: 1,
-        turnId: 'resumed',
-        operationId: 'resumed',
-        prompt: restored.prompt,
-        contextArtifactHash,
-        binding,
-        maxOutputTokens: 100,
-        inputCeiling: 4000,
-      });
-      expect(prepared.sessionId).toBe(sessionId);
-      expect(nativeCurrentPacket(prepared.request.native!)?.packet).toMatchObject({
-        rootAuthority,
-        deliveryProgress,
-        frontier,
-      });
-      const state = reopened.getRecord<{ turns: unknown[]; activeStart: number }>(
-        'native-session',
-        sessionId,
-      )!;
-      expect(state.turns).toHaveLength(12);
-      expect(state.activeStart).toBeGreaterThanOrEqual(Math.max(...cuts.map((c) => c.to)));
-    } finally {
-      artifacts.close();
-    }
-  });
+      const frontier = {
+        summary: 'Draft saved',
+        nextSteps: ['write refs.bib'],
+        unresolved: ['compile'],
+      };
+      const workspace = { revisionHash: 'c'.repeat(64) };
+      const project = { snapshotId: 'frozen-source' };
+      const checkpoint =
+        format === 'current'
+          ? {
+              untrustedFrontierProposal: frontier,
+              workspaceAccess: workspace,
+              projectSnapshotAccess: project,
+            }
+          : { frontier, workspace, project };
+      const prompt =
+        'Static instructions\nBEGIN_TASK_PACKET\n' +
+        canonicalJson({
+          rootAuthority,
+          deliveryProgress,
+          ...checkpoint,
+          messages: [{ id: 'read', text: 'Actual source content' }],
+        }) +
+        '\nEND_TASK_PACKET';
+      const contextArtifactHash = e.artifacts.put(
+        canonicalJson({
+          prompt,
+          manifest: { sourceRefs: [{ id: 'read', artifactHash: c.source }] },
+        }),
+      ).hash;
+      const { sessionId } = run(
+        new NativeSessionAuthority(e.store, e.artifacts),
+        e,
+        { ...c, prompt, contextArtifactHash },
+        12,
+      );
+      const cuts = new CompactionAuthority(e.store, e.artifacts)
+        .records(sessionId)
+        .filter((x) => x.applied);
+      expect(cuts.length).toBeGreaterThanOrEqual(3);
+      for (const cut of cuts) {
+        const summary = JSON.parse(e.artifacts.read(cut.summaryHash!).toString('utf8'));
+        expect(summary.restore.todo).toEqual(frontier);
+        expect(summary.restore.workspace).toEqual({
+          revisionHash: workspace.revisionHash,
+          projectSnapshotId: project.snapshotId,
+        });
+      }
+      const tracked = roots.find((x) => x.dir === e.dir)!;
+      e.artifacts.close();
+      e.store.close();
+      const reopened = openStore(e.dir);
+      tracked.store = reopened;
+      const artifacts = new ArtifactStore(e.dir);
+      try {
+        const restored = JSON.parse(artifacts.read(contextArtifactHash).toString('utf8')) as {
+          prompt: string;
+        };
+        const prepared = new NativeSessionAuthority(reopened, artifacts).prepare({
+          task: e.task,
+          scopeId: null,
+          scopeEpoch: 1,
+          turnId: 'resumed',
+          operationId: 'resumed',
+          prompt: restored.prompt,
+          contextArtifactHash,
+          binding,
+          maxOutputTokens: 100,
+          inputCeiling: 4000,
+        });
+        expect(prepared.sessionId).toBe(sessionId);
+        expect(nativeCurrentPacket(prepared.request.native!)?.packet).toMatchObject({
+          rootAuthority,
+          deliveryProgress,
+          ...checkpoint,
+        });
+        const state = reopened.getRecord<{ turns: unknown[]; activeStart: number }>(
+          'native-session',
+          sessionId,
+        )!;
+        expect(state.turns).toHaveLength(12);
+        expect(state.activeStart).toBeGreaterThanOrEqual(Math.max(...cuts.map((c) => c.to)));
+      } finally {
+        artifacts.close();
+      }
+    },
+  );
 
   it('cuts the window, commits one lock and keeps the rules and the todo', () => {
     const e = nativeSetup();

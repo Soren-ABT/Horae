@@ -44,6 +44,7 @@ import {
   recentUserTurns,
   runHasAdmittedTurn,
   orderedTaskTools,
+  priorSuccessfulEdits,
   orderedTaskEvidence,
   recentHumanReviews,
 } from './task-read-ledger.js';
@@ -103,6 +104,7 @@ import { RuntimeControlCommandSchema } from '../../contracts/src/runtime.js';
 import { TaskMemoryAuthority } from './context-runtime.js';
 import { ObjectAuthority } from './object-state.js';
 import { NativeSessionAuthority } from './native-session.js';
+import { currentQuestion } from './user-question.js';
 import { CandidateAuthority } from './candidate-state.js';
 import { SelectCandidateSchema } from '../../contracts/src/candidates.js';
 import { EvidenceViewAuthority } from './evidence-view-state.js';
@@ -174,7 +176,6 @@ import {
   ArtifactExportInputSchema,
   GetUserQuestionInputSchema,
   type ArtifactExportRecord,
-  type Question,
   type UserQuestionView,
 } from '../../contracts/src/user-task.js';
 import { HostExecRunner, cancelHostExec, hostExecOutput } from './host-exec-runner.js';
@@ -230,7 +231,7 @@ import { SetPermissionInputSchema, type PermissionStateView } from '../../contra
 import { ContextManagementAuthority, type ContextPreparation } from './context-management.js';
 import { ContextJobRequestSchema } from '../../contracts/src/context-management.js';
 import type { RecallSource } from '../../contracts/src/context-recall.js';
-import { readContextRange } from './context-candidates.js';
+import { readSourceRange } from './context-range.js';
 import { z } from 'zod';
 import { rootReasoningConsumer } from './reasoning-start.js';
 import { ReasoningAuthority } from './reasoning-state.js';
@@ -279,6 +280,7 @@ import {
 import {
   addWorkspaceRoot,
   loadWorkspaceRevision,
+  loadWorkspaceSnapshot,
   getWorkspaceChanges,
   syncWorkspaceFromDisk,
   readWorkspaceFile,
@@ -893,8 +895,8 @@ export class Engine {
       tools: (id) => this.toolRequests(id),
       disclosable: (task, request) => this.toolResultDisclosable(task, request),
       required: (task, request) => this.toolResultRequired(task, request),
-      readRange: (block, offset, maxBytes) =>
-        readContextRange(this.artifacts, block, offset, maxBytes),
+      readRange: (hash, offset, maxBytes) =>
+        readSourceRange(this.artifacts, hash, offset, maxBytes),
     });
   }
   private userTurnsAuthority(): UserTurnAuthority {
@@ -931,7 +933,14 @@ export class Engine {
         new ContextManagementAuthority(this.store, this.artifacts).prepare(...args),
       knowledgeBindings: (id) => this.knowledge().authorizedBindings(id),
       nativePrepare: (input) =>
-        new NativeSessionAuthority(this.store, this.artifacts).prepare(input),
+        new NativeSessionAuthority(this.store, this.artifacts).prepare({
+          ...input,
+          chatCompletions:
+            input.task.mode === 'coding' &&
+            input.binding.provider === 'openai' &&
+            input.binding.adapterProfile === 'native-client-tools-v1' &&
+            this.modelConnection(input.binding).backend?.kind === 'openai-chat',
+        }),
       prepare: (input) => this.modelPrepare(input),
     });
   }
@@ -1490,8 +1499,8 @@ export class Engine {
   queryProjectFileNames(raw: unknown): ProjectFileNamesPage {
     return new ProjectFileQueryAuthority(this.store, this.artifacts).query(raw);
   }
-  private toolRequests(taskId: string): UserToolRequest[] {
-    return orderedTaskTools(this.store, taskId);
+  private toolRequests(taskId: string, selection?: 'pending'): UserToolRequest[] {
+    return orderedTaskTools(this.store, taskId, selection);
   }
   private scopedKnowledgePending(taskId: string): UserToolRequest[] {
     const rows = this.store.db
@@ -2699,20 +2708,7 @@ export class Engine {
 
   userQuestionGet(raw: unknown): UserQuestionView | null {
     const input = GetUserQuestionInputSchema.parse(raw);
-    const task = this.task(input.taskId);
-    if (task.stopReason !== 'NEEDS_INPUT') return null;
-    const record = this.store.getRecord<{
-      questionId: string;
-      question: Question;
-      createdAt: string;
-    }>('user-question', task.id);
-    if (!record) return null;
-    return {
-      taskId: task.id,
-      questionId: record.questionId,
-      question: record.question,
-      createdAt: record.createdAt,
-    };
+    return currentQuestion(this.store, this.task(input.taskId));
   }
 
   userCreateSchedule(raw: unknown): Schedule {
@@ -3384,7 +3380,9 @@ export class Engine {
       userState: (id) => this.userState(id),
       userRun: (id, taskId) => this.userRun(id, taskId),
       userTurns: (id) => this.userTurns(id),
-      toolRequests: (id) => this.toolRequests(id),
+      toolRequests: (id, selection) => this.toolRequests(id, selection),
+      priorSuccessfulEdits: (request, targets) =>
+        priorSuccessfulEdits(this.store, request, targets),
       scopedKnowledgePending: (id) => this.scopedKnowledgePending(id),
       operations: (id) => this.operations(id),
       op: (taskId, id) => this.op(taskId, id),
@@ -3404,7 +3402,7 @@ export class Engine {
         ),
       projectGrant: (id) => this.projectGrant(id),
       workspace: (id) => this.workspace(id),
-      workspaceRevision: (hash) => this.workspaceRevision(hash),
+      workspaceSnapshot: (hash) => loadWorkspaceSnapshot(dirname(this.artifacts.directory), hash),
       workspaceAccount: (id, used, reserved) => this.workspaceAccount(id, used, reserved),
       projectSummary: (id) => this.projectSummary(id),
       projectManifest: (summary) => this.projectManifest(summary),
@@ -3447,10 +3445,10 @@ export class Engine {
     });
   }
   private toolSettlements(): UserToolSettlement {
-    const proofs = new SnapshotToolProofs(this.artifacts, dirname(this.artifacts.directory), {
+    const proofs = new SnapshotToolProofs(this.artifacts, {
       summary: (id) => this.projectSummary(id),
       manifest: (summary) => this.projectManifest(summary),
-      revision: (hash) => this.workspaceRevision(hash),
+      snapshot: (hash) => loadWorkspaceSnapshot(dirname(this.artifacts.directory), hash),
     });
     return new UserToolSettlement(
       this.store,
@@ -3983,7 +3981,7 @@ export class Engine {
     const { page, messagePage, hasMore, totalMessages } = publicMessagePage(this.store, input);
     const messages = presentUserMessages(readArtifacts, view.task, page, attachmentAssociations, {
       ...source,
-      historicalToolMessage: (message) => history.message(message),
+      historicalToolMessage: (message) => history.presentation(message),
       result: publicMessageResults(this.store, input.taskId, page),
       operation: (taskId, operationId) => this.op(taskId, operationId),
       fail: (code, message) => this.fail(code, message),

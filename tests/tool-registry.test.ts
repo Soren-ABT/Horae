@@ -93,6 +93,25 @@ describe('tool registry', () => {
     expect(invalid.kind === 'invalid' ? invalid.reason : '').toContain('path');
   });
 
+  it('reports both colliding edit indices without echoing untrusted filenames', () => {
+    const edit = {
+      op: 'append',
+      path: 'Src/Private.ts',
+      expectedHash: 'a'.repeat(64),
+      content: 'x',
+    };
+    const args = {
+      expectedRevisionHash: 'b'.repeat(64),
+      edits: [{ ...edit, path: 'other.ts' }, edit, { ...edit, path: 'src/private.TS' }],
+    };
+    const result = resolveNativeCall('workspace_edit', args, ['workspace.edit']);
+    expect(result).toMatchObject({
+      kind: 'invalid',
+      reason: expect.stringMatching(/edits\.2\.path.*edits\[1\]/),
+    });
+    expect(JSON.stringify(result)).not.toMatch(/private/i);
+    expect(resolveNativeCall('workspace_edit', args, []).kind).toBe('not-advertised');
+  });
   it('advertises versioned append on both routes and rejects missing hashes', () => {
     const name = 'workspace.edit';
     const advertised = [name];

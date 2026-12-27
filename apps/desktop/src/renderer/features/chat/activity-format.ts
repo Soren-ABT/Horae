@@ -170,7 +170,19 @@ export function activityStatusLabel(status: ActivityStatus, pendingState?: Displ
 }
 
 export function activityReason(entry: Pick<ActivityEntry, 'tool' | 'reason'>) {
+  if (entry.tool === 'workspace.read') {
+    if (entry.reason === 'READ_ALREADY_VISIBLE') return t('当前上下文已有完整内容，已跳过重复读取');
+    if (entry.reason === 'READ_LOOP_STALLED') return t('再次请求相同内容，已停止自动推进');
+  }
   if (entry.tool === 'workspace.edit' && entry.reason) {
+    if (entry.reason === 'EDIT_LOOP_STALLED') return t('再次提交相同编辑，已停止自动推进');
+    if (entry.reason === 'FILE_CREATE_CONFLICT') return t('要求新建文件，已保留原文件');
+    if (entry.reason === 'FILE_READ_REQUIRED') return t('等待核对源文件，未写入');
+    if (entry.reason === 'FILE_EXACT_CONTENT_MISMATCH') return t('内容与指定原文不符，未写入');
+    if (entry.reason === 'FILE_OUTSIDE_REQUESTED_TARGETS') return t('编辑超出本次指定范围，未写入');
+    if (entry.reason === 'WORKSPACE_EDIT_ALREADY_APPLIED') return t('已核对成功回执，跳过重复编辑');
+    if (entry.reason === 'WORKSPACE_EDIT_PARTIALLY_APPLIED')
+      return t('部分编辑已完成，本次未写入，请核对剩余修改');
     if (entry.reason === 'HISTORICAL_TOOL_RESULT') return t('该编辑未应用到工作区');
     if (entry.reason.includes('CONFLICT') || entry.reason === 'WORKSPACE_SOURCE_CHANGED')
       return t('版本或文件已变化，此批编辑未应用');
@@ -271,6 +283,7 @@ function fileVerb(status: ActivityFile['status'], scope: ActivityEntry['writeSco
 }
 
 export interface ActivityRow {
+  prevented?: true;
   /** One recorded call. File edits instead emit one separate row per path. */
   receipt?: ActivityEntry;
   delegateRequestId?: string;
@@ -301,13 +314,23 @@ export interface ActivityRow {
  */
 export function rowsOf(entry: TranscriptActivity): ActivityRow[] {
   const pendingState = activityDisplayState(entry);
-  const verb = verbOf(entry.kind, entry.status, entry.tool, pendingState);
+  const prevented =
+    entry.status === 'FAILED' &&
+    entry.tool === 'workspace.edit' &&
+    [
+      'FILE_EXACT_CONTENT_MISMATCH',
+      'FILE_READ_REQUIRED',
+      'FILE_OUTSIDE_REQUESTED_TARGETS',
+      'FILE_CREATE_CONFLICT',
+    ].includes(entry.reason ?? '');
+  const verb = prevented ? t('未写入') : verbOf(entry.kind, entry.status, entry.tool, pendingState);
   if (entry.files.length === 0) {
     const named = entry.target !== null;
     return [
       {
         key: entry.id,
         receipt: entry,
+        ...(prevented && { prevented: true as const }),
         ...(entry.tool === 'agent.delegate' ? { delegateRequestId: entry.id } : {}),
         ...(entry.tool === 'workspace.run' ? { commandEntry: entry } : {}),
         ...((entry.tool === 'project.read' || entry.tool === 'workspace.read') &&
@@ -331,6 +354,7 @@ export function rowsOf(entry: TranscriptActivity): ActivityRow[] {
   }
   return entry.files.map((file) => ({
     key: entry.id + ':' + file.path,
+    ...(prevented && { prevented: true as const }),
     kind: entry.kind,
     icon: activityIcon({
       tool: entry.tool,

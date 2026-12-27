@@ -2,7 +2,11 @@ import { instructionScopePaths } from './project-instructions.js';
 import { loadProjectSkillCatalog } from './project-skills.js';
 import { taskAgentMd } from './agent-md-context.js';
 import { observedSignals, receiptObservation } from './agent-md-signals.js';
+import { checkIdentity } from './coding-verification.js';
+import type { ExecutionJob } from '../../contracts/src/user-execution.js';
 import { skillSurface } from './skill-discovery.js';
+import { repeatedReadPeriod } from './read-cycle.js';
+import type { UserTurnRecord } from '../../contracts/src/user-task.js';
 import type { ArtifactStore, Store } from '../../storage/src/index.js';
 import type { RootTurnContextHost, RootTurnContextData } from './root-turn-context.js';
 
@@ -26,17 +30,15 @@ export function rootTurnGuidance(
     projectSummary,
     toolResults,
   } = data;
-  const requests = host.tools(task.id);
-  const latestScopedTool = requests
-    .filter(
-      (request) =>
-        request.inputVersion === task.inputVersion &&
-        request.contractVersion === task.contractVersion &&
-        request.authorizationVersion === task.authorizationVersion &&
-        host.disclosable(task, request) &&
-        /^(project|workspace)\./.test(request.call.name),
-    )
-    .at(-1);
+  const requests = data.ledger.tools();
+  const latestScopedTool = requests.findLast(
+    (request) =>
+      request.inputVersion === task.inputVersion &&
+      request.contractVersion === task.contractVersion &&
+      request.authorizationVersion === task.authorizationVersion &&
+      /^(project|workspace)\./.test(request.call.name) &&
+      host.disclosable(task, request),
+  );
   const instructionSnapshot =
     workspace?.state === 'ACTIVE' &&
     workspaceRevision &&
@@ -65,38 +67,45 @@ export function rootTurnGuidance(
         })
       : undefined;
   const scopePaths = instructionScopePaths(latestScopedTool?.call);
-  const latestUser = host
-    .messages(task.id)
-    .filter((m) => m.role === 'user')
-    .at(-1);
+  const latestUser = data.ledger.messages().findLast((m) => m.role === 'user');
   const research =
     !reasoning && capabilities.research ? host.research().get({ taskId: task.id }) : undefined;
   const question = latestUser
     ? artifacts.read(latestUser.artifactHash).toString('utf8')
     : data.root.goal;
-  const keys = new Map(requests.map((r) => [r.id, r.argsHash]));
+  // Only resolve job metadata for observations the compiler can actually use.
+  const visible =
+    reasoning || autoResponse
+      ? []
+      : toolResults.filter(
+          (r) =>
+            r.inputVersion === task.inputVersion &&
+            r.contractVersion === task.contractVersion &&
+            r.authorizationVersion === task.authorizationVersion &&
+            (!r.workspaceId || r.workspaceId === workspace?.id),
+        );
+  const byId = visible.length ? new Map(requests.map((r) => [r.id, r])) : undefined;
   const signals =
     reasoning || autoResponse
       ? []
       : observedSignals({
-          observations: toolResults
-            .filter(
-              (r) =>
-                r.inputVersion === task.inputVersion &&
-                r.contractVersion === task.contractVersion &&
-                r.authorizationVersion === task.authorizationVersion &&
-                (!r.workspaceId || r.workspaceId === workspace?.id),
-            )
-            .map((r) => ({
+          observations: visible.map((r) => {
+            const request = byId?.get(r.requestId);
+            const job =
+              request?.call.name === 'workspace.run' && request.executionJobId
+                ? store.getRecord<ExecutionJob>('execution-job', request.executionJobId)
+                : undefined;
+            return {
               ...receiptObservation(
                 r.name,
                 r.status,
                 r.name === 'workspace.run' ? JSON.parse(r.content) : null,
-                keys.get(r.requestId),
+                request && checkIdentity(request, job),
               ),
               revision: r.revisionHash,
               nextRevision: r.resultRevisionHash,
-            })),
+            };
+          }),
           tools: capabilities.allowedTools,
           revision: workspace?.state === 'ACTIVE' ? workspace.revisionHash : undefined,
           resumed: !!data.run.previousRunId && data.run.stepsAllocated === 0,
@@ -126,5 +135,9 @@ export function rootTurnGuidance(
         scopePaths,
       })
     : [];
-  return { agentMd, skills, skillCatalog, projectInstructions, research };
+  const readPeriod =
+    !reasoning && !autoResponse && !data.ongoing
+      ? repeatedReadPeriod(data, requests, (id) => store.getRecord<UserTurnRecord>('user-turn', id))
+      : undefined;
+  return { agentMd, skills, skillCatalog, projectInstructions, research, readPeriod };
 }

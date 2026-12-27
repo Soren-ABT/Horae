@@ -30,6 +30,8 @@ import type {
 } from '../packages/contracts/src/user-execution.js';
 import type { UserApprovalView } from '../packages/contracts/src/approval.js';
 import { readSessionBundle } from '../packages/kernel/src/session-bundle.js';
+import { executionEvidence } from '../packages/kernel/src/coding-verification.js';
+import type { UserToolRequest } from '../packages/contracts/src/user-task.js';
 const roots: string[] = [],
   clients: KernelClient[] = [];
 afterEach(async () => {
@@ -527,7 +529,10 @@ describe('durable execution actor authority', () => {
     const page = await log(env, jobId);
     expect(page.body.revisionHash).toBe(head);
     expect(page.body.payload.sourceWorkspaceRevisionHash).toBe(sourceRevision);
-    const context = await env.client.request<{ content: string }>('artifact.read', page.contextHash);
+    const context = await env.client.request<{ content: string }>(
+      'artifact.read',
+      page.contextHash,
+    );
     expect(context.content).toContain('verify-change');
     expect(context.content).not.toContain('check-scope');
   });
@@ -764,6 +769,41 @@ describe('durable execution actor authority', () => {
     expect((await state(env)).executionGrant).toBeNull();
     expect((await jobs(env)).totalJobs).toBe(0);
   });
+  it.each([0, 2])(
+    'checks actual settled receipt bindings for synthetic exit %i',
+    async (exitCode) => {
+      const env = await executionSetup(),
+        { jobId } = await prepared(env),
+        start = await claim(env, jobId);
+      await observe(env, start, observation(start, 'EXITED', exitCode));
+      await collectCleanup(env, jobId, Buffer.from('Tests passed.'), Buffer.alloc(0), exitCode);
+      const store = openStore(env.dataDir),
+        artifacts = new ArtifactStore(env.dataDir, { readOnly: true });
+      try {
+        const lookup = (id: string) => store.getRecord<ExecutionJob>('execution-job', id);
+        const row = store.getRecord<UserToolRequest>(
+          'user-tool-request',
+          lookup(jobId)!.toolRequestId,
+        )!;
+        expect(executionEvidence(row, [row], lookup, artifacts)).toEqual({
+          status: exitCode === 0 ? 'EXIT_ZERO' : 'FAILED',
+          requests: [row.id],
+        });
+      } finally {
+        artifacts.close();
+        store.close();
+      }
+      const answer = await modelTurn(env);
+      await modelResult(env, answer, undefined, true, { message: 'All tests passed.' });
+      const view = await state(env);
+      const text = view.messages.at(-1)!.excerpt;
+      expect(text).toContain(
+        exitCode === 0 ? 'Recorded commands exited with code 0' : 'A command failed',
+      );
+      expect(text).not.toContain('tests passed');
+      expect(view.run?.reason).toBe('DELIVERED');
+    },
+  );
   it('releases PREPARE and START separately and records exit zero only as an execution fact', async () => {
     const env = await executionSetup(),
       { tool, jobId } = await prepared(env),

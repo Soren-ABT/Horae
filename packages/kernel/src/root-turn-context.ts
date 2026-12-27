@@ -1,4 +1,6 @@
-import { isDeliveryReminder, turnDeliveryProgress } from './file-delivery.js';
+import {offerReadCopy} from './read-request.js';
+import { turnDeliveryProgress } from './file-delivery.js';
+import { turnRequestedRead } from './read-proof.js';
 import { previousToolRecovery } from './tool-recovery.js';
 import { supportsBrowserAnnotation } from '../../contracts/src/browser-workspace.js';
 import { selectGlobalMemory } from './global-memory.js';
@@ -47,15 +49,17 @@ import type { ResearchAuthority } from './research-state.js';
 import type { ExecutionAuthority } from './execution-state.js';
 import type { loadProjectInstructions } from './project-instructions.js';
 import { rootTurnGuidance } from './root-turn-guidance.js';
+import { rootTurnLedger } from './root-turn-ledger.js';
 import { GoalContextSchema } from '../../contracts/src/session-goal.js';
 import { readGoal } from './session-goal-accounting.js';
 import { videoForPrompt } from './video-input.js';
 import type { stageHistory, recallStagePages } from './stage-recall.js';
-import { toolSchemaHash } from './tool-registry.js';
+import { userToolContextSchema } from './context-tool-schema.js';
+import { toolSchemaHash, toolSurfaceDigest } from './tool-registry.js';
 import { learningPolicy } from '../../contracts/src/runtime-learning.js';
 import { isObjectTool } from '../../contracts/src/objects.js';
 import { EXECUTION_ENVIRONMENT, EXECUTION_LIMITS } from '../../contracts/src/execution.js';
-import { readContextRange } from './context-candidates.js';
+import type { readSourceRange } from './context-range.js';
 import type { RecallSource } from '../../contracts/src/context-recall.js';
 export interface RootTurnSeed {
   ongoing?: { workUnitId: string; question: string };
@@ -116,10 +120,10 @@ export interface RootTurnContextHost {
   disclosable(task: Task, request: UserToolRequest): boolean;
   required(task: Task, request: UserToolRequest): boolean;
   readRange(
-    block: Parameters<typeof readContextRange>[1],
+    hash: string,
     offsetBytes: number,
     maxBytes: number,
-  ): ReturnType<typeof readContextRange>;
+  ): ReturnType<typeof readSourceRange>;
 }
 function fail(code: string, message: string): never {
   throw new HoraeError(code, message);
@@ -169,13 +173,14 @@ export class RootTurnContexts {
   annotation(
     task: Task,
     binding: import('../../contracts/src/collaboration.js').CollaborationSlot['modelBinding'],
+    ledger = rootTurnLedger(this.host, task),
   ) {
     const snapshot = this.store.getRecord<
       import('../../contracts/src/model-resources.js').TaskResourceSnapshot
     >('task-resources', task.id);
     if (!supportsBrowserAnnotation(snapshot, binding)) return null;
-    const msg = this.host
-      .messages(task.id)
+    const msg = ledger
+      .messages()
       .findLast((m) => m.role === 'user' && m.inputVersion === task.inputVersion);
     if (!msg) return null;
     const id = attachmentAssociationId(task.id, { kind: 'MESSAGE', messageId: msg.id });
@@ -202,19 +207,18 @@ export class RootTurnContexts {
     if (image) this.artifacts.put(Buffer.from(image.data, 'base64'));
     return image;
   }
-  video(task: Task, root: UserTaskRoot) {
-    const message = this.host
-      .messages(task.id)
+  video(task: Task, root: UserTaskRoot, ledger = rootTurnLedger(this.host, task)) {
+    const message = ledger
+      .messages()
       .findLast((item) => item.role === 'user' && item.inputVersion === task.inputVersion);
     const hash = message?.artifactHash ?? createHash('sha256').update(root.goal).digest('hex');
     return videoForPrompt(this.store, task, hash);
   }
 
-  private toolResults(seed: RootTurnSeed) {
+  private toolResults(seed: RootTurnSeed, requests: UserToolRequest[], indexed: boolean) {
     const { task, state, reasoning } = seed;
     const memory = reasoning ?? state;
-    const toolResults = this.host
-      .tools(task.id)
+    const toolResults = requests
       .filter(
         (request) => (!reasoning?.singlePass && reasoning?.origin !== 'AUTO') || !request.knowledge,
       )
@@ -226,7 +230,7 @@ export class RootTurnContexts {
       .map((request) => {
         const content = this.artifacts.read(request.resultArtifactHash!).toString('utf8');
         if (
-          this.host.runtimeBinding(task.id) &&
+          indexed &&
           request.authorizationVersion === task.authorizationVersion &&
           !isObjectTool(request.call.name)
         )
@@ -289,7 +293,9 @@ export class RootTurnContexts {
       : null;
     const workspace = this.host.workspace(task.id),
       workspaceRevision = workspace ? this.host.workspaceRevision(workspace.revisionHash) : null;
-    const toolResults = this.toolResults(seed);
+    const ledger = rootTurnLedger(this.host, task);
+    const binding = this.host.runtimeBinding(task.id);
+    const toolResults = this.toolResults(seed, ledger.tools(), !!binding);
     const operationId = modelTurnOperationId(task, turnKey);
     return {
       ...seed,
@@ -302,6 +308,8 @@ export class RootTurnContexts {
       knowledgeSummary,
       workspace,
       workspaceRevision,
+      ledger,
+      binding,
       toolResults,
       operationId,
     };
@@ -318,18 +326,16 @@ export class RootTurnContexts {
       !reasoning && !autoResponse ? this.host.reasonings().dialogueOffer(task) : null;
     const taskPlan = !reasoning && !autoResponse ? this.host.taskPlan(task) : undefined;
     const goal = !reasoning && !autoResponse ? readGoal(this.store, task.id) : null;
-    const stages = this.host.stages(task);
-    const { agentMd, skills, skillCatalog, projectInstructions, research } = rootTurnGuidance(
-      data,
-      this.host,
-      this.store,
-      this.artifacts,
-      !!dialogueRequest && !data.ongoing,
-    );
-    const compiler =
-      this.host.runtimeBinding(task.id)?.architecture === 'SINGLE'
-        ? new SingleContextCompiler()
-        : null;
+    const stages = data.ledger.stages();
+    const { agentMd, skills, skillCatalog, projectInstructions, research, readPeriod } =
+      rootTurnGuidance(
+        data,
+        this.host,
+        this.store,
+        this.artifacts,
+        !!dialogueRequest && !data.ongoing,
+      );
+    const compiler = data.binding?.architecture === 'SINGLE' ? new SingleContextCompiler() : null;
     const personalMemory =
       !reasoning && !data.run.scheduledDeadline
         ? selectGlobalMemory(this.store, task.id, task.mode)
@@ -337,6 +343,7 @@ export class RootTurnContexts {
     const source: UserContextSource = {
       ...this.runtime(data),
       ...budget,
+      ...(readPeriod && { readPeriod }),
       ...(data.ongoing ? { ongoingDiscussion: data.ongoing.question } : {}),
       ...(personalMemory ? { personalMemory } : {}),
       ...this.toolAccess(data),
@@ -384,6 +391,12 @@ export class RootTurnContexts {
         ? { cluster: this.host.clusterContext(task.id) }
         : {}),
     };
+    if(toolSurface&&offerReadCopy(source.requestedRead,source.deliveryProgress,toolSurface.advertisedTools)){
+      const names=toolSurface.advertisedTools;
+      const surfaceHash=toolSurfaceDigest(toolSurface.mode,userToolContextSchema(names,true),names);
+      data.capabilities.surfaceHash=surfaceHash;
+      source.toolSurface={...toolSurface,surfaceHash};
+    }
     return compiler
       ? compiler.compile(source, agentMd)
       : new UltraContextCompiler().commander(source, agentMd);
@@ -392,7 +405,7 @@ export class RootTurnContexts {
   private runtime(data: RootTurnContextData) {
     const { task, root, state, reasoning, capabilities } = data;
     return {
-      ...(!reasoning && this.host.runtimeBinding(task.id)
+      ...(!reasoning && data.binding
         ? {
             historySelector: this.host.policy(task.id).manifest.context.selector,
             ...(this.host.workPlanEnabled(task.id)
@@ -410,8 +423,8 @@ export class RootTurnContexts {
                     null,
                     { query: state.frontier?.nextSteps[0] || root.goal, purpose: 'METHOD' },
                     capabilities.allowedTools,
-                    this.host
-                      .messages(task.id)
+                    data.ledger
+                      .messages()
                       .filter((m) => m.role === 'user')
                       .slice(-1)
                       .flatMap(
@@ -462,7 +475,7 @@ export class RootTurnContexts {
       ...(!reasoning && capabilities.allowedTools.includes('agent.delegate')
         ? { delegation: { authorizationVersion: task.authorizationVersion } }
         : {}),
-      ...(!reasoning && this.host.runtimeBinding(task.id)
+      ...(!reasoning && data.binding
         ? {
             objects: {
               authorizationVersion: task.authorizationVersion,
@@ -651,11 +664,9 @@ export class RootTurnContexts {
   ) {
     const { task, root, state, reasoning } = data;
     const memory = reasoning ?? state;
-    const messages = this.host
-      .messages(task.id)
+    const messages = data.ledger
+      .messages()
       .filter((m) => !m.reasoningWorkUnitId || m.reasoningWorkUnitId === reasoning?.workUnitId);
-    const lastMessage = messages.at(-1);
-    const deliveryProgress = turnDeliveryProgress(data, messages, this.artifacts, this.host);
     const toolRecovery =
       !reasoning && previousToolRecovery(this.store, this.artifacts, task, messages.at(-1));
     // Bound the size of each fresh edit independently of the input window.
@@ -678,14 +689,13 @@ export class RootTurnContexts {
           smallerEdits++;
       }
     }
+    const requestedRead = turnRequestedRead(data, messages, this.artifacts, (r) =>
+      this.host.disclosable(task, r),
+    );
     return {
-      ...(deliveryProgress && { deliveryProgress }),
+      ...(requestedRead && { requestedRead }),
+      ...turnDeliveryProgress(this.store, data, messages, this.artifacts, requestedRead),
       ...(toolRecovery && { toolRecovery }),
-      ...(!reasoning &&
-        lastMessage &&
-        lastMessage.inputVersion === task.inputVersion &&
-        lastMessage.contractVersion === task.contractVersion &&
-        isDeliveryReminder(lastMessage) && { checkDelivery: true }),
       ...(outputTokens &&
         !reasoning &&
         !data.autoResponse && { deliveryGuide: { outputTokens, smallerEdits } }),
@@ -733,45 +743,41 @@ export class RootTurnContexts {
         task,
         memory.recallSources ?? [],
         reasoning?.workUnitId,
+        data.ledger,
       ),
       ...(memory.recallToolRequestIds ? { recallToolRequestIds: memory.recallToolRequestIds } : {}),
       ...(memory.history ? { history: memory.history } : {}),
     };
   }
 
-  sourceRecallPages(task: Task, requests: RecallSource[], reasoningWorkUnitId?: string) {
+  sourceRecallPages(
+    task: Task,
+    requests: RecallSource[],
+    reasoningWorkUnitId?: string,
+    ledger = rootTurnLedger(this.host, task),
+  ) {
     return requests.map((r) => {
       const hash =
         r.kind === 'message'
-          ? this.host
-              .messages(task.id)
+          ? ledger
+              .messages()
               .find(
                 (m) =>
                   m.id === r.id &&
                   (!m.reasoningWorkUnitId || m.reasoningWorkUnitId === reasoningWorkUnitId),
               )?.artifactHash
           : r.kind === 'tool'
-            ? this.host.tools(task.id).find((t) => t.id === r.id && this.host.disclosable(task, t))
+            ? ledger.tools().find((t) => t.id === r.id && this.host.disclosable(task, t))
                 ?.resultArtifactHash
-            : this.host
-                .stages(task)
-                .find((s) => s.id === r.id && s.recallEligibility === 'AUTHORIZED')?.artifactHash;
+            : ledger.stages().find((s) => s.id === r.id && s.recallEligibility === 'AUTHORIZED')
+                ?.artifactHash;
       if (!hash || hash !== r.expectedArtifactHash)
         fail('CONTEXT_REFERENCE_INVALID', 'Paged recall is outside the current public sources');
-      const block = {
-        blockId: r.id,
-        kind: r.kind,
-        label: r.id,
-        artifactHash: hash,
-        required: true,
-        offsetBytes: 0,
-        lengthBytes: this.artifacts.read(hash).length,
-      };
       return {
         id: r.id,
         kind: r.kind,
         artifactHash: hash,
-        ...this.host.readRange(block, r.offsetBytes, r.maxBytes),
+        ...this.host.readRange(hash, r.offsetBytes, r.maxBytes),
       };
     });
   }

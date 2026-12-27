@@ -1,3 +1,4 @@
+import { toolNamesFromEnvelope } from './tool-registry.js';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { canonicalJson, HoraeError, type Task } from '../../contracts/src/index.js';
@@ -72,17 +73,7 @@ export function executionRoleFacts(
         }
       }
     } else if (Array.isArray(packet.allowedTools)) names = packet.allowedTools;
-    else {
-      const collect = (v: unknown): string[] => {
-        if (!v || typeof v !== 'object') return [];
-        const node = v as Record<string, any>;
-        return [
-          ...(typeof node.properties?.name?.const === 'string' ? [node.properties.name.const] : []),
-          ...Object.values(node).flatMap(collect),
-        ];
-      };
-      names = collect(packet.availableToolCallSchema);
-    }
+    else names = toolNamesFromEnvelope(packet.availableToolCallSchema);
   } catch {
     /* A legacy receipt with unknown tool conditions cannot calibrate routing. */
   }

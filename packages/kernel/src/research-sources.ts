@@ -21,6 +21,8 @@ import {
   ProjectSnapshotSummarySchema,
   ProjectToolCallSchema,
   ProjectToolResultSchema,
+  matchesProjectReadScan,
+  matchesReadCursor,
 } from '../../contracts/src/project.js';
 import {
   KnowledgeGenerationSchema,
@@ -865,7 +867,7 @@ export class ResearchSourceResolver implements ResearchCheckResolver {
         result.payload.path !== path ||
         result.payload.offsetBytes !== call.arguments.offsetBytes ||
         result.payload.bytesRead > call.arguments.maxBytes ||
-        result.scannedBytes !== size + (file.extraScannedBytes ?? 0)
+        !matchesProjectReadScan(size, call.arguments, result.scannedBytes)
       )
         fail('The project result does not describe this successful bounded read.');
       const payload = result.payload;
@@ -879,10 +881,7 @@ export class ResearchSourceResolver implements ResearchCheckResolver {
           lengthBytes: payload.bytesRead,
         }) ||
         Buffer.byteLength(payload.text) !== payload.bytesRead ||
-        payload.offsetBytes + payload.bytesRead > size ||
-        result.truncated !== payload.offsetBytes + payload.bytesRead < size ||
-        result.nextOffsetBytes !==
-          (result.truncated ? payload.offsetBytes + payload.bytesRead : null) ||
+        !matchesReadCursor(size, payload, result) ||
         result.nextCursor !== null
       )
         fail('The project result source range or bytes are inconsistent.');
@@ -954,10 +953,7 @@ export class ResearchSourceResolver implements ResearchCheckResolver {
           ...pdf,
         }) ||
         Buffer.byteLength(payload.content) !== payload.bytesRead ||
-        payload.offsetBytes + payload.bytesRead > size ||
-        result.truncated !== payload.offsetBytes + payload.bytesRead < size ||
-        result.nextOffsetBytes !==
-          (result.truncated ? payload.offsetBytes + payload.bytesRead : null) ||
+        !matchesReadCursor(size, payload, result) ||
         result.nextCursor !== null
       )
         fail('The knowledge result source range or bytes are inconsistent.');

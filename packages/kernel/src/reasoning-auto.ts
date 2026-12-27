@@ -20,6 +20,7 @@ import {
 import { estimateReservation } from '../../providers/src/billing.js';
 import type { Store, ArtifactStore } from '../../storage/src/index.js';
 import { reasoningOperations } from '../../storage/src/reasoning-turns.js';
+import { refusedBatchKey, type RecordedCompletion } from './native-call-plan.js';
 import { userTurnForYield, yieldUnreleasedUserTurn } from './user-turn-yield.js';
 import type { ReasoningHost } from './reasoning-state.js';
 import {
@@ -341,13 +342,24 @@ export class ReasoningAutoAuthority {
       )
     )
       return;
-    const proposals = pair.map((t) =>
-      WorkProposalSchema.parse(
+    const hashes = pair.map((t) => {
+      const proposal = WorkProposalSchema.parse(
         JSON.parse(this.artifacts.read(t.responseArtifactHash!).toString('utf8')),
-      ),
-    );
-    const norm = rootProposalHash(proposals[0]!);
-    if (norm !== rootProposalHash(proposals[1]!)) return;
+      );
+      const native =
+        t.capabilityManifestHash &&
+        this.store.getRecord<{ nativeCompletionHash?: string }>('model-result', t.operationId)
+          ?.nativeCompletionHash;
+      const batch = native
+        ? refusedBatchKey(
+            JSON.parse(this.artifacts.read(native).toString('utf8')) as RecordedCompletion,
+            t.operationId,
+          )
+        : undefined;
+      return rootProposalHash(proposal, batch);
+    });
+    const norm = hashes[0]!;
+    if (norm !== hashes[1]) return;
     const evidence = pair[0]!.evidenceFingerprint ?? 'MISSING';
     const evidenceKey = digest({
       taskId: task.id,

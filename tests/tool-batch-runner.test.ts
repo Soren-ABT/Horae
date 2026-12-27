@@ -1,5 +1,9 @@
 import { createHash } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import * as workspace from '../packages/workspaces/src/index.js';
+import * as project from '../packages/kernel/src/project-read-protocol.js';
+import { addBranchProject, branchFixture, proposal } from './helpers/backend-branches.js';
+import { WorkspaceToolResultSchema } from '../packages/contracts/src/workspace.js';
 import { canonicalJson } from '../packages/contracts/src/index.js';
 import { UserToolReceiptSchema } from '../packages/contracts/src/user-task.js';
 import type {
@@ -68,6 +72,9 @@ function fixture(index: number): { issued: UserToolNextResult; work: ReleasedToo
     batchIndex: index,
     sourceTurnId: 'turn',
     sourceOperationId: 'operation',
+    inputVersion: 1,
+    contractVersion: 1,
+    authorizationVersion: 1,
     snapshotId: 'snapshot',
     manifestHash: hash('manifest'),
     state: 'DISPATCHED',
@@ -121,6 +128,96 @@ function fixture(index: number): { issued: UserToolNextResult; work: ReleasedToo
 }
 
 describe('released tool batch adapter', () => {
+  it('keeps separate SQLite reservations and proofs for duplicate pages in a real project batch', async () => {
+    const env = branchFixture();
+    const calls = vi.spyOn(project, 'executeProjectRead');
+    try {
+      addBranchProject(env);
+      env.start();
+      const read = (offsetBytes: number) => ({
+        name: 'project.read' as const,
+        arguments: { path: 'facts.txt', offsetBytes, maxBytes: 8 },
+      });
+      env.settle(env.issue(), {
+        ...proposal('tool'),
+        tool: read(0),
+        toolBatch: [read(8), read(0), read(8)],
+      });
+      const issued = Array.from({ length: 4 }, () => env.release());
+      expect(issued.every((r) => r.released)).toBe(true);
+      const port = {
+        putArtifact: async (value: string) => env.artifacts.put(value),
+        view: async (id: string) => env.engine.view(id),
+        request: async (kind: string, data: unknown) => {
+          expect(kind).toBe('user.toolResult');
+          return env.engine.userToolResult(data);
+        },
+      } as unknown as KernelClient;
+      await runReleasedToolBatch(port, env.directory, issued);
+      expect(calls).toHaveBeenCalledTimes(2);
+      const { toolRequests, toolBudget } = env.current();
+      expect(toolRequests.map((r) => r.state)).toEqual(Array(4).fill('SUCCEEDED'));
+      expect(new Set(toolRequests.map((r) => r.receiptArtifactHash)).size).toBe(4);
+      expect(new Set(toolRequests.map((r) => r.resultArtifactHash)).size).toBe(2);
+      expect(toolBudget).toMatchObject({
+        callsAllocated: 4,
+        resultBytesReserved: 0,
+        scannedBytesReserved: 0,
+      });
+      expect(toolBudget.scannedBytesUsed).toBeGreaterThan(0);
+      expect(env.issue().execution!.request.prompt).toContain('source-t');
+    } finally {
+      calls.mockRestore();
+      env.close();
+    }
+  });
+
+  it('performs one physical read per frozen page while settling each request and attempt', async () => {
+    const fake = fakeClient();
+    const issued = [0, 1, 2, 3].map((i) => fixture(i).issued);
+    const result = WorkspaceToolResultSchema.parse(fixture(0).work.result);
+    const execute = vi.spyOn(workspace, 'executeWorkspaceTool').mockReturnValue(result);
+    try {
+      await runReleasedToolBatch(fake.client, 'data', issued);
+      expect(execute).toHaveBeenCalledTimes(1);
+      expect(fake.settled).toEqual(issued.map((i) => i.request!.id));
+      expect(new Set(fake.receipts.map((r) => r.resultHash)).size).toBe(1);
+      const receipts = [...fake.artifacts.values()]
+        .map((t) => JSON.parse(t))
+        .filter((r) => r.executorVersion);
+      expect(receipts.map((r) => r.attemptId)).toEqual(issued.map((i) => i.request!.attemptId));
+      await runReleasedToolBatch(fake.client, 'data', issued.slice(0, 2));
+      expect(execute).toHaveBeenCalledTimes(2);
+    } finally {
+      execute.mockRestore();
+    }
+  });
+
+  it('never reuses a failed read or crosses a version or authorization boundary', async () => {
+    const fake = fakeClient();
+    const issued = [0, 1, 2, 3].map((i) => fixture(i).issued);
+    issued[2]!.request!.authorizationVersion++;
+    const rev = hash('other');
+    (issued[3]!.descriptor as ProjectToolDescriptor).workspace!.revisionHash = rev;
+    issued[3]!.request!.revisionHash = rev;
+    const result = WorkspaceToolResultSchema.parse(fixture(0).work.result);
+    const execute = vi
+      .spyOn(workspace, 'executeWorkspaceTool')
+      .mockImplementationOnce(() => {
+        throw new Error('fault before valid data');
+      })
+      .mockImplementation((_, revisionHash) => ({ ...result, revisionHash }));
+    try {
+      await runReleasedToolBatch(fake.client, 'data', issued);
+      expect(execute).toHaveBeenCalledTimes(4);
+      expect(
+        fake.receipts.map((r) => JSON.parse(fake.artifacts.get(r.resultHash)!).status),
+      ).toEqual(['ERROR', 'OK', 'OK', 'OK']);
+    } finally {
+      execute.mockRestore();
+    }
+  });
+
   it('runs the lane and settles it in recorded order, not completion order', async () => {
     const fake = fakeClient();
     const completed: number[] = [];

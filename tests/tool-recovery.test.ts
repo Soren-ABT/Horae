@@ -131,6 +131,23 @@ function fixture(protocol = false) {
 }
 
 describe('a failed text tool can ask for a fresh proposal', () => {
+  it('asks for a new call after a mismatched edit delimiter, without using either argument', () => {
+    const { ctx, plan, resume, prior } = fixture(true);
+    const damaged =
+      '{"version":1,"kind":"tool","message":"Writing.","tool":{"name":"workspace.edit","arguments":{"edits":[{"path":"a.txt","content":"one"},{"path":"b.txt","content":"two"]}},{"nextSteps":[],"unresolved":[]}';
+    ctx.responseText = damaged;
+    expect(plan()).toBe('protocol');
+    expect(resume()).toBe('protocol');
+    for (const text of [
+      'Example\n' + damaged,
+      damaged.replace('"tool"', '"candidate"'),
+      JSON.stringify({ note: damaged }),
+    ]) {
+      expect(failedTextTool(ctx.facts, text)).toBeUndefined();
+    }
+    prior.runId = ctx.run.id;
+    expect(plan()).toBeUndefined();
+  });
   it('recognizes a complete empty tool shell but never guesses a call from near misses', () => {
     const { plan, resume, ctx, prior } = fixture(true);
     const shell = JSON.stringify(emptyTool);

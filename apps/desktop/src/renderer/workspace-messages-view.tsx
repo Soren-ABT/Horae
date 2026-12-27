@@ -1,3 +1,4 @@
+import { ReportRequestBeforeAnswer } from './features/chat/report-request-before-answer.js';
 import { SummaryReaderHost } from './features/chat/summary-reader-host.js';
 import { t } from './i18n.js';
 import { stopReasons } from './workspace-presentation.js';
@@ -16,7 +17,8 @@ import {
 import { CoordinationStatus } from './coordination-status.js';
 import { ActivityInline } from './features/chat/activity-inline.js';
 import { activityNote } from './features/chat/activity-format.js';
-import { TranscriptChanges, useTranscriptChanges } from './features/chat/change-inline.js';
+import { transcriptChangeRows, useTranscriptChanges } from './features/chat/change-inline.js';
+import { replyEditAnchor } from './features/chat/change-evidence.js';
 import { ChatContent } from './features/chat/chat-ui.js';
 import { ReplyRunActivity } from './features/chat/reply-run-activity.js';
 import { ReasoningRequestActivity } from './features/chat/reasoning-request-activity.js';
@@ -102,7 +104,12 @@ export function TranscriptMessage(props: TranscriptMessageProps) {
         </button>
       )}
       {group && <ActivityInline group={group} task={props.task} />}
-      <StoredMessageContent message={entry} />
+      <StoredMessageContent
+        message={entry}
+        {...(item?.fileDelivery?.phase === 'ACCESS' && {
+          formatText: () => t('文件尚未确认保存。请先核对项目编辑权限。'),
+        })}
+      />
       {item && <MessageActions {...props} item={item} />}
       {item && (
         <AttachmentHistory
@@ -147,52 +154,6 @@ type TranscriptMessagesProps = {
   isPending: UserWorkspaceController['isPending'];
   revokeAttachment: UserWorkspaceController['revokeAttachment'];
 };
-function ReportRequestBeforeAnswer({
-  item,
-  previousQuestion,
-  openReport,
-}: {
-  item: MessageActionsProps['item'];
-  previousQuestion: string | undefined;
-  openReport: (origin: ReportAnswerOrigin) => void;
-}) {
-  const request = item.reportRequest;
-  if (!request) return null;
-  const question = request.question.trim() !== previousQuestion?.trim() ? request.question : null;
-  return (
-    <button
-      type="button"
-      className="reasoning-status-line"
-      data-report-request={request.workUnitId}
-      onClick={() =>
-        openReport({
-          reportWorkUnitId: request.workUnitId,
-          reportArtifactHash: request.reportArtifactHash,
-          source: {
-            kind: 'MESSAGE',
-            taskId: item.taskId,
-            messageId: item.id,
-            sequence: item.sequence,
-            artifactHash: item.artifactHash,
-          },
-        })
-      }
-    >
-      <span className="transcript-report-link">
-        <Icon name="reasoning" size={14} />
-        {t('深入推理 · 查看报告')}
-        <Icon name="chevron" size={12} />
-      </span>
-      {question && <span className="transcript-report-question">{question}</span>}
-      {request.numericUnconfirmed && (
-        <span className="transcript-report-reason" role="status">
-          {t('答复与推理报告的数值是否一致，尚未确认。')}
-        </span>
-      )}
-    </button>
-  );
-}
-
 function hiddenRequest(entry: MessageActionsProps['item']) {
   return (
     entry.role === 'user' &&
@@ -248,6 +209,7 @@ export function TranscriptMessages(props: TranscriptMessagesProps) {
   const changes = useTranscriptChanges(props.task, entries, props.messageActivities);
   const bursts = activityBursts(entries, props.messageActivities, usePaperTurnIds(), changes);
   const failures = repeatedFailures(entries, props.searchJump?.source);
+  const receipts = new Map<string, (label: string) => ReactNode>();
   const rows = keyedTranscriptEntries(entries).map(({ entry, key }, index) => {
     if ('id' in entry) {
       if (bursts.inside.has(entry.id)) return null;
@@ -311,6 +273,35 @@ export function TranscriptMessages(props: TranscriptMessagesProps) {
             />
           </Fragment>
         );
+      const parts = bursts.runs.get(entry.id);
+      const next = entries[index + 1];
+      const receiptId =
+        parts?.length === 1 &&
+        !parts[0]!.summary &&
+        !parts[0]!.note &&
+        !entry.truncated &&
+        !entry.reasoningSummary &&
+        !bursts.narration.has(entry.id) &&
+        !locatedTranscriptMessage(entry, props.searchJump?.source) &&
+        replyEditAnchor(
+          entry,
+          next && 'id' in next ? next : undefined,
+          parts[0]!.group,
+          changes,
+          props.task.toolRequests,
+        );
+      if (receiptId) {
+        receipts.set(receiptId, (label) => (
+          <ActivityBurst
+            parts={parts}
+            task={props.task}
+            hash={entry.artifactHash}
+            proposalHash={proposalForMessage(entry, props.page)}
+            caption={label}
+          />
+        ));
+        return null;
+      }
       if (entry.kind === 'tool' || entry.kind === 'recall' || entry.kind === 'cluster')
         return <TranscriptTool key={key} entry={entry} bursts={bursts} props={props} />;
       if (entry.internal) return null;
@@ -344,13 +335,7 @@ export function TranscriptMessages(props: TranscriptMessagesProps) {
       </Fragment>
     );
   });
-  const changeRows = new Map<string, ReactNode[]>();
-  for (const [key, sets] of changes ?? []) {
-    changeRows.set(
-      key,
-      sets.map((set) => <TranscriptChanges key={'change-' + set.rowId} {...props} set={set} />),
-    );
-  }
+  const changeRows = transcriptChangeRows(props, changes, receipts);
   const history = presentReadSequences(entries, rows, bursts, changeRows);
   return <TranscriptStream {...props} history={history} onReturnToReport={returnToReport} />;
 }

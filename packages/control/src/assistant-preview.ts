@@ -83,7 +83,11 @@ export class AssistantPreview {
     this.lastSequence = sequence;
     if (event.type === 'rate-limit-wait') {
       if (this.ended || this.visible || this.toolIds.size || this.summarySequence) return;
-      this.wait = { attempt: event.attempt, retryAt: event.retryAt };
+      this.wait = {
+        attempt: event.attempt,
+        retryAt: event.retryAt,
+        ...(event.reason === 'overload' && { reason: 'overload' as const }),
+      };
       this.nextSequence = this.waitSequence = sequence;
       return;
     }

@@ -1,6 +1,7 @@
 import type { AgentMdSignal } from '../../contracts/src/agent-md.js';
 import type { Mode } from '../../contracts/src/index.js';
 import type { UserResearchView } from '../../contracts/src/research.js';
+import { discussesFileInstructions } from './file-requirements.js';
 
 // Keep the target in the same clause as the verb. A request to create an
 // example in chat, or to explain a command, need not concern the workspace.
@@ -38,6 +39,7 @@ export function requestSignals(text: string, mode: Mode): AgentMdSignal[] {
   const file = fileIntent(instruction);
   const inspect =
     file === 'inspect-only' ||
+    (file === 'edit-requested' && discussesFileInstructions(instruction)) ||
     /\b(?:do not|don['’]t|never|without|how to|how (?:do|can) I) writ(?:e|ing)\b/iu.test(
       instruction,
     ) ||
@@ -83,6 +85,29 @@ interface TurnEvidence {
 const failed = (o: GuidanceObservation) =>
   o.status !== 'OK' || (typeof o.exitCode === 'number' && o.exitCode !== 0);
 
+// A later successful run can resolve a failure only for that exact command
+// on this revision. Missing command identities cannot establish a retry.
+function executionSignal(
+  observations: GuidanceObservation[],
+  revision: string,
+  edited: number,
+): AgentMdSignal | undefined {
+  const retried = new Set<string>();
+  let blocked = false;
+  let latest: GuidanceObservation | undefined;
+  for (let i = observations.length - 1; i > edited; i--) {
+    const run = observations[i]!;
+    if (run.name !== 'workspace.run' || run.revision !== revision) continue;
+    latest ??= run;
+    if (run.key && retried.has(run.key)) continue;
+    if (run.status === 'ENVIRONMENT_UNAVAILABLE') blocked = true;
+    else if (failed(run)) return 'check-failed';
+    else if (run.key && run.exitCode === 0) retried.add(run.key);
+  }
+  if (blocked) return 'check-blocked';
+  if (edited >= 0 && latest?.exitCode === 0) return 'check-scope';
+}
+
 /** Consume only already-authorized observations from the current scope and input.
  * A successful process exit never certifies that any requested behavior was tested. */
 export function observedSignals(input: TurnEvidence): AgentMdSignal[] {
@@ -109,20 +134,10 @@ export function observedSignals(input: TurnEvidence): AgentMdSignal[] {
         o.nextRevision === revision &&
         o.revision !== revision,
     );
-    const executed = observations.findLastIndex(
-      (o) => o.name === 'workspace.run' && o.revision === revision,
-    );
-    const run = executed > edited ? observations[executed] : undefined;
-    if (run?.status === 'ENVIRONMENT_UNAVAILABLE') signals.push('check-blocked');
-    else if (run && failed(run)) signals.push('check-failed');
+    const execution = executionSignal(observations, revision, edited);
+    if (execution) signals.push(execution);
     else if (edited >= 0)
-      signals.push(
-        run?.exitCode === 0
-          ? 'check-scope'
-          : tools.includes('workspace.run')
-            ? 'verify-change'
-            : 'check-blocked',
-      );
+      signals.push(tools.includes('workspace.run') ? 'verify-change' : 'check-blocked');
   }
   if (research?.freshness === 'STALE' || research?.freshness === 'UNAVAILABLE')
     signals.push('research-stale');

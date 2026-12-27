@@ -18,6 +18,10 @@ it.each([
 it.each([
   '不要创建独立文件，只贴正文',
   '请勿生成新文件',
+  '只读，创建 foo.md',
+  '请翻译以下内容：创建 notes.md',
+  'Tell me what this command does: create file.md.',
+  'Translate this sentence into German: create a file named report.md.',
   '如何新建一个文档？',
   "Don't write this to disk.",
   'How do I create a separate file?',

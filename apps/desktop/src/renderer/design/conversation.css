@@ -261,6 +261,110 @@
   flex: 1;
   min-width: 0;
 }
+/* A file check is a receipt, kept in the flow of the conversation. */
+.chat-column .delivery-notice {
+  margin: 0 8px var(--space-6);
+}
+.delivery-notice {
+  min-inline-size: 0;
+  font: var(--chat-detail-size)/1.55 var(--font-sans);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.delivery-notice summary {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  inline-size: fit-content;
+  max-inline-size: 100%;
+  min-block-size: 32px;
+  list-style: none;
+  padding: var(--space-1) var(--space-2);
+  margin-inline-start: calc(-1 * var(--space-2));
+  border-radius: var(--radius-md);
+  corner-shape: var(--curve-control);
+  cursor: pointer;
+}
+.delivery-notice summary::-webkit-details-marker {
+  display: none;
+}
+.delivery-notice summary:is(:hover, :focus-visible) {
+  background: var(--surface-soft);
+  color: var(--text);
+}
+.delivery-notice summary bdi {
+  color: var(--text);
+  font-weight: 500;
+  min-inline-size: 0;
+  max-inline-size: 52%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.delivery-notice summary svg {
+  flex: none;
+}
+.delivery-notice summary svg:first-child {
+  color: var(--warning);
+}
+.delivery-notice summary svg:last-child {
+  transition: transform 140ms var(--ease-out);
+}
+.delivery-notice details[open] summary svg:last-child {
+  transform: rotate(90deg);
+}
+.delivery-notice-details {
+  margin: var(--space-1) 0 var(--space-2) 7px;
+  padding-inline-start: var(--space-4);
+  border-inline-start: 1px solid var(--line-strong);
+  font-size: var(--text-sm);
+}
+.delivery-notice-details :is(ul, p) {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.delivery-notice-details li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+  flex-wrap: wrap;
+  padding-block: var(--space-1);
+}
+.delivery-notice-details bdi {
+  color: var(--text);
+  white-space: pre-wrap;
+}
+.delivery-notice-details li svg {
+  color: var(--positive);
+  vertical-align: middle;
+  margin-inline-end: var(--space-1);
+}
+.chat-column .change-inline-receipt .flow-burst.tool-activity.flow-single {
+  margin: 0;
+  padding: 0;
+}
+.chat-column .change-inline-receipt .flow-burst.tool-activity.flow-single > summary.flow-head {
+  width: fit-content;
+  min-block-size: 26px;
+  padding: 0 var(--space-2);
+  margin-inline-start: var(--space-5);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+.delivery-notice-details p {
+  margin-block-start: var(--space-1);
+}
+.delivery-notice .chat-content {
+  color: var(--text);
+  margin-block-start: var(--space-2);
+}
+@media (prefers-reduced-motion: reduce) {
+  .delivery-notice summary svg:last-child {
+    transition: none;
+  }
+}
 .transcript-failure :is(.failure-count, .failure-hint) {
   color: var(--text-secondary);
   font: var(--text-sm)/1.55 var(--font-sans);

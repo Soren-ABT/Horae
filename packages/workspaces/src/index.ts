@@ -18,6 +18,7 @@ import {
   ProjectManifestSchema,
   ProjectSnapshotSummarySchema,
   ProjectToolCallSchema,
+  projectEntry,
   projectToolBounds,
   type ProjectManifest,
   type ProjectSnapshotSummary,
@@ -46,15 +47,17 @@ import {
 import { ArtifactStore } from '../../storage/src/index.js';
 import { assertWorkspaceAncestor, namespace, diff, text } from './manifest.js';
 import { editedContent, replacementConflictMessage } from './edit-content.js';
-import { checkEditBase, editDiagnostics } from './edit-preflight.js';
+import { checkEditBase, copySource, editDiagnostics } from './edit-preflight.js';
 export { editedContent } from './edit-content.js';
 export { checkEditBase } from './edit-preflight.js';
+export { diff as workspaceManifestChanges } from './manifest.js';
 
 function rawRevision(artifacts: ArtifactStore, hash: string): WorkspaceRevision {
   return WorkspaceRevisionSchema.parse(JSON.parse(artifacts.read(hash).toString('utf8')));
 }
-/** Validates identity, content manifest and one exact parent transition; never follows source paths. */
-export function loadWorkspaceRevision(dataDir: string, hash: string): WorkspaceRevision {
+/** One synchronous operation can use both objects after the same checks.
+ * Never cache these values across dispatch, execution or settlement. */
+export function loadWorkspaceSnapshot(dataDir: string, hash: string) {
   const artifacts = new ArtifactStore(dataDir, { readOnly: true }),
     revision = rawRevision(artifacts, hash);
   const manifest = loadProjectManifest(dataDir, revision.project);
@@ -79,7 +82,10 @@ export function loadWorkspaceRevision(dataDir: string, hash: string): WorkspaceR
     )
       throw new Error('WORKSPACE_TRANSITION_MISMATCH');
   }
-  return revision;
+  return { revision, manifest };
+}
+export function loadWorkspaceRevision(dataDir: string, hash: string): WorkspaceRevision {
+  return loadWorkspaceSnapshot(dataDir, hash).revision;
 }
 /** Creates a deterministic immutable branch root. Registration and authoritative head CAS belong to the actor. */
 export function createWorkspaceRevision(
@@ -119,8 +125,10 @@ export function workspaceToolBounds(
   revisionHash: string,
   call: WorkspaceToolCall,
 ) {
-  const revision = loadWorkspaceRevision(dataDir, revisionHash),
-    manifest = loadProjectManifest(dataDir, revision.project);
+  return workspaceManifestBounds(loadWorkspaceSnapshot(dataDir, revisionHash).manifest, call);
+}
+/** For a manifest already validated against the dispatched revision. */
+export function workspaceManifestBounds(manifest: ProjectManifest, call: WorkspaceToolCall) {
   if (call.name !== 'workspace.edit') {
     const projectCall = ProjectToolCallSchema.parse({
       ...call,
@@ -128,11 +136,15 @@ export function workspaceToolBounds(
     });
     return { ...projectToolBounds(manifest, projectCall), maxWrittenBytes: 0 };
   }
-  const touched = new Set(call.arguments.edits.map((edit) => edit.path));
+  // A copy reads its pinned source. Its destination must be absent.
+  const touched = new Set(
+    call.arguments.edits.map((edit) => (edit.op === 'copy' ? edit.sourcePath : edit.path)),
+  );
   return {
-    maxScannedBytes: manifest.entries
-      .filter((entry) => touched.has(entry.path))
-      .reduce((sum, entry) => sum + entry.size, 0),
+    maxScannedBytes: [...touched].reduce(
+      (sum, path) => sum + (projectEntry(manifest, path)?.size ?? 0),
+      0,
+    ),
     maxResultBytes: PROJECT_LIMITS.resultBytes,
     maxWrittenBytes: WORKSPACE_LIMITS.writtenBytes,
   };
@@ -258,7 +270,7 @@ function planWorkspaceDisk(
         rel = relative(canonicalTargetRoot, realTarget);
       if (rel.startsWith('..') || isAbsolute(rel)) throw new Error('WORKSPACE_PATH_ESCAPE');
     }
-    if (edit.op === 'create') {
+    if (edit.op === 'create' || edit.op === 'copy') {
       if (stat) throw new Error('WORKSPACE_DISK_CONFLICT');
     } else {
       if (!stat || !stat.isFile()) throw new Error('WORKSPACE_DISK_CONFLICT');
@@ -362,7 +374,7 @@ export function executeWorkspaceTool(
   revisionHash: string,
   rawCall: unknown,
 ): WorkspaceToolResult {
-  const revision = loadWorkspaceRevision(dataDir, revisionHash);
+  const { revision, manifest } = loadWorkspaceSnapshot(dataDir, revisionHash);
   const parsed = WorkspaceToolCallSchema.safeParse(rawCall);
   if (!parsed.success)
     return failure(revision, revisionHash, 'INVALID_REQUEST', 'INVALID_WORKSPACE_CALL');
@@ -375,7 +387,6 @@ export function executeWorkspaceTool(
     return failure(revision, revisionHash, 'CONFLICT', 'WORKSPACE_REVISION_CONFLICT');
   if (revision.sequence >= WORKSPACE_LIMITS.revisions)
     return failure(revision, revisionHash, 'LIMIT_EXCEEDED', 'WORKSPACE_REVISION_LIMIT');
-  const manifest = loadProjectManifest(dataDir, revision.project);
   const invalid = checkEditBase(manifest, call.arguments.edits);
   if (invalid)
     return failure(revision, revisionHash, invalid.status, invalid.code, 0, invalid.message);
@@ -394,13 +405,19 @@ export function executeWorkspaceTool(
         oldContent = content;
         scannedBytes += content.length;
       }
-      const candidate = editedContent(edit, oldContent);
+      const source = copySource(artifacts,manifest,edit);
+      scannedBytes += source?.length ?? 0;
+      const candidate = editedContent(edit, oldContent, source);
       if (!candidate.matched)
         return failure(
           revision,
           revisionHash,
           'CONFLICT',
-          edit.op === 'patch' ? 'WORKSPACE_PATCH_CONFLICT' : 'WORKSPACE_REPLACE_NOT_UNIQUE',
+          edit.op === 'patch'
+            ? 'WORKSPACE_PATCH_CONFLICT'
+            : candidate.splitCRLF
+              ? 'WORKSPACE_REPLACE_SPLITS_CRLF'
+              : 'WORKSPACE_REPLACE_NOT_UNIQUE',
           scannedBytes,
           replacementConflictMessage(index + 1, candidate),
         );
@@ -572,7 +589,7 @@ export function addWorkspaceRoot(
   revisionHash: string,
   rootPath: string,
 ): { revisionHash: string; revision: WorkspaceRevision } {
-  const revision = loadWorkspaceRevision(dataDir, revisionHash);
+  const { revision, manifest: currentManifest } = loadWorkspaceSnapshot(dataDir, revisionHash);
   if (!revision.sourceRoot) throw new Error('WORKSPACE_NOT_DIRECT');
   if (revision.sequence >= WORKSPACE_LIMITS.revisions) throw new Error('WORKSPACE_REVISION_LIMIT');
   if (!isAbsolute(rootPath)) throw new Error('WORKSPACE_INVALID_ROOT');
@@ -590,7 +607,6 @@ export function addWorkspaceRoot(
   if (roots.some((root) => canonical(root.path) === canonicalRoot))
     throw new Error('WORKSPACE_ROOT_EXISTS');
   if (roots.length >= 8) throw new Error('WORKSPACE_ROOT_LIMIT');
-  const currentManifest = loadProjectManifest(dataDir, revision.project);
   let nextAlias = 1;
   while (
     roots.some((root) => root.alias === `root-${nextAlias}`) ||
@@ -648,7 +664,7 @@ export function syncWorkspaceFromDisk(
   dataDir: string,
   revisionHash: string,
 ): { revisionHash: string; revision: WorkspaceRevision } | null {
-  const revision = loadWorkspaceRevision(dataDir, revisionHash);
+  const { revision, manifest: currentManifest } = loadWorkspaceSnapshot(dataDir, revisionHash);
   if (!revision.sourceRoot) return null;
   let rootInfo;
   try {
@@ -658,8 +674,7 @@ export function syncWorkspaceFromDisk(
   }
   if (!rootInfo.isDirectory()) return null;
   if (revision.sequence >= WORKSPACE_LIMITS.revisions) return null;
-  const currentManifest = loadProjectManifest(dataDir, revision.project),
-    artifacts = new ArtifactStore(dataDir),
+  const artifacts = new ArtifactStore(dataDir),
     scan: RootScan = { entries: [], contents: new Map(), totalBytes: 0 };
   try {
     try {
@@ -708,19 +723,17 @@ export function materializeWorkspaceRevision(
   fromHash: string,
   toHash: string,
 ): void {
-  const from = loadWorkspaceRevision(dataDir, fromHash),
-    to = loadWorkspaceRevision(dataDir, toHash);
+  const { revision: from, manifest: fromManifest } = loadWorkspaceSnapshot(dataDir, fromHash),
+    { revision: to, manifest: toManifest } = loadWorkspaceSnapshot(dataDir, toHash);
   if (!to.sourceRoot) return;
   if (from.workspaceId !== to.workspaceId || to.parentRevisionHash !== fromHash)
     throw new Error('WORKSPACE_MATERIALIZE_MISMATCH');
-  const fromManifest = loadProjectManifest(dataDir, from.project),
-    toManifest = loadProjectManifest(dataDir, to.project),
-    changes = diff(fromManifest, toManifest);
+  const changes = diff(fromManifest, toManifest);
   if (!changes.length) return;
   const artifacts = new ArtifactStore(dataDir, { readOnly: true }),
     pending = new Map<string, Buffer>(),
     edits = changes.map((change) => {
-      const entry = toManifest.entries.find((item) => item.path === change.path);
+      const entry = projectEntry(toManifest, change.path);
       if (!entry)
         return { path: change.path, op: 'delete' as const, expectedHash: change.beforeHash };
       pending.set(change.path, artifacts.read(entry.artifactHash));
@@ -742,11 +755,10 @@ export function getWorkspaceChanges(
 ): WorkspaceChangesPage {
   if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw new Error('INVALID_DIFF_LIMIT');
   const base = ProjectSnapshotSummarySchema.parse(baseInput),
-    revision = loadWorkspaceRevision(dataDir, revisionHash);
+    { revision, manifest: headManifest } = loadWorkspaceSnapshot(dataDir, revisionHash);
   if (base.id !== revision.baseSnapshotId || base.manifestHash !== revision.baseManifestHash)
     throw new Error('WORKSPACE_BASE_MISMATCH');
-  const baseManifest = loadProjectManifest(dataDir, base),
-    headManifest = loadProjectManifest(dataDir, revision.project);
+  const baseManifest = loadProjectManifest(dataDir, base);
   const all = diff(baseManifest, headManifest);
   if (afterPath !== undefined && !all.some((change) => change.path === afterPath))
     throw new Error('INVALID_DIFF_CURSOR');
@@ -778,15 +790,13 @@ export function revertWorkspaceRevision(
   headHash: string,
   targetHash: string,
 ): { revisionHash: string; revision: WorkspaceRevision } {
-  const head = loadWorkspaceRevision(dataDir, headHash),
-    target = loadWorkspaceRevision(dataDir, targetHash),
+  const { revision: head, manifest: currentManifest } = loadWorkspaceSnapshot(dataDir, headHash),
+    { revision: target, manifest: restoredManifest } = loadWorkspaceSnapshot(dataDir, targetHash),
     history = new ArtifactStore(dataDir, { readOnly: true });
   if (head.workspaceId !== target.workspaceId) throw new Error('WORKSPACE_REVERT_MISMATCH');
   assertWorkspaceAncestor(head, target, targetHash, (hash) => rawRevision(history, hash));
   if (head.sequence + 1 > WORKSPACE_LIMITS.revisions) throw new Error('WORKSPACE_REVISION_LIMIT');
-  const currentManifest = loadProjectManifest(dataDir, head.project),
-    restoredManifest = loadProjectManifest(dataDir, target.project),
-    changes = diff(currentManifest, restoredManifest);
+  const changes = diff(currentManifest, restoredManifest);
   if (changes.length === 0) throw new Error('WORKSPACE_REVERT_NO_CHANGE');
   const next = WorkspaceRevisionSchema.parse({
     ...head,
@@ -835,7 +845,7 @@ export function readWorkspaceFile(
     });
   }
   const manifest = loadProjectManifest(dataDir, summary),
-    entry = manifest.entries.find((entry) => entry.path === input.path);
+    entry = projectEntry(manifest, input.path);
   const base = {
     workspaceId: revision.workspaceId,
     revisionHash,

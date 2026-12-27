@@ -16,7 +16,8 @@ export interface NativeCompletion {
   provider: ProviderKind;
   items: unknown[];
   calls: NativeToolCall[];
-  toolBatchMode?: 'isolated-reads-v1' | 'isolated-reads-v2';
+  toolBatchMode?:
+    'isolated-reads-v1' | 'isolated-reads-v2' | 'atomic-replacements-v1' | 'atomic-disjoint-v1' | 'atomic-disjoint-v2';
 }
 
 /** Only call after collectModelEvidence established a complete, valid native terminal. */

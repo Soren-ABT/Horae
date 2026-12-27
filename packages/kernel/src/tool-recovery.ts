@@ -95,7 +95,7 @@ function failedTool(
     )
       mode = 'write';
   } else if (
-    facts.nativeToolAbsent &&
+    (facts.nativeToolAbsent || (facts.nativeToolDiscarded && !facts.nativeCompletionHash)) &&
     facts.toolProtocolError &&
     facts.hasErrors &&
     facts.terminal &&

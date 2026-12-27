@@ -96,6 +96,46 @@ afterEach(() => {
 });
 
 describe('immutable workspace revisions', () => {
+  it('reads one manifest per validated revision inside a single operation and rechecks the next operation', () => {
+    const f = setup();
+    const path = 'src/main.ts';
+    const first = f.edit([
+      { op: 'append', path, expectedHash: f.fileHash(path), content: '// next' },
+    ]).payload;
+    if (first.kind !== 'edit') throw Error('EXPECTED_EDIT');
+    const child = first.nextRevisionHash;
+    const { project } = loadWorkspaceRevision(f.data, child);
+    const call = WorkspaceToolCallSchema.parse({
+      name: 'workspace.edit',
+      arguments: {
+        expectedRevisionHash: child,
+        edits: [
+          { op: 'append', path, expectedHash: first.changes[0]!.afterHash, content: '\n// last' },
+        ],
+      },
+    });
+    const read = ArtifactStore.prototype.read;
+    const reader = vi.spyOn(ArtifactStore.prototype, 'read');
+    const count = (hash: string) => reader.mock.calls.filter(([id]) => id === hash).length;
+    for (const action of [
+      () => workspaceToolBounds(f.data, child, call),
+      () => executeWorkspaceTool(f.data, child, call),
+    ]) {
+      reader.mockClear();
+      action();
+      expect(count(child)).toBe(1);
+      expect(count(f.revisionHash)).toBe(1);
+      expect(count(f.base.manifestHash)).toBe(1);
+      expect(count(project.manifestHash)).toBe(1);
+    }
+    reader.mockImplementation(function (this: ArtifactStore, key, limit) {
+      if (key === f.base.manifestHash) throw new Error('DAMAGED_PARENT');
+      return read.call(this, key, limit);
+    });
+    expect(() => workspaceToolBounds(f.data, child, call)).toThrow('DAMAGED_PARENT');
+    expect(() => executeWorkspaceTool(f.data, child, call)).toThrow('DAMAGED_PARENT');
+  });
+
   it('chains chunks from immutable receipts, preserving old bytes and rejecting stale retries', () => {
     const f = setup(),
       path = 'draft.tex',

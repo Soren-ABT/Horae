@@ -28,9 +28,9 @@ import { complementaryReasoningSlot } from './reasoning-pool.js';
 
 export const digest = (value: unknown) =>
   createHash('sha256').update(canonicalJson(value)).digest('hex');
-export function rootProposalHash(proposal: WorkProposal) {
+export function rootProposalHash(proposal: WorkProposal, refusedBatch?: string) {
   const { reasoningDisposition: _ignored, ...work } = proposal;
-  return digest(work);
+  return digest(refusedBatch ? { work, refusedBatch } : work);
 }
 const reject = (reason: string) => ({ started: false as const, reason });
 

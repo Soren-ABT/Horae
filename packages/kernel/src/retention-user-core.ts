@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { GlobalMemoryProfileSchema, GlobalMemoryScopeSchema } from '../../contracts/src/global-memory.js';
+import { FileDeliveryStatusSchema } from '../../contracts/src/file-delivery.js';
+import {
+  GlobalMemoryProfileSchema,
+  GlobalMemoryScopeSchema,
+} from '../../contracts/src/global-memory.js';
 import { IdentifierSchema } from '../../contracts/src/index.js';
 import { ReasoningRequestRejectionSchema } from '../../contracts/src/reasoning-assist.js';
 import {
@@ -85,16 +89,19 @@ function rule(
   return { fields: USER_RECORD_FIELDS[kind]!, references, ...(inspect ? { inspect } : {}) };
 }
 const rules: Record<string, UserRecordRule> = {
-  'global-memory-profile': rule('global-memory-profile', [], v => {
+  'global-memory-profile': rule('global-memory-profile', [], (v) => {
     GlobalMemoryProfileSchema.parse(v);
     return retentionResult();
   }),
-  'global-memory-scope': rule('global-memory-scope', [], v => {
+  'global-memory-scope': rule('global-memory-scope', [], (v) => {
     GlobalMemoryScopeSchema.parse(v);
     return retentionResult();
   }),
-  'agentmd-profile': rule('agentmd-profile', [['builtin.hash','opaque'],['personal.hash','opaque']]),
-  'agentmd-run': rule('agentmd-run', [['sources.*.hash','opaque']]),
+  'agentmd-profile': rule('agentmd-profile', [
+    ['builtin.hash', 'opaque'],
+    ['personal.hash', 'opaque'],
+  ]),
+  'agentmd-run': rule('agentmd-run', [['sources.*.hash', 'opaque']]),
   'user-root': rule('user-root', [], (v) => {
     RealModelBindingSchema.parse(v.modelBinding);
     return retentionResult();
@@ -157,6 +164,7 @@ const rules: Record<string, UserRecordRule> = {
     ],
     (value) => {
       WorkspaceCheckpointSchema.optional().parse(value.workspaceCheckpoint);
+      FileDeliveryStatusSchema.optional().parse(value.fileDelivery);
       return retentionResult();
     },
   ),

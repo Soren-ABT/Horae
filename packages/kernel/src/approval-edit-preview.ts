@@ -1,12 +1,13 @@
+import { copySource } from '../../workspaces/src/edit-preflight.js';
 import { dirname } from 'node:path';
 import {
   GetApprovalEditPreviewInputSchema,
   type ApprovalEditPreview,
 } from '../../contracts/src/approval.js';
 import { CHANGE_REVIEW_LIMITS } from '../../contracts/src/review.js';
-import { loadProjectManifest } from '../../projects/src/index.js';
+import { projectEntry } from '../../contracts/src/project.js';
 import type { ArtifactStore } from '../../storage/src/index.js';
-import { checkEditBase, editedContent, loadWorkspaceRevision } from '../../workspaces/src/index.js';
+import { checkEditBase, editedContent, loadWorkspaceSnapshot } from '../../workspaces/src/index.js';
 import type { ApprovalAuthority } from './approval-state.js';
 
 export function approvalEditPreview(
@@ -22,14 +23,13 @@ export function approvalEditPreview(
   if (!edit || expectedRevisionHash !== descriptor.resourceRevisionHash)
     return { status: 'conflict' };
   const dataDir = dirname(artifacts.directory);
-  const revision = loadWorkspaceRevision(dataDir, descriptor.resourceRevisionHash);
-  const manifest = loadProjectManifest(dataDir, revision.project);
+  const { manifest } = loadWorkspaceSnapshot(dataDir, descriptor.resourceRevisionHash);
   if (checkEditBase(manifest, edits)) return { status: 'conflict' };
-  const entry = manifest.entries.find((item) => item.path === path);
+  const entry = projectEntry(manifest, path);
   if (entry && entry.size > CHANGE_REVIEW_LIMITS.diffBytes) return { status: 'limit' };
   const before = entry && artifacts.read(entry.artifactHash);
   if (before && entry?.size !== before.length) return { status: 'conflict' };
-  const candidate = editedContent(edit, before);
+  const candidate = editedContent(edit, before, copySource(artifacts, manifest, edit));
   if (!candidate.matched) return { status: 'conflict' };
   if (candidate.bytes && candidate.bytes.length > CHANGE_REVIEW_LIMITS.diffBytes)
     return { status: 'limit' };

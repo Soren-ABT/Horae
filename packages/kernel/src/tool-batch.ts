@@ -207,7 +207,7 @@ export interface ToolBatchRun<T> {
   readonly members: readonly UserToolBatchMember[];
   /** Runs one member. The signal aborts when its deadline lapses or the batch is cancelled. */
   run(member: UserToolBatchMember, signal: AbortSignal): Promise<T>;
-  /** Applies one member's outcome. Called in batch order, after every call finished. */
+  /** Applies the next outcome in batch order, even while later reads are pending. */
   settle(outcome: ToolBatchOutcome<T>): Promise<void>;
   readonly signal?: AbortSignal;
 }
@@ -235,15 +235,15 @@ export async function runToolBatch<T>(input: ToolBatchRun<T>): Promise<ToolBatch
       'TOOL_BATCH_UNSAFE',
       'Only a bounded lane of independent reads may execute together',
     );
-  // Every call starts before the first one finishes: that is the whole point.
-  const outcomes = await Promise.all(
-    members.map((member) => attempt(member, input.run, input.signal)),
-  );
-  const byId = new Map(outcomes.map((outcome) => [outcome.member.requestId, outcome]));
+  // Start the entire lane, then commit each ready prefix without waiting for its tail.
+  const pending = members.map((member) => attempt(member, input.run, input.signal));
+  const outcomes: ToolBatchOutcome<T>[] = [];
   const settlementFailures: Error[] = [];
-  for (const member of members) {
+  for (const work of pending) {
+    const outcome = await work;
+    outcomes.push(outcome);
     try {
-      await input.settle(byId.get(member.requestId)!);
+      await input.settle(outcome);
     } catch (error) {
       // A settlement nobody accepts still must not cancel its siblings' records.
       settlementFailures.push(error instanceof Error ? error : new Error(String(error)));
@@ -267,29 +267,34 @@ async function attempt<T>(
     };
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_, reject) => {
+  let stopOuter: (() => void) | undefined;
+  const interruption = new Promise<never>((_, reject) => {
+    const stop = (error: HoraeError) => {
+      // Abort handlers may synchronously settle the executor with stale data.
+      // Queue our terminal reason first, including for a reentrant cancellation.
+      reject(error);
+      controller.abort();
+    };
     timer = setTimeout(
-      () => {
-        controller.abort();
-        reject(
+      () =>
+        stop(
           new HoraeError('TOOL_TIMEOUT', `Tool call exceeded its ${member.timeoutMs}ms deadline`),
-        );
-      },
+        ),
       Math.max(1, member.timeoutMs),
     );
     timer.unref?.();
-  });
-  let stopOuter: (() => void) | undefined;
-  const cancelled = new Promise<never>((_, reject) => {
-    if (!outer) return;
-    stopOuter = () => {
-      controller.abort();
-      reject(new HoraeError('TOOL_CANCELLED', 'The batch was cancelled'));
-    };
-    outer.addEventListener('abort', stopOuter, { once: true });
+    stopOuter = () => stop(new HoraeError('TOOL_CANCELLED', 'The batch was cancelled'));
+    outer?.addEventListener('abort', stopOuter, { once: true });
   });
   try {
-    const value = await Promise.race([run(member, controller.signal), deadline, cancelled]);
+    let work: Promise<T>;
+    try {
+      work = run(member, controller.signal);
+    } catch (error) {
+      // Always attach both handlers if the executor cancels and throws on startup.
+      work = Promise.reject(error);
+    }
+    const value = await Promise.race([interruption, work]);
     return { ok: true, member, value };
   } catch (error) {
     const code =

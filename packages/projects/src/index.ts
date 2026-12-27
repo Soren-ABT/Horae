@@ -10,6 +10,7 @@ import {
   ProjectSnapshotSummarySchema,
   ProjectToolCallSchema,
   ProjectToolResultSchema,
+  projectEntry,
   type ProjectManifest,
   type ProjectSnapshotSummary,
   type ProjectToolResult,
@@ -339,7 +340,7 @@ export function executeProjectTool(
       }
     }
   } else if (call.name === 'project.read') {
-    const entry = manifest.entries.find((entry) => entry.path === call.arguments.path);
+    const entry = projectEntry(manifest, call.arguments.path);
     if (!entry) return error(summary, 'NOT_FOUND', 'PROJECT_FILE_NOT_FOUND');
     const { window, scannedBytes } = verifiedPage(artifacts, entry, call.arguments);
     result.scannedBytes = scannedBytes;

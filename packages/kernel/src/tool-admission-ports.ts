@@ -67,7 +67,11 @@ export interface ToolAdmissionHost {
   userState(id: string): UserTaskState;
   userRun(id: string, taskId: string): UserRunRecord;
   userTurns(id: string): UserTurnRecord[];
-  toolRequests(id: string): UserToolRequest[];
+  toolRequests(id: string, selection?: 'pending'): UserToolRequest[];
+  priorSuccessfulEdits(
+    request: UserToolRequest,
+    targets: readonly import('./task-read-ledger.js').EditTarget[],
+  ): Iterable<UserToolRequest>;
   scopedKnowledgePending(id: string): UserToolRequest[];
   operations(id: string): Operation[];
   op(taskId: string, operationId: string): Operation;
@@ -83,9 +87,9 @@ export interface ToolAdmissionHost {
   inspectionAllowed(taskId: string): boolean;
   projectGrant(taskId: string): UserProjectGrant | null;
   workspace(taskId: string): UserWorkspace | null;
-  workspaceRevision(
+  workspaceSnapshot(
     hash: string,
-  ): ReturnType<typeof import('../../workspaces/src/index.js').loadWorkspaceRevision>;
+  ): ReturnType<typeof import('../../workspaces/src/index.js').loadWorkspaceSnapshot>;
   workspaceAccount(taskId: string, used: number, reserved: number): void;
   projectSummary(snapshotId: string): ProjectSnapshotSummary;
   projectManifest(summary: ProjectSnapshotSummary): ProjectManifest;

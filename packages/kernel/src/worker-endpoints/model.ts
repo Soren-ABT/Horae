@@ -11,9 +11,12 @@ import {
   missingNativeCall,
 } from '../native-tool-proposal.js';
 import { hasNativeDialogueFunction } from '../native-dialogue-control.js';
+import { publicReplyFrame } from '../../../contracts/src/public-reply-frame.js';
+import { OverloadReceipt } from '../model-rate-limit.js';
 import { nativeTextCandidate } from '../native-text-candidate.js';
 import {
   absentChatCall,
+  contradictoryChatFinish,
   containsCallOrRefusal,
   interruptedNativeWrite,
 } from '../native-write-interruption.js';
@@ -192,7 +195,7 @@ function interruptedOutput(
   if (!intact) return {};
   if (evidence.contextWindowExceeded) return { contextWindowExceeded: true as const };
   if (evidence.reason !== 'truncated') return {};
-  if (interruptedNativeWrite(execution.request.native, events))
+  if (interruptedNativeWrite(execution.request.native, events, execution.request))
     return { nativeWriteTruncated: true as const };
   if (evidence.hasToolCalls || containsCallOrRefusal(events)) return {};
   if (!execution.request.native && closedTextEdit(evidence.candidateText))
@@ -219,6 +222,7 @@ function readNativeCompletion(
   events: unknown[],
   terminal: boolean,
   hasErrors: boolean,
+  recovered: boolean,
 ) {
   let nativeCompletion: NativeCompletion | null = null;
   let toolProtocolError =
@@ -235,6 +239,7 @@ function readNativeCompletion(
       nativeCompletion = bindNativeCallGrants(
         completedNativeItems(execution.binding.provider, events),
         execution.request,
+        !recovered && !toolProtocolError && evidence.reason === 'tool_calls',
       );
       toolProtocolError ||= missingNativeCall(
         nativeCompletion,
@@ -249,17 +254,44 @@ function readNativeCompletion(
   return { nativeCompletion, toolProtocolError };
 }
 
-async function handleModelResult(ports: ModelRequestsPorts, payload?: unknown): Promise<unknown> {
-  canonicalJson(payload);
-  const input = ModelResultSchema.parse(payload);
-  const execution = ports.engine.modelGet({
-    taskId: input.taskId,
-    operationId: input.operationId,
-  });
-  if (!execution) throw new Error('MODEL_OPERATION_NOT_FOUND');
+// A caller may abort in its observer before the SDK emits a finish frame.
+// Preserve the first failure except when a cancellation supersedes a window diagnosis.
+function recordedFailure(previous: ModelFailure | undefined, raw: unknown) {
+  if (previous && previous.code !== 'CONTEXT_WINDOW_EXCEEDED') return previous;
+  const next = ModelFailureSchema.safeParse(raw).data;
+  return !previous || next?.code === 'CANCELLED' ? next : previous;
+}
+
+// A thought-only response may be retried. A refusal, hidden tool call or
+// exhausted context is a different outcome even when its visible text is empty.
+function emptyPublicReply(
+  evidence: ModelEvidence,
+  events: unknown[],
+  completion: NativeCompletion | null,
+  request: ModelExecutionRecord['request'],
+) {
+  return (
+    !evidence.hasToolCalls &&
+    !evidence.contextWindowExceeded &&
+    !completion?.calls.length &&
+    ['complete', 'truncated'].includes(evidence.reason) &&
+    (!evidence.candidateText.trim() ||
+      (!request.native &&
+        request.prompt.includes('BEGIN_TASK_PACKET\n') &&
+        publicReplyFrame(evidence.candidateText)?.kind === 'echo')) &&
+    !containsCallOrRefusal(events)
+  );
+}
+
+async function readStreamFacts(
+  ports: ModelRequestsPorts,
+  input: ReturnType<typeof ModelResultSchema.parse>,
+  execution: ModelExecutionRecord,
+) {
   const events: unknown[] = [];
   let timing: ModelStreamTiming | undefined;
   let failure: ModelFailure | undefined;
+  const overload = new OverloadReceipt(execution);
   let sawProviderOutput = false;
   const { value: evidence, manifest } = await StreamSpool.consume(
     ports.dataDir,
@@ -275,11 +307,12 @@ async function handleModelResult(ports: ModelRequestsPorts, payload?: unknown): 
       function* providerFrames() {
         for (const { event } of entries) {
           if (event && typeof event === 'object' && !Array.isArray(event)) {
+            overload.observe(event);
             if (['native', 'text', 'usage', 'tool'].includes(String(event.type)))
               sawProviderOutput = true;
             if (event.type === 'native') events.push(event);
-            else if (event.type === 'error' && !failure) {
-              failure = ModelFailureSchema.safeParse(event.error).data;
+            else if (event.type === 'error') {
+              failure = recordedFailure(failure, event.error);
             } else if (event.type === 'model-timing') {
               const parsed = ModelStreamTimingRecordSchema.safeParse(event);
               if (parsed.success) timing = parsed.data.timing;
@@ -300,13 +333,29 @@ async function handleModelResult(ports: ModelRequestsPorts, payload?: unknown): 
   const terminal =
     evidence.terminal && (!manifest.recovery || manifest.recovery.sourceIntegrity === 'valid');
   const hasErrors = manifest.state !== 'completed' || evidence.hasErrors;
+  if (failure?.code === 'CONTEXT_WINDOW_EXCEEDED' && evidence.reason === 'cancelled')
+    failure = { code: 'CANCELLED', status: null };
   const requestRejected =
     !terminal &&
     hasErrors &&
     !sawProviderOutput &&
     manifest.state === 'completed' &&
     !manifest.recovery &&
-    [400, 401, 402, 403, 404, 413, 415, 422, 429].includes(failure?.status ?? 0);
+    ([400, 401, 402, 403, 404, 413, 415, 422, 429].includes(failure?.status ?? 0) ||
+      overload.confirms(failure));
+  return { events, timing, failure, evidence, manifest, terminal, hasErrors, requestRejected };
+}
+
+async function handleModelResult(ports: ModelRequestsPorts, payload?: unknown): Promise<unknown> {
+  canonicalJson(payload);
+  const input = ModelResultSchema.parse(payload);
+  const execution = ports.engine.modelGet({
+    taskId: input.taskId,
+    operationId: input.operationId,
+  });
+  if (!execution) throw new Error('MODEL_OPERATION_NOT_FOUND');
+  const { events, timing, failure, evidence, manifest, terminal, hasErrors, requestRejected } =
+    await readStreamFacts(ports, input, execution);
   const billing = streamBilling(execution, evidence, events, terminal, requestRejected);
   const { nativeCompletion, toolProtocolError } = readNativeCompletion(
     execution,
@@ -314,18 +363,14 @@ async function handleModelResult(ports: ModelRequestsPorts, payload?: unknown): 
     events,
     terminal,
     hasErrors,
+    !!manifest.recovery,
   );
   const intact = terminal && !hasErrors && !toolProtocolError && !manifest.recovery;
   const emptyReply =
     !!execution.turnId &&
     intact &&
     !failure &&
-    !evidence.hasToolCalls &&
-    !evidence.contextWindowExceeded &&
-    !nativeCompletion?.calls.length &&
-    ['complete', 'truncated'].includes(evidence.reason) &&
-    !evidence.candidateText.trim() &&
-    !containsCallOrRefusal(events);
+    emptyPublicReply(evidence, events, nativeCompletion, execution.request);
   const nativeProposal =
     nativeCompletion && !toolProtocolError
       ? currentNativeProposal(nativeCompletion, execution.request, evidence.reason)
@@ -370,17 +415,21 @@ async function handleModelResult(ports: ModelRequestsPorts, payload?: unknown): 
   );
   return ports.engine.modelResult(input, {
     ...(emptyReply ? { emptyReply: true as const } : summary),
-    ...(toolProtocolError &&
-      (nativeCompletion?.calls.length === 0 ||
-        (!evidence.hasToolCalls && absentChatCall(events))) &&
-      !hasErrors &&
-      !manifest.recovery && { nativeToolAbsent: true as const }),
+    ...protocolRecoveryHint(
+      execution,
+      events,
+      toolProtocolError && !hasErrors && !manifest.recovery,
+      nativeCompletion,
+      evidence,
+    ),
     ...interruptedOutput(execution, evidence, events, intact, partial),
     ...(partial?.trim() ? { partialResponseArtifactHash: ports.artifacts.put(partial).hash } : {}),
     ...(nativeArtifact ? { nativeCompletionHash: nativeArtifact.hash } : {}),
     nativeUsage: evidence.nativeUsage,
     reason: evidence.reason,
     ...(failure && hasErrors ? { failure } : {}),
+    ...(hasErrors &&
+      failure?.code === 'CONTEXT_WINDOW_EXCEEDED' && { contextWindowExceeded: true as const }),
     ...(requestRejected ? { requestRejected: true as const } : {}),
     ...(failure?.status === 402 && !terminal && hasErrors
       ? { paymentRequired: true as const }
@@ -506,3 +555,18 @@ export const ModelRequests = {
     }),
   'control.modelRun': handleModelRun,
 };
+
+function protocolRecoveryHint(
+  execution: ModelExecutionRecord,
+  events: unknown[],
+  intactError: boolean,
+  nativeCompletion: NativeCompletion | null,
+  evidence: ModelEvidence,
+) {
+  if (!intactError || !execution.request.native) return {};
+  if (!nativeCompletion && contradictoryChatFinish(events))
+    return { nativeToolDiscarded: true as const };
+  return nativeCompletion?.calls.length === 0 || (!evidence.hasToolCalls && absentChatCall(events))
+    ? { nativeToolAbsent: true as const }
+    : {};
+}

@@ -1363,9 +1363,13 @@ describe('native AUTO dialogue function through the real actor and offline SDK',
       };
       expect(outcomes[0]).toMatchObject(refused[scenario]);
       if (scenario === 'mixed batch')
+        // The delegate arguments are valid. The dialogue call must run alone.
+        // Tell the model this sibling did not run, preserving the cause.
         expect(outcomes[1]).toMatchObject({
-          status: 'INVALID_ARGUMENTS',
-          reason: expect.stringContaining('alone'),
+          status: 'BATCH_ABORTED',
+          tool: calls[1]!.name,
+          executed: false,
+          batchReason: expect.stringContaining('alone'),
         });
       const units = (await s.service.handle('desktop.listUserReasoning', {
         taskId: s.created.task.id,

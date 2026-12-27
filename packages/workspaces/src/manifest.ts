@@ -44,13 +44,28 @@ export function namespace(manifest: ProjectManifest): void {
   }
 }
 export function diff(before: ProjectManifest, after: ProjectManifest): WorkspaceChange[] {
-  const oldFiles = new Map(before.entries.map((entry) => [entry.path, entry.artifactHash]));
-  const newFiles = new Map(after.entries.map((entry) => [entry.path, entry.artifactHash]));
-  return [...new Set([...oldFiles.keys(), ...newFiles.keys()])].sort().flatMap((path) => {
-    const beforeHash = oldFiles.get(path) ?? null,
-      afterHash = newFiles.get(path) ?? null;
-    return beforeHash === afterHash ? [] : [{ path, beforeHash, afterHash }];
-  });
+  // Both validated snapshots have strictly increasing paths. Merging them
+  // preserves change order without building or sorting a union of file names.
+  const changes: WorkspaceChange[] = [];
+  let i = 0,
+    j = 0;
+  while (i < before.entries.length || j < after.entries.length) {
+    const a = before.entries[i],
+      b = after.entries[j];
+    if (a && (!b || a.path < b.path)) {
+      changes.push({ path: a.path, beforeHash: a.artifactHash, afterHash: null });
+      i++;
+    } else if (b && (!a || b.path < a.path)) {
+      changes.push({ path: b.path, beforeHash: null, afterHash: b.artifactHash });
+      j++;
+    } else {
+      if (a!.artifactHash !== b!.artifactHash)
+        changes.push({ path: a!.path, beforeHash: a!.artifactHash, afterHash: b!.artifactHash });
+      i++;
+      j++;
+    }
+  }
+  return changes;
 }
 export function text(bytes: Uint8Array): string {
   const value = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);

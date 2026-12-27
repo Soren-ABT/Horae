@@ -1,4 +1,36 @@
 export const operations: Record<string, string> = {
+  未写入: 'Not written',
+  '继续任务时会先核对已保存的文件，再处理剩余内容。':
+    'When you continue, Horae will check the saved files before working on the rest.',
+  已核对保存: 'Save verified',
+  未确认保存: 'Save unverified',
+  目标文件: 'Requested file',
+  '文件已存在，本轮未确认写入': 'Existing file · No verified write this turn',
+  '文件已变更，需重新核对': 'File changed · Check again',
+  仅保存了开头部分: 'Only the beginning was saved',
+  与指定内容不符: 'Contents differ from the request',
+  '已核对保存 {done} / {total} 个文件': '{done} of {total} files verified',
+  '已保存的开头与要求一致。继续时请从缺失处补写。':
+    'The saved beginning matches the request. Continue from the first missing part.',
+  '请先核对同名文件，再决定是否修改。':
+    'Review the existing file before deciding whether to change it.',
+  '请核对当前文件和本轮变更，再继续修改。':
+    'Check the current file and this turn’s changes before editing further.',
+  '请先核对工具记录和目标目录，再继续未完成的写入。':
+    'Check the tool history and destination before resuming the unfinished work.',
+  '当时尚未确认保存，已请求复核。': 'A new check was requested because the save was unverified.',
+  '文件尚未确认保存。请先核对项目编辑权限。':
+    'The save is unverified. Review project edit access to continue.',
+  '要求新建文件，已保留原文件': 'A new file was requested. Existing files were preserved.',
+  '内容与指定原文不符，未写入':
+    'The edit did not match the exact text requested. No changes were made.',
+  '编辑超出本次指定范围，未写入': 'The edit was outside the requested scope. No changes were made.',
+  '等待核对源文件，未写入': 'Waiting for source verification. No changes were made.',
+  '还没有完整的读取回执，正在核对源文件。': 'Checking the source file for a complete read receipt.',
+  '没有核实源文件的全部内容。请核对文件路径和读取权限。':
+    'The source file could not be fully verified. Check the path and read access.',
+  '当前会话还不能读取该文件。请选择包含它的项目，或直接提供文件内容。':
+    'This chat cannot read the file yet. Select its project or provide the file contents.',
   我的实验策略: 'My experimental policy',
   '正在读取经验与策略…': 'Loading lessons and policies…',
   '求解 {solve} · 记忆维护 {memory} · 离线搜索 {search}（{unit}）':

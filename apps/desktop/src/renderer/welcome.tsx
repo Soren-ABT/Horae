@@ -1,3 +1,4 @@
+import { guardChatPaste } from './composer-paste.js';
 import { t } from './i18n.js';
 import { WelcomeReasoning, welcomeReasoningIssue } from './welcome-reasoning.js';
 import type { ModelResourceCatalog } from '../../../../packages/contracts/src/model-resources.js';
@@ -170,7 +171,9 @@ export function ChatWelcome({
         : draft.initialReasoning
           ? t('开始推理')
           : t('发送并开始');
-  const textTooLarge = new TextEncoder().encode(draft.rootGoal.trim()).byteLength > 65536;
+  // The initial goal has a character limit. The separate 64 KiB budget
+  // applies to follow-ups. A valid Chinese goal can exceed that byte count.
+  const textTooLarge = draft.rootGoal.trim().length > 32768;
   const constraintCount = draft.hardConstraints.filter((item) => item.trim()).length;
   const constraintIssue =
     constraintCount > 32
@@ -435,7 +438,7 @@ export function ChatWelcome({
               <p className="composer-feedback" role="status">
                 {error ||
                   (textTooLarge
-                    ? t('消息超过 64 KiB，请缩短后发送。')
+                    ? t('任务描述过长，请分段发送或添加为文件。')
                     : pending
                       ? busy
                         ? sendLabel + '…'
@@ -565,6 +568,7 @@ function GoalConstraints({
           readOnly={pending}
           aria-invalid={!!constraintIssue}
           rows={7}
+          onPaste={guardChatPaste}
           maxLength={32768}
           onChange={(e) => onDraft({ ...draft, hardConstraints: e.target.value.split('\n') })}
         />

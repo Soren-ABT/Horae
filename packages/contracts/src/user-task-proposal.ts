@@ -77,6 +77,8 @@ export interface UserQuestionView {
   taskId: string;
   questionId: string;
   question: Question;
+  /** Presentation only. Never included in the model's answer options. */
+  unverifiedTestClaims?: true;
   createdAt: string;
 }
 

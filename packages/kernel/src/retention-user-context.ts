@@ -4,6 +4,8 @@ import { AgentMdManifestSchema } from '../../contracts/src/agent-md.js';
 import { ReasoningConsumerSchema } from '../../contracts/src/reasoning-assist.js';
 import { BilateralDialogueMarkerSchema } from '../../contracts/src/reasoning-dialogue.js';
 import { USER_CONTEXT_POLICY } from './user-context-types.js';
+import { FileCheckpointSchema } from './file-checkpoint.js';
+import { RequestedReadSchema } from './read-request.js';
 import { USER_RECORD_FIELDS } from './retention-user-record-fields.js';
 import {
   applyUserRecordRule,
@@ -156,10 +158,13 @@ function taskPacketRetention(raw: unknown): UserRetentionResult {
   const value = closedObject(
     raw,
     taskPacketFields +
-      ' paperWorkflow agentMd personalMemory userHistoryWindow historyDigest continuationPoint',
+      ' paperWorkflow agentMd personalMemory userHistoryWindow historyDigest continuationPoint deliveryProgress requestedRead',
     'task-context-packet',
   );
   z.literal(1).parse(value.version);
+  // The checklist carries paths and recorded states only. No field names an artifact.
+  if (value.deliveryProgress !== undefined) FileCheckpointSchema.parse(value.deliveryProgress);
+  if (value.requestedRead !== undefined) RequestedReadSchema.parse(value.requestedRead);
   const blocks =
     (
       value.managedContext as
@@ -183,6 +188,7 @@ function taskPacketRetention(raw: unknown): UserRetentionResult {
       ['workspaceAccess.baseManifestHash', 'project-manifest'],
       ['workspaceAccess.capabilityManifestHash', 'capability-manifest'],
       ['objects.refs.*.version', 'opaque'],
+      ['requestedRead.sourceHash', 'opaque'],
       ['procedures.cards.*.version', 'procedure-definition'],
       ['procedures.receipts.*.version', 'procedure-definition'],
       ['procedures.receipts.*.codeHash', 'opaque'],

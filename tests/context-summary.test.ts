@@ -152,6 +152,29 @@ describe('main-model context summary', () => {
     },
   );
 
+  it('distinguishes a bound nonterminal context refusal from reported usage and unrelated results', () => {
+    const f = fixture();
+    const chat = openConversation(f, true);
+    const { taskId, operationId } = chat.issue();
+    const result = {
+      taskId,
+      operationId,
+      hasErrors: true,
+      contextWindowExceeded: true,
+      terminal: false,
+      nativeUsage: { input_tokens: 9000, output_tokens: 4 },
+    };
+    for (const identity of [{ taskId: randomUUID() }, { operationId: randomUUID() }]) {
+      f.store.putRecord('model-result', operationId, { ...result, ...identity });
+      expect(chat.summary().latest?.contextLimited).toBeUndefined();
+    }
+    f.store.putRecord('model-result', operationId, result);
+    const { latest } = chat.summary();
+    expect(latest?.contextLimited).toBe(true);
+    expect(latest?.reported).toBeUndefined();
+    expect(latest?.outputLimited).toBeUndefined();
+  });
+
   it('meters video frames attached after the initial runtime view', () => {
     const f = fixture(),
       chat = openConversation(f, true, true);

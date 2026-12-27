@@ -5,6 +5,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { KernelClient, command, type TaskView } from '../dist/packages/kernel/src/index.js';
 import { canonicalJson } from '../packages/contracts/src/index.js';
+import { buildInstructionTemplate } from '../packages/kernel/src/root-instructions.js';
 import type {
   UserTaskView,
   UserNextTurnResult,
@@ -16,6 +17,42 @@ import type { UserToolNextResult } from '../packages/contracts/src/user-task.js'
 import { loadWorkspaceRevision } from '../packages/workspaces/src/index.js';
 import { loadProjectManifest } from '../packages/projects/src/index.js';
 import type { StageHistoryEntry, StageRecallPage } from '../packages/kernel/src/stage-recall.js';
+
+it('preserves public continuation and distinguishes requested edits only in editable coding turns', () => {
+  const input = { mode: 'coding', tools: ['workspace.edit'], toolRecovery: 'answer' } as const;
+  const recovery = (opts: Parameters<typeof buildInstructionTemplate>[0]) =>
+    buildInstructionTemplate(opts)
+      .text.split('\n')
+      .find((line) => line.startsWith('ANSWER_CONTINUATION:'));
+  const normal = recovery({ ...input, mode: 'general' });
+  expect(normal).toContain('Resume from its exact end');
+  for (const change of [
+    { tools: [] },
+    { tools: ['workspace.read'] },
+    { ongoingDiscussion: true },
+    { ultraCommander: true },
+  ])
+    expect(recovery({ ...input, ...change })).toBe(normal);
+  expect(recovery({ ...input, reasoning: true })).toBeUndefined();
+  expect(recovery({ ...input, toolRecovery: 'write' })).toBeUndefined();
+  const active = recovery(input)!;
+  expect(active).toContain('continuationPoint.publicTail');
+  expect(active).toContain('grants no permission');
+  expect(active).toContain('Only for unfinished edits explicitly requested by the user');
+  expect(active).toContain('Otherwise resume at the exact end');
+  expect(Buffer.byteLength(active)).toBeLessThanOrEqual(Buffer.byteLength(normal!));
+  const coding = {
+    mode: 'coding',
+    tools: ['workspace.edit', 'workspace.read', 'workspace.run'],
+    repository: true,
+  } as const;
+  const shared = buildInstructionTemplate(coding);
+  const withRecovery = buildInstructionTemplate({ ...coding, toolRecovery: 'answer' });
+  expect(withRecovery.text).toBe(shared.text + '\n' + active);
+  expect(withRecovery.modules.slice(0, -1)).toEqual(shared.modules);
+  expect(withRecovery.modules.at(-1)?.id).toBe('answer-continuation');
+  expect(withRecovery.templateHash).not.toEqual(shared.templateHash);
+});
 
 const directories: string[] = [],
   clients: KernelClient[] = [];

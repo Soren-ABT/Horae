@@ -62,6 +62,7 @@ export type ConnectionProbeCode =
   | 'TIMEOUT'
   | 'NETWORK'
   | 'INVALID_REQUEST'
+  | 'CONTEXT_WINDOW_EXCEEDED'
   | 'SERVER_ERROR'
   | 'CANCELLED'
   | 'INCOMPLETE_RESPONSE'

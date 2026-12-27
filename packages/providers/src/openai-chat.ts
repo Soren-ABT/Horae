@@ -190,6 +190,14 @@ async function* chatFrames(source: AsyncIterable<ChatCompletionChunk>) {
     type: 'response.' + status,
     response: {
       status,
+      // A plain stop cannot release a call, even if the arguments look complete.
+      // A clean, contradictory finish can request one *new* proposal instead.
+      ...(finish === 'stop' &&
+        !refusal &&
+        !invalidToolStream &&
+        calls.size > 0 && {
+          chatToolFinishMismatch: true,
+        }),
       ...(finish === 'tool_calls' &&
         !refusal &&
         !invalidToolStream &&

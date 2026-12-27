@@ -84,6 +84,31 @@ function frozenAssistantReply(wire: string) {
   return { h, turn, message, hash, legacy, stored };
 }
 
+it.each([true, false])(
+  'only advertises expansion when the public diagnosis matches its stored source, partial=%s',
+  (partial) => {
+    const diagnosis = '等待模型回复超时。';
+    const raw = (partial ? diagnosis + '\n' : '') + 'x'.repeat(USER_TASK_LIMITS.excerptBytes + 5);
+    const { h, turn, message, hash, stored } = frozenAssistantReply(raw);
+    h.store.putRecord('user-message', message.id, {
+      ...stored,
+      kind: 'invalid',
+      artifactHash: hash,
+    });
+    const result = h.store.getRecord<object>('model-result', turn.operationId);
+    h.store.putRecord('model-result', turn.operationId, {
+      ...result,
+      taskId: h.taskId,
+      failure: { code: 'TIMEOUT', status: null },
+    });
+    const item = h.fixture.current().messages.find((row) => row.id === message.id)!;
+    expect(item.excerpt.startsWith(diagnosis)).toBe(true);
+    expect(item.truncated).toBe(partial);
+    if (!partial) expect(item.excerpt).toBe(diagnosis);
+    expect(h.artifacts.read(hash).toString() === raw).toBe(true);
+  },
+);
+
 const listMessage = '我先读取 kernel 头文件，确认计算逻辑。';
 const listWire = JSON.stringify({
   ...proposal('tool', listMessage),
@@ -95,8 +120,8 @@ const searchWire = JSON.stringify({
   tool: { name: 'net.search', arguments: { query: 'LeNet AlexNet VGG ResNet', limit: 5 } },
 });
 
-it('does not copy the JSON mirror of a real native call into forks, archives or recall', () => {
-  const { h, turn, message, hash, stored } = frozenAssistantReply(listWire);
+function frozenToolNote(wire: string) {
+  const { h, turn, message, hash, stored } = frozenAssistantReply(wire);
   const recorded = { ...stored, kind: 'tool' as const, artifactHash: hash };
   h.store.putRecord('user-message', message.id, recorded);
   h.store.putRecord('user-turn', turn.id, { ...turn, proposalKind: 'tool' });
@@ -112,6 +137,36 @@ it('does not copy the JSON mirror of a real native call into forks, archives or 
     nativeCompletionHash: h.artifacts.put(JSON.stringify({ calls: [{ id: 'actual' }] })).hash,
     responseArtifactHash: hash,
   });
+  return { h, message, hash, recorded };
+}
+
+it.each(['reply', 'tool-commentary'] as const)(
+  'identifies the projected body of a long historical %s without rewriting its source',
+  (bodyProjection) => {
+    const visible = '🌿'.repeat(2147) + ' No test results recorded.';
+    const wire =
+      bodyProjection === 'reply'
+        ? JSON.stringify(proposal('candidate', visible))
+        : visible +
+          '\n\n' +
+          JSON.stringify({
+            ...proposal('tool', visible),
+            toolCall: { name: 'workspace.list', arguments: { limit: 10, cursor: 0 } },
+          });
+    const { h, message, hash } =
+      bodyProjection === 'reply' ? frozenAssistantReply(wire) : frozenToolNote(wire);
+    const row = h.fixture.current().messages.find((m) => m.id === message.id)!;
+    expect(row.excerpt === '🌿'.repeat(2048)).toBe(true);
+    expect(row.truncated).toBe(true);
+    expect(row.bodyProjection).toBe(bodyProjection);
+    expect(row.artifactHash).toBe(hash);
+    expect(h.artifacts.read(hash).toString() === wire).toBe(true);
+    expect(h.archive().transcript.messages.at(-1)?.text === visible).toBe(true);
+  },
+);
+
+it('does not copy the JSON mirror of a real native call into forks, archives or recall', () => {
+  const { h, message, hash, recorded } = frozenToolNote(listWire);
   const projection = new HistoricalToolOutcome(h.store, h.artifacts, h.taskId);
   const visible = h.archive().transcript.messages.at(-1)?.text;
   expect(visible).toBeTruthy();
@@ -566,3 +621,44 @@ it('refuses an over-capacity public history without publishing a truncated trans
   expect(() => h.fork()).toThrow(expect.objectContaining({ code: 'FORK_HISTORY_LIMIT' }));
   expect(h.store.getRecord('task', 'forked')).toBeUndefined();
 });
+
+it.each(['candidate', 'proposal', 'needs_input'])(
+  'projects only the public portion of a legacy fenced %s through all readers',
+  (kind) => {
+    const visible = '老会话的公开结果。';
+    const wire = [
+      '\x60\x60\x60json',
+      JSON.stringify({
+        version: 1,
+        kind,
+        message: visible,
+        frontier: { summary: 'PRIVATE_FIELD_038', nextSteps: [] },
+      }),
+      '\x60\x60\x60',
+    ].join('\n');
+    const { h, legacy, message, hash } = frozenAssistantReply(wire);
+    const ref = { taskId: h.taskId, runId: legacy.id };
+    expect(h.fixture.current().messages.find((m) => m.id === message.id)).toMatchObject({
+      kind: 'answer',
+      excerpt: visible,
+    });
+    expect(
+      readSessionMessages(h.store, h.artifacts, { taskId: h.taskId }).messages.at(-1)?.text,
+    ).toBe(visible);
+    expect(readSessionRunResult(h.store, h.artifacts, ref).lastMessage?.text).toBe(visible);
+    expect(h.archive().transcript.messages.at(-1)?.text).toBe(visible);
+    expect(
+      h.engine.queryUserMessages({ taskId: h.taskId, query: 'PRIVATE_FIELD_038' }).items,
+    ).toHaveLength(0);
+    const results = h.engine.queryUserMessages({ taskId: h.taskId, query: '公开结果' }).items;
+    expect(results).toHaveLength(1);
+    expect(h.engine.openUserMessageSearchSource({ source: results[0]!.source }).text).toBe(visible);
+    const bundle = h.bundle();
+    expect(h.artifacts.read(bundle.messages.at(-1)!.artifactHash).toString()).toBe(visible);
+    expect(h.artifacts.read(hash).toString()).toBe(wire);
+    h.fork();
+    expect(
+      readSessionMessages(h.store, h.artifacts, { taskId: 'forked' }).messages.at(-1)?.text,
+    ).toBe(visible);
+  },
+);

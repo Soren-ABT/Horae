@@ -219,10 +219,14 @@ export type UserReasoningAutoAdvisoryContext = z.infer<typeof ReasoningAutoAdvis
 
 import { GlobalMemoryPacketSchema } from '../../contracts/src/global-memory.js';
 import { FileCheckpointSchema } from './file-checkpoint.js';
+import { RequestedReadSchema } from './read-request.js';
+import { READ_PERIODS } from './read-cycle.js';
 export const SourceSchema = z.strictObject({
   adaptiveHistory: z.enum(['native', 'text']).optional(),
   checkDelivery: z.literal(true).optional(),
+  readPeriod: z.literal(READ_PERIODS).optional(),
   deliveryProgress: FileCheckpointSchema.optional(),
+  requestedRead:RequestedReadSchema.optional(),
   toolRecovery: z.enum(['write', 'protocol', 'answer', 'empty']).optional(),
   deliveryGuide: z
     .strictObject({

@@ -1,6 +1,10 @@
 import { lstatSync } from 'node:fs';
 import { setTimeout } from 'node:timers';
-import { PROJECT_LIMITS, type ProjectEntry } from '../../contracts/src/project.js';
+import {
+  PROJECT_LIMITS,
+  projectReadWindowBytes,
+  type ProjectEntry,
+} from '../../contracts/src/project.js';
 import type { ArtifactStore } from '../../storage/src/artifacts.js';
 
 // Eight verified artifacts per executor, each bounded to one project file.
@@ -49,7 +53,7 @@ export function verifiedPage(
   const key = store.pathFor(entry.artifactHash);
   const stamp = identity(key);
   const cached = files.get(key);
-  const end = Math.min(entry.size, offsetBytes + maxBytes + 1);
+  const end = offsetBytes + projectReadWindowBytes(entry.size, { offsetBytes, maxBytes });
   // Offset zero starts a new traversal and always verifies its source afresh.
   if (offsetBytes > 0 && cached && cached.identity === stamp) {
     if (cached.content.length !== entry.size) throw new Error('PROJECT_ENTRY_SIZE_MISMATCH');

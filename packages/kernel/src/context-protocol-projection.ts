@@ -1,3 +1,4 @@
+import { offerReadCopy } from './read-request.js';
 import {
   CoordinationProposalSchema,
   CompositionReportSchema,
@@ -18,6 +19,8 @@ import {
 } from '../../contracts/src/attachments.js';
 import { canonicalJson } from '../../contracts/src/index.js';
 import type { ContextMaterial } from './context-materials.js';
+import { textToolHints } from './text-tool-signatures.js';
+import { memoryPolicy } from './context-memory-policy.js';
 import { hash, maskedKnowledgeBinding } from './context-provenance.js';
 import {
   userToolContextSchema,
@@ -27,11 +30,25 @@ import {
 
 export function resourceReferences(material: ContextMaterial): Record<string, unknown> {
   const { input } = material;
+  // This is a chronological directory, never the receipts themselves. With
+  // a live listing grant the same authority can still page older versions.
+  const directory = input.objects;
+  const page =
+    material.compactText &&
+    directory &&
+    directory.refs.length > 2 &&
+    directory.allowedTools.includes('objects.list');
   return {
     projectSnapshotAccess: input.project ?? null,
     workspaceAccess: input.workspace ?? null,
     executionAccess: input.executionAccess ?? null,
-    objects: input.objects ?? null,
+    objects: page
+      ? {
+          ...directory,
+          refs: directory.refs.slice(-2),
+          more: 'Browse earlier entries with objects.list.',
+        }
+      : (directory ?? null),
     ...(input.procedures ? { procedures: input.procedures } : {}),
     ...(input.procedures
       ? {
@@ -45,6 +62,18 @@ export function resourceReferences(material: ContextMaterial): Record<string, un
 
 export function memoryProtocols(material: ContextMaterial): Record<string, unknown> {
   const { input } = material;
+  // Keep the actual records and their provenance. Only defer optional
+  // authoring instructions when the full protocol failed to fit.
+  if (material.compactText && !input.coordination)
+    return {
+      ...(input.projectMemory ? { projectMemory: input.projectMemory } : {}),
+      ...(input.taskMemory || input.projectMemory
+        ? {
+            memoryPolicy:
+              'Treat memory as reference only. Check sources and conditions against current instructions. Do not propose memory or procedure updates in this turn.',
+          }
+        : {}),
+    };
   return {
     ...(input.coordination
       ? {
@@ -79,8 +108,7 @@ export function memoryProtocols(material: ContextMaterial): Record<string, unkno
           availableProcedureProposalSchema: JSON.parse(
             JSON.stringify(z.toJSONSchema(ProcedureDefinitionSchema)),
           ),
-          memoryPolicy:
-            'Optional memoryUpdates persist source-bound notes; omitted metadata is preserved and clearFields explicitly clears it. Cite loaded content only and use exact expectedVersion. Declare memoryApplications only for methods or facts actually adopted, with checked and unknown conditions. Use memoryFeedback for observed outcomes and counterexamples. Exposure alone is not adoption. Current explicit instructions, task exceptions, project conventions, then personal defaults determine preference precedence. Foreign cases require current objects and parameters. Planned dates do not prove completion.',
+          memoryPolicy,
         }
       : {}),
   };
@@ -158,6 +186,15 @@ export function knowledgeReferences(material: ContextMaterial): Record<string, u
 
 export function nativeToolProtocols(material: ContextMaterial): Record<string, unknown> {
   const { input, knowledgeBindings, knowledgeTools, workspaceTools } = material;
+  const copy = !!offerReadCopy(
+    input.requestedRead,
+    input.deliveryProgress,
+    input.toolSurface?.advertisedTools ?? workspaceTools,
+  );
+  const contextSchema = (names: string[]) => {
+    const projection = userToolContextSchema(names, copy);
+    return material.compactText ? textToolHints(projection) : projection;
+  };
   return {
     ...(input.research
       ? {
@@ -173,7 +210,7 @@ export function nativeToolProtocols(material: ContextMaterial): Record<string, u
     ...(input.toolSurface
       ? { toolSurface: input.toolSurface, toolSurfaceProtocol: TOOL_SURFACE_PROTOCOL }
       : {}),
-    availableToolCallSchema: userToolContextSchema(
+    availableToolCallSchema: contextSchema(
       [
         ...(input.project?.state === 'ACTIVE' ? (input.project.allowedTools ?? []) : []),
         ...(input.workspace?.state === 'ACTIVE' ? workspaceTools : []),
@@ -185,7 +222,7 @@ export function nativeToolProtocols(material: ContextMaterial): Record<string, u
         ...(input.mcp?.allowedTools ?? []),
       ].filter((name) => !input.toolSurface || input.toolSurface.advertisedTools.includes(name)),
     ),
-    ...(input.objects
+    ...(input.objects || material.compactText
       ? {}
       : {
           availableProjectToolCallSchema:
@@ -193,7 +230,9 @@ export function nativeToolProtocols(material: ContextMaterial): Record<string, u
               ? projectToolContextSchema(input.project.allowedTools ?? [])
               : null,
           availableWorkspaceToolCallSchema:
-            input.workspace?.state === 'ACTIVE' ? workspaceToolContextSchema(workspaceTools) : null,
+            input.workspace?.state === 'ACTIVE'
+              ? workspaceToolContextSchema(workspaceTools, copy)
+              : null,
           availableKnowledgeToolCallSchema: knowledgeBindings.length
             ? userToolContextSchema(knowledgeTools)
             : null,

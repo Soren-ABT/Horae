@@ -248,6 +248,26 @@ async function submitTool(env: Env, requestId: string, receiptArtifactHash: stri
 }
 
 describe('immutable project tool authority', () => {
+  it('nudges the root after three identical two-page cycles and clears the nudge on a new page', async () => {
+    const env = await setup(true, 8);
+    const offsets = [0, 8, 0, 8, 0, 8, 16];
+    for (const [index, offsetBytes] of offsets.entries()) {
+      const turn = await modelTurn(env);
+      expect(turn.execution!.request.prompt.includes('READ_CYCLE')).toBe(index === 6);
+      await modelResult(env, turn, {
+        name: 'project.read',
+        arguments: { path: 'src/main.ts', offsetBytes, maxBytes: 8 },
+      });
+      const released = await nextTool(env);
+      await submitTool(env, released.request!.id, await toolEnvelope(env, released));
+    }
+    const finalTurn = await modelTurn(env);
+    expect(finalTurn.execution!.request.prompt).not.toContain('READ_CYCLE');
+    expect((await state(env)).toolBudget.callsAllocated).toBe(7);
+    await modelResult(env, finalTurn, undefined, true);
+    expect((await state(env)).run!.reason).toBe('DELIVERED');
+  });
+
   it('invalidates workspace approval while preserving its revision, grant and lifetime quota through handoff', async () => {
     const env = await setup();
     let s = await state(env);

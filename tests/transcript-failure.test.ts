@@ -144,6 +144,8 @@ describe('adjacent model failures', () => {
       { code: 'NETWORK', status: null },
       { code: 'INVALID_REQUEST', status: 402 },
       { code: 'INVALID_REQUEST', status: 400 },
+      { code: 'CONTEXT_WINDOW_EXCEEDED', status: 413 },
+      { code: 'CONTEXT_WINDOW_EXCEEDED', status: null },
       { code: 'SERVER_ERROR', status: 503 },
       { code: 'CANCELLED', status: null },
       { code: 'PROTOCOL_ERROR', status: null },
@@ -158,6 +160,39 @@ describe('adjacent model failures', () => {
 });
 
 describe('automatic recovery notices', () => {
+  it.each([true, false])(
+    'folds verified file checks without localizing the model or file names (side %s)',
+    (side) => {
+      const a = failure(1, {
+        fileDelivery: { phase: 'RECHECK' },
+        excerpt: 'Rechecking the request.',
+      });
+      const b = failure(2, {
+        fileDelivery: {
+          phase: 'UNVERIFIED',
+          explanation: true,
+          targets: [
+            { path: 'docs/结果.md', state: 'confirmed' },
+            { path: 'docs/new notes.md', state: 'present_without_receipt' },
+          ],
+        },
+        excerpt: '未确认写入目标文件。\n\n文件被锁定，请核实。',
+      });
+      const zh = render([a, b], side);
+      expect(zh).not.toMatch(/transcript-failure|Rechecking the request|未确认写入目标文件/);
+      expect(zh).toContain('已核对保存 1 / 2 个文件');
+      expect(zh).toContain('docs/结果.md');
+      expect(zh).toContain('docs/new notes.md');
+      expect(zh).toContain('文件被锁定，请核实。');
+      setInterfaceLanguage('en-US');
+      const en = render([a, b], side);
+      expect(en).toContain('1 of 2 files verified');
+      expect(en).toContain('Existing file');
+      expect(en).toContain('文件被锁定，请核实。');
+      expect(en).not.toContain('本轮未确认写入');
+      if (!side) expect(render([a, b], false, b)).toMatch(/details open/);
+    },
+  );
   const writing = '写入请求过长，未执行。将改为分段生成。';
   const tool = '工具请求格式有误，未执行。将重新生成。';
   afterEach(() => setInterfaceLanguage('zh-CN'));

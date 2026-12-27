@@ -135,7 +135,7 @@ const RAW_CAPABILITIES: readonly CapabilityDescriptor[] = [
     risk: 'WRITE',
     grant: 'task',
     surfaces: ['tool'],
-    summary: 'Write a file inside the working copy.',
+    summary: 'One edit per path per call.',
   },
   {
     id: 'workspace.run',

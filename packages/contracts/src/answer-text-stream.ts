@@ -1,9 +1,12 @@
 import { WorkProposalSchema } from './user-task-proposal.js';
 import { inspectTextToolEnvelope, isMisplacedNativeToolText } from './text-tool-envelope.js';
 import { TextToolSuffixStream } from './text-tool-suffix-stream.js';
+import { publicReplyFrame } from './public-reply-frame.js';
 
 const proposalKeys = new Set(Object.keys(WorkProposalSchema.shape));
 proposalKeys.add('toolCall');
+proposalKeys.add('proposal');
+proposalKeys.add('agentMd');
 const prefixLimit = 1024 * 1024;
 
 /** Maps provider text onto the public reply. Ordinary Markdown passes through immediately.
@@ -23,6 +26,8 @@ export class AnswerTextStream {
   private opening: string | undefined = '';
   private fence = '';
   private complete = false;
+  private alias = false;
+  private heldPacket = false;
   private tool = false;
   private oversized = false;
   private toolKind = false;
@@ -75,6 +80,7 @@ export class AnswerTextStream {
     const overflow = this.mode === 'proposal' ? '' : delta.slice(remaining);
     if (this.mode !== 'proposal') this.original += delta.slice(0, remaining);
     if (overflow) this.oversized = true;
+    if (this.heldPacket) return this.oversized ? this.plain() + overflow : '';
     if (this.tool) return '';
     if (this.mode === 'undecided') {
       const first = delta.trimStart()[0];
@@ -96,13 +102,26 @@ export class AnswerTextStream {
           if (this.token === 'key') {
             this.key = this.value;
             if (proposalKeys.has(this.key)) this.rootKeys.add(this.key);
+            if (
+              !this.nativeTools &&
+              this.mode === 'object' &&
+              this.key === 'availableToolCallSchema' &&
+              this.rootKeys.has('agentMd') &&
+              !this.oversized
+            ) {
+              this.heldPacket = true;
+              return '';
+            }
           } else if (this.token === 'kind') {
             if (this.literalDialogueRequests && this.value === 'request_reasoning')
               return this.plain() + overflow;
             this.toolKind = this.value === 'tool';
             if (['candidate', 'progress', 'needs_input', 'review'].includes(this.value))
               this.replyKind = 'message';
-            else if (['recall', 'cluster'].includes(this.value)) this.replyKind = 'control';
+            else if (!this.nativeTools && ['answer', 'proposal', 'final'].includes(this.value)) {
+              this.alias = true;
+              this.replyKind = 'message';
+            } else if (['recall', 'cluster'].includes(this.value)) this.replyKind = 'control';
             else if (this.value === 'request_reasoning') {
               this.mode = 'proposal';
               this.original = '';
@@ -158,7 +177,13 @@ export class AnswerTextStream {
           this.complete = true;
           break;
         }
-        if (this.depth === 0 && this.mode !== 'proposal') return this.plain() + overflow;
+        if (this.depth === 0 && this.mode !== 'proposal') {
+          if (this.holdPacket()) {
+            this.heldPacket = true;
+            return '';
+          }
+          return this.plain() + overflow;
+        }
       } else if (this.depth === 1 && (c === ':' || c === ',')) {
         this.nextKey = c === ',';
         if (c === ':' && this.key === 'version') this.readingVersion = '';
@@ -171,11 +196,20 @@ export class AnswerTextStream {
     return visible;
   }
 
+  private holdPacket() {
+    return (
+      !this.nativeTools &&
+      !this.oversized &&
+      (this.rootKeys.has('proposal') || (this.toolObject && this.rootKeys.has('frontier')))
+    );
+  }
+
   private recognizeMessage(): string {
     // A bare "kind":"candidate" or "kind":"review" is ordinary user data.
     if (
       !this.replyKind ||
       this.mode !== 'object' ||
+      (this.alias && (!this.protocolVersion || !this.rootKeys.has('frontier'))) ||
       (!this.protocolVersion && !this.rootKeys.has('frontier'))
     )
       return '';
@@ -201,6 +235,11 @@ export class AnswerTextStream {
   }
 
   finish(hasNativeCall = false): string {
+    if (this.heldPacket && publicReplyFrame(this.fence + this.original)?.kind === 'echo') {
+      this.original = this.fence = '';
+      this.complete = true;
+      return '';
+    }
     if (this.tool) {
       // An actual native call may arrive after the last text chunk. Keep
       // root copies private until the terminal distinguishes them from examples.

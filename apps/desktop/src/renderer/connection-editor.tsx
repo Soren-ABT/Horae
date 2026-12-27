@@ -25,6 +25,7 @@ const probeLabels: Record<string, string> = {
   TIMEOUT: '连接超时',
   NETWORK: '网络连接失败',
   INVALID_REQUEST: '请检查模型和参数',
+  CONTEXT_WINDOW_EXCEEDED: '模型的上下文窗口已满。请减少附带材料，或切换到支持更长上下文的模型。',
   SERVER_ERROR: '服务暂时不可用',
   CANCELLED: '已取消',
   INCOMPLETE_RESPONSE: '响应未完整结束',

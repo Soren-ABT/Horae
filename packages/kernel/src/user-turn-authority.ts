@@ -16,9 +16,7 @@ import {
   type UserNextTurnResult,
   type UserNextTurnInputSchema,
 } from '../../contracts/src/user-task.js';
-import type {
-  CollaborationSlot,
-} from '../../contracts/src/collaboration.js';
+import type { CollaborationSlot } from '../../contracts/src/collaboration.js';
 import type { KnowledgeBinding } from '../../contracts/src/knowledge.js';
 import { estimateImageTokens } from '../../providers/src/input-meter.js';
 import type { ArtifactStore } from '../../storage/src/index.js';
@@ -291,16 +289,13 @@ export class UserTurnAuthority {
     )
       return stop('TASK_LIMIT');
     const slot = reasoning
-        ? this.host.reasonings().slot(reasoning)
-        : this.host.collaborationSlot(task);
+      ? this.host.reasonings().slot(reasoning)
+      : this.host.collaborationSlot(task);
     if (
       !reasoning &&
       this.host.view(task.id).budget.available < this.host.collaborationBudget(task)
     )
-      return stop(
-        'BUDGET_EXHAUSTED',
-        'BUDGET_EXHAUSTED',
-      );
+      return stop('BUDGET_EXHAUSTED', 'BUDGET_EXHAUSTED');
     const ordinal = state.nextTurnOrdinal,
       turnKey = `user-${ordinal}`,
       turnId = randomUUID();
@@ -362,15 +357,21 @@ export class UserTurnAuthority {
     const firstInputTurn =
       !reasoning &&
       !autoResponse &&
-      !this.host.turns(task.id).some(
-        (turn) =>
-          turn.inputVersion === task.inputVersion &&
-          !(turn.status === 'SUPERSEDED' &&
-            this.host.operation(task.id, turn.operationId).status === 'CANCELLED'),
-      );
-    const video = firstInputTurn ? this.contexts.video(task, data.root) : undefined;
+      !this.host
+        .turns(task.id)
+        .some(
+          (turn) =>
+            turn.inputVersion === task.inputVersion &&
+            !(
+              turn.status === 'SUPERSEDED' &&
+              this.host.operation(task.id, turn.operationId).status === 'CANCELLED'
+            ),
+        );
+    const video = firstInputTurn ? this.contexts.video(task, data.root, data.ledger) : undefined;
     const annotation =
-      firstInputTurn && !video ? this.contexts.annotation(task, slot.modelBinding) : null;
+      firstInputTurn && !video
+        ? this.contexts.annotation(task, slot.modelBinding, data.ledger)
+        : null;
     const native = this.host.nativePrepare({
       task,
       scopeId: null,
@@ -386,9 +387,7 @@ export class UserTurnAuthority {
         slot.priceProfile.inputTokenCeiling - (annotation ? estimateImageTokens(annotation) : 0),
       ),
       priceProfile: slot.priceProfile,
-      consumerKey: reasoning
-        ? this.host.reasonings().marker(reasoning).workUnitId
-        : 'root',
+      consumerKey: reasoning ? this.host.reasonings().marker(reasoning).workUnitId : 'root',
     });
     const request = this.artifacts.put(
       canonicalJson({

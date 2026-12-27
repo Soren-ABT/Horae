@@ -1,5 +1,8 @@
+import { fileProposalRefusal } from './file-literal-admission.js';
 import { createHash } from 'node:crypto';
-import { rootRequestId } from './native-call-plan.js';
+import { rootRequestId } from './native-request-id.js';
+import { refusedBatchKey, type RecordedCompletion } from './native-call-plan.js';
+import type { ReadLoopRefusal } from './read-loop-recovery.js';
 import { logicalNativeToolName } from './tool-registry.js';
 import {
   advertisedNativeControls,
@@ -7,7 +10,7 @@ import {
   permitsIssuedEdit,
   outsideIssuedTargets,
 } from './native-tool-proposal.js';
-import { evaluateToolRules, type ToolRuleRecords } from './tool-rule-state.js';
+import { evaluateToolRules } from './tool-rule-state.js';
 import { allowedWebSearch } from './web-search-state.js';
 import { currentMcpBinding, hasModelMcpTool } from './mcp-task-grants.js';
 import { canonicalJson, type Task, type ModelExecutionRecord } from '../../contracts/src/index.js';
@@ -29,6 +32,7 @@ import type { ToolCapabilityManifest } from '../../contracts/src/user-task.js';
 import type { WorkspaceRevision } from '../../contracts/src/workspace.js';
 import type { ArtifactStore, Store } from '../../storage/src/index.js';
 import type { KnowledgeAuthority } from './knowledge-state.js';
+type ToolLoopRefusal = ReadLoopRefusal | 'EDIT_LOOP_STALLED';
 const EXTERNAL_SOURCES: Readonly<Record<string, string>> = {
   'agent.delegate': 'subagent',
   'browser.control': 'browser',
@@ -39,7 +43,7 @@ function refusalReason(veto: boolean, outsideTargets: boolean) {
   if (outsideTargets) return 'FILE_OUTSIDE_REQUESTED_TARGETS';
   return 'TOOL_POLICY_DENIED';
 }
-interface ProposalRecords extends ToolRuleRecords, Pick<Store, 'appendEvent'> {
+interface ProposalRecords extends Pick<Store, 'appendEvent' | 'recordsForTask' | 'getRecord'> {
   putRecord(kind: 'user-tool-request', id: string, value: UserToolRequest): void;
 }
 export interface ToolProposalFacts {
@@ -69,12 +73,12 @@ export class ToolProposalAdmission {
     turn: UserTurnRecord,
     operationId: string,
     facts: ToolProposalFacts,
-  ): void {
+  ): string | undefined {
     if (facts.nativeCompletionHash && turn.capabilityManifestHash) {
       const capability = this.issuedManifest(turn.capabilityManifestHash);
       const completion = JSON.parse(
         this.artifacts.read(facts.nativeCompletionHash).toString('utf8'),
-      ) as { calls?: Array<{ name?: unknown }> };
+      ) as RecordedCompletion;
       const advertised = new Set([
         ...(capability.advertisedTools ?? capability.allowedTools),
         'horae_tool',
@@ -93,6 +97,7 @@ export class ToolProposalAdmission {
       ].sort();
       if (refused.length)
         this.host.save(task, 'NativeToolRefused', { turnId: turn.id, operationId, tools: refused });
+      if (turn.proposalKind === 'progress') return refusedBatchKey(completion, operationId);
     }
   }
   admit(
@@ -101,15 +106,15 @@ export class ToolProposalAdmission {
     operationId: string,
     parsed: WorkProposal | null,
     facts: ToolProposalFacts,
-  ): boolean {
+    inspect?: (batch: readonly UserToolRequest[]) => ToolLoopRefusal | undefined,
+  ): boolean | ToolLoopRefusal | 'FILE_TARGET_REJECTED' {
     if (parsed?.kind !== 'tool') return false;
-    let rejected = false;
     const calls = [parsed.tool!, ...(parsed.toolBatch ?? [])];
     const outOfScope =
       calls.some((c) => c.name === 'workspace.edit') &&
       outsideIssuedTargets(calls, this.host.modelExecution(task.id, operationId)?.request?.prompt);
-    for (const [batchIndex, toolCall] of calls.entries()) {
-      const allowed = this.queue(
+    const batch = calls.map((toolCall, batchIndex) =>
+      this.prepare(
         task,
         turn,
         operationId,
@@ -119,10 +124,39 @@ export class ToolProposalAdmission {
         toolCall,
         false,
         outOfScope && toolCall.name === 'workspace.edit',
+      ),
+    );
+    // A malformed or denied sibling must keep its original policy outcome.
+    // Decide on the entire batch before any individual request is queued.
+    const rejected = batch.some((r) => r.state !== 'QUEUED');
+    const fileRefusal =
+      !rejected &&
+      calls.some((c) => c.name === 'workspace.edit') &&
+      fileProposalRefusal(
+        this.records,
+        this.artifacts,
+        task,
+        batch,
+        this.host.modelExecution(task.id, operationId)?.request?.prompt,
       );
-      rejected ||= !allowed;
+    const refusal = !rejected && !fileRefusal && inspect ? inspect(batch) : undefined;
+    const reason = fileRefusal || refusal;
+    for (const request of batch) {
+      if (reason) {
+        request.state = 'FAILED';
+        request.reason = reason;
+      } else if (rejected && request.state === 'QUEUED' && request.call.name === 'workspace.edit') {
+        request.state = 'FAILED';
+        request.reason = 'BATCH_ABORTED';
+      }
+      this.records.putRecord('user-tool-request', request.id, request);
     }
-    return rejected;
+    if (
+      fileRefusal ||
+      (rejected && batch.every((r) => r.reason === 'FILE_OUTSIDE_REQUESTED_TARGETS'))
+    )
+      return 'FILE_TARGET_REJECTED';
+    return refusal ?? rejected;
   }
   admitDialogueSearch(
     task: Task,
@@ -139,9 +173,20 @@ export class ToolProposalAdmission {
       frontier: { summary: 'Find public material.', nextSteps: [], unresolved: [] },
       tool: { name: 'net.search', arguments: search },
     });
-    return this.queue(task, turn, turn.operationId, proposal, facts, 0, proposal.tool!, true);
+    const request = this.prepare(
+      task,
+      turn,
+      turn.operationId,
+      proposal,
+      facts,
+      0,
+      proposal.tool!,
+      true,
+    );
+    this.records.putRecord('user-tool-request', request.id, request);
+    return request.state === 'QUEUED';
   }
-  private queue(
+  private prepare(
     task: Task,
     turn: UserTurnRecord,
     operationId: string,
@@ -151,7 +196,7 @@ export class ToolProposalAdmission {
     toolCall: NonNullable<WorkProposal['tool']>,
     dialogueSearch = false,
     outsideTargets = false,
-  ): boolean {
+  ): UserToolRequest {
     const taskId = task.id;
     const grant = this.host.projectGrant(taskId);
     const workspace = this.host.workspace(taskId);
@@ -188,9 +233,8 @@ export class ToolProposalAdmission {
     const id = rootRequestId(operationId, batchIndex);
     const evaluated = evaluateToolRules(this.records, task, id, toolCall, 'PROPOSAL');
     const { view: rules, outcome: hook } = evaluated;
-    const allowed =
+    const policyAllowed =
       hook.decision !== 'VETO' &&
-      !outsideTargets &&
       permitsIssuedEdit(toolCall, execution?.request?.prompt) &&
       !(this.host.ultra(taskId) && ['workspace.edit', 'workspace.run'].includes(toolCall.name)) &&
       capability?.authorizationVersion === task.authorizationVersion &&
@@ -226,6 +270,7 @@ export class ToolProposalAdmission {
                       grant.authorizationVersion === task.authorizationVersion &&
                       capability.snapshotId === grant.snapshotId &&
                       capability.manifestHash === grant.manifestHash);
+    const allowed = policyAllowed && !outsideTargets;
     const request: UserToolRequest = {
       ...this.attribution(execution),
       id,
@@ -276,7 +321,9 @@ export class ToolProposalAdmission {
       call: toolCall,
       argsHash: createHash('sha256').update(canonicalJson(toolCall)).digest('hex'),
       state: allowed ? 'QUEUED' : 'FAILED',
-      reason: allowed ? null : refusalReason(hook.decision === 'VETO', outsideTargets),
+      reason: allowed
+        ? null
+        : refusalReason(hook.decision === 'VETO', policyAllowed && outsideTargets),
       attemptId: null,
       attempt: 0,
       resultBytesReserved: 0,
@@ -286,8 +333,7 @@ export class ToolProposalAdmission {
       resultStatus: null,
       consumedByTurn: null,
     };
-    this.records.putRecord('user-tool-request', id, request);
-    return allowed;
+    return request;
   }
 
   private issuedManifest(hash: string) {

@@ -7,11 +7,13 @@ import {
   type ContextNavigationSource,
 } from './context-navigation.js';
 import { HoraeError } from '../../contracts/src/index.js';
+import { MAX_INSTRUCTION_MODULES } from '../../contracts/src/instructions.js';
 import type { ContextMaterial } from './context-materials.js';
 import type { ContextHistory } from './context-history.js';
 import { extendHistory } from './context-history-digest.js';
 import { fitReasoningHistory } from './reasoning-history-window.js';
 import { fitUserHistory, packetBytes, shrinkDirectories } from './context-user-window.js';
+import { withReadReminder } from './root-instructions.js';
 
 function allocateNavigation(
   material: ContextMaterial,
@@ -190,6 +192,19 @@ export function allocateContext(
       prompt = next;
     }
   } else prompt = extendHistory(material, history, prompt, render, recent);
+  // Advice must not displace required receipts, user input or the selected history.
+  if (
+    input.readPeriod &&
+    !input.reasoning &&
+    !input.reasoningAutoAdvisory &&
+    material.template.modules.length < MAX_INSTRUCTION_MODULES
+  ) {
+    const original = material.template;
+    material.template = withReadReminder(original, input.readPeriod);
+    const advised = render();
+    if (packetBytes(material, advised) <= maxBytes) prompt = advised;
+    else material.template = original;
+  }
   const navigated = allocateNavigation(material, history, prompt, render);
   prompt = navigated.prompt;
   const includedMessageIds = messages

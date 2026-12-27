@@ -110,6 +110,7 @@ export const narrative: Record<string, string> = {
   '其余内容将在回复完成后显示。': 'The rest will appear when the reply is complete.',
   '正在准备 {count} 个工具调用': 'Preparing {count} tool calls',
   正在准备工具调用: 'Preparing a tool call',
+  '模型服务繁忙，{seconds} 秒后重试': 'Model service busy. Retrying in {seconds}s',
   '模型服务限流，{seconds} 秒后重试': 'Rate limited. Retrying in {seconds}s',
   正在重试模型请求: 'Retrying the model request',
   正在等待首段回复: 'Waiting for the first response',
@@ -276,6 +277,14 @@ export const narrative: Record<string, string> = {
   已排队: 'Queued',
   等待恢复: 'Waiting to resume',
   该编辑未应用到工作区: 'This edit was not applied to the workspace',
+  '当前上下文已有完整内容，已跳过重复读取':
+    'Skipped the repeated read. The full contents are already in context.',
+  '再次请求相同内容，已停止自动推进':
+    'The run stopped after another request for the same contents.',
+  '再次提交相同编辑，已停止自动推进': 'The run stopped after the same edit was proposed again.',
+  '已核对成功回执，跳过重复编辑': 'The previous edit was confirmed. The duplicate was skipped.',
+  '部分编辑已完成，本次未写入，请核对剩余修改':
+    'Some edits were already applied. Nothing was written this time. Review the remaining changes.',
   '版本或文件已变化，此批编辑未应用': 'The version or file changed. No edits were applied.',
   '超出编辑限额，此批编辑未应用': 'The edit limit was exceeded. No edits were applied.',
   搜索服务暂时限流: 'Search is temporarily rate limited',
@@ -395,6 +404,8 @@ export const narrative: Record<string, string> = {
   标签页: 'Tab',
   模型提问: 'Question from the assistant',
   有个问题需要你确认: 'Please confirm one detail',
+  '问题或选项中提到的测试结果未经独立验证。':
+    'Test results mentioned in the question or choices have not been independently verified.',
   可选答案: 'Answer choices',
   填入消息: 'Insert into message',
   '已填入消息，确认后发送。': 'Added to your message. Review it before sending.',

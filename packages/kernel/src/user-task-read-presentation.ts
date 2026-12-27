@@ -21,7 +21,7 @@ import {
 } from '../../contracts/src/instructions.js';
 
 interface MessageSource {
-  historicalToolMessage(message: UserMessageRecord): string | undefined;
+  historicalToolMessage(message: UserMessageRecord): { text: string; invalid: boolean } | undefined;
   result(operationId: string):
     | {
         taskId: string;
@@ -106,11 +106,18 @@ export function presentUserMessages(
         ? source.result(message.operationId)
         : null;
     const failure = message.kind === 'invalid' ? result?.failure : undefined;
-    const bytes = internal ? Buffer.alloc(0) : artifacts.read(message.artifactHash);
     const replacement = internal ? undefined : source.historicalToolMessage(message);
-    const unexecutedTool = !!replacement && message.kind === 'answer';
+    const bytes = internal
+      ? Buffer.alloc(0)
+      : replacement
+        ? Buffer.from(replacement.text)
+        : artifacts.read(message.artifactHash);
+    const unexecutedTool = replacement?.invalid;
     let excerpt = bytes.subarray(0, USER_TASK_LIMITS.excerptBytes).toString('utf8');
     if (bytes.length > USER_TASK_LIMITS.excerptBytes) excerpt = excerpt.replace(/\uFFFD$/, '');
+    const diagnosis = failure && modelFailureMessage(failure);
+    const diagnosisOnly = diagnosis && !excerpt.startsWith(diagnosis);
+    const truncated = !diagnosisOnly && bytes.length > USER_TASK_LIMITS.excerptBytes;
     const operation =
       task.status !== 'CANCELLED' && message.operationId !== null
         ? source.operation(task.id, message.operationId)
@@ -127,11 +134,7 @@ export function presentUserMessages(
       modelSource: binding
         ? { provider: binding.provider, model: binding.model, revision: binding.revision }
         : null,
-      excerpt:
-        replacement ??
-        (failure && !excerpt.startsWith(modelFailureMessage(failure))
-          ? modelFailureMessage(failure)
-          : excerpt),
+      excerpt: diagnosisOnly ? diagnosis : excerpt,
       ...(failure && { failure }),
       ...(result?.taskId === task.id &&
       result.reasoningSummary &&
@@ -143,7 +146,12 @@ export function presentUserMessages(
             ...(result.reasoningSummaryTruncated && { reasoningSummaryTruncated: true as const }),
           }
         : {}),
-      truncated: !replacement && bytes.length > USER_TASK_LIMITS.excerptBytes,
+      truncated,
+      ...(replacement &&
+        truncated && {
+          bodyProjection:
+            message.kind === 'tool' ? ('tool-commentary' as const) : ('reply' as const),
+        }),
       historical:
         task.status === 'CANCELLED' ||
         (operation !== null &&

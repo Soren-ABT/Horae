@@ -2,12 +2,16 @@ import { HarnessPolicyAuthority } from './harness-policy.js';
 import {
   type RecordedCompletion,
   checkNativeReceipt,
+  mapNativeResults,
   replayNativeCalls,
   rootRequestId,
   scopedRequestId,
 } from './native-call-plan.js';
 import { MAX_MODEL_CONTEXT_TOKENS } from '../../contracts/src/limits.js';
-import { historicalAgentMdPrompt } from './native-agent-md-history.js';
+import {
+  historicalAgentMdPrompt,
+  historicalProtocolProjection,
+} from './native-agent-md-history.js';
 import { scopeTreatment } from './evaluation-intervention.js';
 import { toolSurfacePolicy } from '../../contracts/src/runtime-learning.js';
 import { ProcedureAuthority } from './procedure-state.js';
@@ -21,14 +25,13 @@ import {
   type ModelExecutionRecord,
   type Task,
 } from '../../contracts/src/index.js';
-import { WorkProposalSchema, type UserToolRequest } from '../../contracts/src/user-task.js';
+import type { UserToolRequest } from '../../contracts/src/user-task.js';
 import type { RealModelBinding } from '../../contracts/src/model-execution.js';
 import type { PriceProfile } from '../../contracts/src/pricing.js';
 import type { Store, ArtifactStore } from '../../storage/src/index.js';
 import {
   buildNativeConversation,
   type NativeCompletion,
-  type NativeExchange,
   type NativeToolDeclaration,
 } from '../../providers/src/native-conversation.js';
 import {
@@ -38,7 +41,14 @@ import {
   nativeToolProposal,
 } from './native-tool-proposal.js';
 import { nativeDialogueResult, NATIVE_DIALOGUE_FUNCTION } from './native-dialogue-control.js';
-import { fitNativeHistory, replayNativeUser } from './native-history-budget.js';
+import { fitNativeHistory, nativeUserWindow, replayNativeUser } from './native-history-budget.js';
+import { codingRecallHeader, fitCodingChat } from './coding-chat.js';
+import { codingSourcesWithoutMemory } from './coding-chat-learning.js';
+import { editGuide } from './coding-chat-guidance.js';
+import type { ChatExchange } from './coding-chat-batch.js';
+import { projectCodingTranscript } from './coding-wire.js';
+import { survivingNativeSources } from './native-source-projection.js';
+import { markReadRecovery } from './read-loop-recovery.js';
 import type { ProviderRequest } from '../../providers/src/types.js';
 import { orderedScopeToolResults } from './scope-tool-history.js';
 import {
@@ -77,6 +87,7 @@ const digest = (value: unknown) => createHash('sha256').update(canonicalJson(val
 export { advertisedToolsInPrompt, nativeToolProposal } from './native-tool-proposal.js';
 
 interface SessionTurn {
+  readPeriod?: import('./read-cycle.js').ReadPeriod;
   operationId: string;
   turnId: string;
   promptHash: string;
@@ -96,6 +107,7 @@ interface NativeSession {
   activeStart: number;
 }
 interface NativePending {
+  readPeriod?: import('./read-cycle.js').ReadPeriod;
   sessionId: string;
   operationId: string;
   turnId: string;
@@ -158,6 +170,7 @@ export class NativeSessionAuthority {
     operationId: string;
     contextArtifactHash?: string;
     binding: RealModelBinding;
+    chatCompletions?: boolean;
     prompt: string;
     maxOutputTokens: number;
     inputCeiling: number;
@@ -248,22 +261,39 @@ export class NativeSessionAuthority {
     let advertised: readonly string[] = [];
     let user = input.prompt;
     let instructions = STRUCTURED_FALLBACK;
+    let codingChat = false,
+      codingRecall = false;
+    const root = !input.scopeId && (!input.consumerKey || input.consumerKey === 'root');
     if (packet) {
-      const root = !input.scopeId && (!input.consumerKey || input.consumerKey === 'root');
       const protocol = nativeTurnProtocol(
         packet,
         root,
         input.prompt.slice(0, at).split('\n').includes(textProtocol.workspaceRequest),
       );
       ({ tools, toolSchema, coordinationSchema, advertised, controls } = protocol);
+      codingChat =
+        !!input.chatCompletions &&
+        root &&
+        packet.mode === 'coding' &&
+        protocol.coding &&
+        input.binding.provider === 'openai' &&
+        !coordinationSchema;
+      codingRecall =
+        codingChat &&
+        protocol.plan.output === 'answer' &&
+        !!protocol.plan.historyFunction &&
+        controls.length === 1;
       delete packet.availableToolCallSchema;
       if (protocol.plan.output === 'answer') projectNativeNavigation(packet);
       instructions = nativeReplyHeader(input.prompt.slice(0, at), packet, protocol.plan);
+      if (root && protocol.coding) markReadRecovery(this.store, input.task, runId, packet);
       user = nativePacketText(
         packet,
         root,
         Array.isArray(input.task.allowedCapabilities) &&
           input.task.allowedCapabilities.includes('workspace.edit'),
+        protocol.coding,
+        codingChat && !controls.length,
       );
     }
     const exchanges = session.turns
@@ -299,77 +329,92 @@ export class NativeSessionAuthority {
         ? instructions +
           '\nHistory was shortened. Reconcile unfinished work with the latest user instructions and recorded outcomes. Check prior side effects before repeating an action.'
         : instructions;
-    // Only a capacity cut *after* the policy/permission/clear boundary can
-    // contribute notes. Older archived turns are not freshly authorized.
-    const historyFloor = start;
-    const currentUser = (index: number, notes: boolean) =>
-      notes && index > historyFloor
-        ? canonicalJson({
-            currentPacket: user,
-            retiredHistory: {
-              authority: 'public-history-extract-not-new-evidence',
-              retiredCount: index - historyFloor,
-              recallable: session.turns
-                .slice(Math.max(historyFloor, index - 8), index)
-                .map((t) => ({
-                  operationId: t.operationId,
-                  turnId: t.turnId,
-                  promptHash: t.promptHash,
-                  completionHash: t.completionHash,
-                })),
-              notes: session.turns.slice(Math.max(historyFloor, index - 4), index).flatMap((t) => {
-                const execution = this.store.getRecord<{
-                  taskId: string;
-                  artifactHash: string | null;
-                }>('operation', t.operationId);
-                if (!execution?.artifactHash || execution.taskId !== input.task.id) return [];
-                try {
-                  const proposal = WorkProposalSchema.parse(
-                    JSON.parse(this.artifacts.read(execution.artifactHash).toString('utf8')),
-                  );
-                  return [
-                    {
-                      turnId: t.turnId,
-                      sourceArtifactHash: execution.artifactHash,
-                      frontier: proposal.frontier,
-                    },
-                  ];
-                } catch {
-                  return [];
-                }
-              }),
-            },
-          })
-        : user;
+    const currentUser = nativeUserWindow(
+      this.store,
+      this.artifacts,
+      input.task.id,
+      user,
+      session.turns,
+      start,
+    );
     const limit = Math.min(input.inputCeiling, MAX_MODEL_CONTEXT_TOKENS);
     const target =
       history === 'KEEP' ? limit : Math.floor(limit * policy.manifest.context.capacityFraction);
-    const fitted = fitNativeHistory(
-      start,
-      session.turns.length,
-      target,
-      (index, records) =>
-        projectToolResults({
-          exchange: exchanges[index - originalActiveStart]!,
-          sourceOperationId: session.turns[index]!.operationId,
-          priceProfileHash: input.binding.priceProfileHash,
-          priceProfile: input.priceProfile,
-          artifacts: this.artifacts,
-          pruning: records,
-        }),
-      (index, retained, notes) =>
-        buildNativeConversation({
-          coordinationSchema,
-          provider: input.binding.provider,
-          prompt: currentUser(index, notes),
-          instructions: currentInstructions(index),
-          maxOutputTokens: input.maxOutputTokens,
-          exchanges: retained,
-          ...(tools ? { tools } : {}),
-          ...(controls.length ? { control: controls } : {}),
-          ...(toolSchema ? { toolSchema } : {}),
-        }),
-    );
+    const projectHistory =
+      root && packet && start < session.turns.length
+        ? historicalProtocolProjection(user, input.task)
+        : undefined;
+    const forwarded = new Set<string>();
+    // Only the selected window may contribute transport-only references.
+    const messageViews = new WeakMap<ProviderRequest, Set<string>>();
+    const chat =
+      codingChat && !start && history !== 'REBASE' && tools && !controls.length
+        ? fitCodingChat({
+            ...input,
+            prompt: user,
+            originalPrompt: input.prompt,
+            turns: session.turns,
+            exchanges,
+            tools,
+            instructions,
+            target,
+            views: messageViews,
+            editGuide: editGuide(this.store, this.artifacts, input.task.id, runId),
+            memorySourcesClear: codingSourcesWithoutMemory(
+              exchanges,
+              this.store.getRecord<RuntimeContextView>('runtime-context-view', input.operationId),
+            ),
+          })
+        : undefined;
+    const fitted =
+      chat ??
+      fitNativeHistory(
+        start,
+        session.turns.length,
+        target,
+        (index, records, limits) => {
+          const exchange = exchanges[index - originalActiveStart]!;
+          const operationId = session.turns[index]!.operationId;
+          return projectToolResults({
+            exchange: projectHistory
+              ? {
+                  ...exchange,
+                  user: projectHistory(exchange.user, (id, hash) =>
+                    forwarded.add(JSON.stringify([operationId, id, hash])),
+                  ),
+                }
+              : exchange,
+            sourceOperationId: operationId,
+            priceProfileHash: input.binding.priceProfileHash,
+            priceProfile: input.priceProfile,
+            artifacts: this.artifacts,
+            pruning: records,
+            limits,
+          });
+        },
+        (index, retained, notes) => {
+          return buildNativeConversation({
+            coordinationSchema,
+            provider: input.binding.provider,
+            prompt: currentUser(index, notes),
+            instructions: currentInstructions(index),
+            maxOutputTokens: input.maxOutputTokens,
+            exchanges: retained,
+            ...(tools ? { tools } : {}),
+            ...(controls.length ? { control: controls } : {}),
+            ...(toolSchema ? { toolSchema } : {}),
+          });
+        },
+        root && packet?.mode === 'coding' && tools
+          ? (request) =>
+              projectCodingTranscript(
+                codingRecall ? codingRecallHeader(request) : request,
+                input.task,
+                messageViews,
+                codingRecall,
+              )
+          : undefined,
+      );
     start = fitted.start;
     const { request, estimated, pruning } = fitted;
     const overflow = estimated > target;
@@ -378,19 +423,24 @@ export class NativeSessionAuthority {
         'CONTEXT_REQUIRED_TOO_LARGE',
         'Required native context exceeds the model capacity',
       );
+    const messageReferences = messageViews.get(request);
+    const survivingSources = survivingNativeSources(
+      exchanges.slice(start - originalActiveStart),
+      session.turns.slice(start),
+      pruning,
+      forwarded,
+      messageReferences,
+    );
     if (start !== session.activeStart) {
       const from = session.activeStart;
       const shadowed = exchanges.slice(0, start - from);
-      const retained = exchanges.slice(start - from);
-      const retainedSources: CompactionSource[] = retained.flatMap((exchange) =>
-        exchange.sources.map((source) => ({
-          id: source.id,
-          kind: source.kind,
-          artifactHash: source.artifactHash,
-          exposure: source.exposure,
-          turnId: null,
-        })),
-      );
+      const retainedSources: CompactionSource[] = survivingSources.map((source) => ({
+        id: source.id,
+        kind: source.kind,
+        artifactHash: source.artifactHash,
+        exposure: source.exposure,
+        turnId: null,
+      }));
       const discarded: CompactionSource[] = shadowed.flatMap((exchange, index) =>
         exchange.sources.map((source) => ({
           id: source.id,
@@ -517,6 +567,7 @@ export class NativeSessionAuthority {
       turnId: input.turnId,
       promptHash,
       advertisedTools: [...advertised],
+      ...(chat?.readPeriod && { readPeriod: chat.readPeriod }),
     } satisfies NativePending);
     const kind = input.scopeId
       ? 'cluster-scope'
@@ -534,7 +585,6 @@ export class NativeSessionAuthority {
         [kind === 'ultra-runtime' ? 'commanderSessionId' : 'sessionId']: id,
       });
     if (input.contextArtifactHash) {
-      const replaced = new Set(pruning.map((record) => record.originalArtifactHash));
       new RuntimeContextAuthority(this.store, this.artifacts).issue({
         ...input,
         contextArtifactHash: input.contextArtifactHash,
@@ -542,14 +592,8 @@ export class NativeSessionAuthority {
         sessionId: id,
         retainedNativeTurns: session.turns.slice(start),
         toolResultPruning: pruning,
-        retainedSources: exchanges
-          .slice(start - originalActiveStart)
-          .flatMap((exchange) => exchange.sources)
-          .map((source) =>
-            source.kind === 'tool' && replaced.has(source.artifactHash)
-              ? { ...source, exposure: 'REFERENCE' as const }
-              : source,
-          ),
+        retainedSources: survivingSources,
+        projectedReferences: messageReferences,
       });
     }
     return { request: { ...request, prompt: input.prompt }, sessionId: id };
@@ -582,6 +626,7 @@ export class NativeSessionAuthority {
       turnId: pending.turnId,
       promptHash: pending.promptHash,
       completionHash,
+      ...(pending.readPeriod && { readPeriod: pending.readPeriod }),
       ...(pending.advertisedTools ? { advertisedTools: pending.advertisedTools } : {}),
     });
     session.revision++;
@@ -592,9 +637,9 @@ export class NativeSessionAuthority {
     session: NativeSession,
     turn: SessionTurn,
     task: Task,
-  ): NativeExchange & { sources: ContextSourceRef[]; pointers: Record<string, string> } {
+  ): ChatExchange & { sources: ContextSourceRef[] } {
     // Where each call's complete result still lives, so a pruned view keeps a pointer.
-    const pointers: Record<string, string> = {};
+    const pointers: Record<string, string> = Object.create(null);
     const view = this.store.getRecord<RuntimeContextView>('runtime-context-view', turn.operationId);
     const sources: ContextSourceRef[] =
       view &&
@@ -637,7 +682,7 @@ export class NativeSessionAuthority {
             .filter((r) => r.sourceOperationId === turn.operationId && r.taskId === session.taskId)
         : [];
     const admitted = entries ? [] : (isolatedReadCalls(completion, advertised) ?? completion.calls);
-    const results = completion.calls.map((call, wireIndex) => {
+    const results = mapNativeResults(completion.calls, entries, pointers, (call, wireIndex) => {
       const entry = entries?.[wireIndex];
       if (entry && 'rejection' in entry)
         return { callId: call.id, content: entry.rejection, failed: true };
@@ -718,7 +763,7 @@ export class NativeSessionAuthority {
         const tool = index === 0 ? proposal?.tool : proposal?.toolBatch?.[index - 1];
         if (
           tool?.name === 'workspace.edit' &&
-          tool.arguments.edits.some((e) => e.op === 'append' || e.op === 'patch')
+          tool.arguments.edits.some((e) => e.op === 'append' || e.op === 'patch' || e.op === 'copy')
         ) {
           const execution = this.store.getRecord<ModelExecutionRecord>(
             'model-execution',
@@ -732,7 +777,7 @@ export class NativeSessionAuthority {
           ) {
             const unsupported = tool.arguments.edits.find(
               ({ op }) =>
-                (op === 'append' || op === 'patch') &&
+                (op === 'append' || op === 'patch' || op === 'copy') &&
                 issuedBeforeEdit(execution.request.prompt, op),
             );
             if (unsupported)
@@ -766,12 +811,15 @@ export class NativeSessionAuthority {
       }
       return { callId: call.id, content, failed };
     });
+    const originalUser = replayNativeUser(user);
     return {
-      user: historicalAgentMdPrompt(replayNativeUser(user), task.id),
+      originalUser,
+      user: historicalAgentMdPrompt(originalUser, task.id),
       completion,
       results,
       sources,
       pointers,
+      ...(entries && { slots: entries.map((e) => ('batchIndex' in e ? e.batchIndex : null)) }),
     };
   }
 }

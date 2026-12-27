@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import type { EditUserInboxQueueInput } from '../../../../packages/contracts/src/user-task.js';
 import { Dialog } from './design/primitives.js';
 import { t } from './i18n.js';
+import { guardChatPaste } from './composer-paste.js';
 
 type Replacement = Extract<EditUserInboxQueueInput['action'], { kind: 'REPLACE' }>;
 
@@ -140,6 +141,7 @@ export function QueueEditor({
                 rows={6}
                 value={message}
                 maxLength={32768}
+                onPaste={guardChatPaste}
                 readOnly={busy}
                 onChange={(e) => {
                   setCopied(false);

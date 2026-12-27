@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import { branchFixture, proposal } from './helpers/backend-branches.js';
+import { addBranchProject, branchFixture, proposal } from './helpers/backend-branches.js';
 import { canonicalJson } from '../packages/contracts/src/index.js';
 import { KnowledgeGenerationSchema } from '../packages/contracts/src/knowledge.js';
 import { KnowledgeAuthority } from '../packages/kernel/src/knowledge-state.js';
@@ -17,6 +17,7 @@ import { RuntimeAuthority } from '../packages/kernel/src/runtime-state.js';
 import {
   userRecordRetentionPolicy,
   userArtifactRetentionPolicy,
+  userEventRetentionPolicy,
   userReceiptValueRetentionPolicy,
 } from '../packages/kernel/src/retention-user-policy.js';
 import { Engine, type ModelResultFacts } from '../packages/kernel/src/engine.js';
@@ -28,6 +29,68 @@ const { prepareReleasedTool, settleReleasedTool } = (await import(
 )) as typeof import('../packages/kernel/src/released-tool.js');
 
 describe('ordinary task retention graph', () => {
+  it.each([false, true])(
+    'retains the file checklist across a recheck and an unverified delivery (native %s)',
+    (native) => {
+      const f = branchFixture(500, native, 'general', '请创建 first.md 和 second.md。');
+      try {
+        addBranchProject(f);
+        f.engine.userEnableWorkspace({
+          taskId: f.taskId,
+          expectedRevision: f.engine.view(f.taskId).task.revision,
+        });
+        f.start();
+        const first = f.issue();
+        expect(first.execution!.request.prompt).toContain('"deliveryProgress"');
+        f.settle(first, proposal('candidate', '已完成。'));
+        expect(f.current().run!.state).toBe('ACTIVE');
+        const second = f.issue();
+        f.settle(second, proposal('candidate', '已完成。'));
+        expect(f.current().run!.reason).toBe('FILE_DELIVERY_UNVERIFIED');
+        const orphan = f.artifacts.put('orphan beside the retained delivery checklist');
+        f.store.releaseOwner(f.owner.id, f.owner.epoch);
+        const plan = planArtifactRetention(f.store, f.artifacts);
+        expect(plan.blockers).toEqual([]);
+        expect(plan.status).toBe('READY');
+        expect(plan.retained.map((r) => r.hash)).toEqual(
+          expect.arrayContaining([
+            first.turn!.contextArtifactHash,
+            second.turn!.contextArtifactHash,
+          ]),
+        );
+        expect(plan.orphanCandidates).toContainEqual({ hash: orphan.hash, bytes: orphan.size });
+        const context = JSON.parse(
+          f.artifacts.read(first.turn!.contextArtifactHash).toString('utf8'),
+        );
+        const packet = JSON.parse(
+          context.prompt.split('BEGIN_TASK_PACKET\n')[1].split('\nEND_TASK_PACKET')[0],
+        );
+        packet.deliveryProgress.targets[0].artifactHash = orphan.hash;
+        expect(() => userArtifactRetentionPolicy('user-context', { ...context, packet })).toThrow(
+          /artifactHash/,
+        );
+        const records = f.store
+          .events(f.taskId)
+          .filter((event) => event.type === 'UserProposalRecorded')
+          .map((event) => event.payload as { detail: { fileDelivery?: string } });
+        expect(records.map((event) => event.detail.fileDelivery)).toEqual([
+          'RECHECK',
+          'UNVERIFIED',
+        ]);
+        const record = records[1]!;
+        expect(() =>
+          userEventRetentionPolicy('UserProposalRecorded', {
+            ...record,
+            detail: { ...record.detail, fileDelivery: 'DELIVERED' },
+          }),
+        ).toThrow();
+      } finally {
+        f.artifacts.close();
+        f.close();
+      }
+    },
+  );
+
   it('closes actual attachment preparation, inbox, two MCP knowledge calls and historical model/tool receipts', async () => {
     const f = branchFixture(2000);
     const backupRoot = mkdtempSync(join(tmpdir(), 'horae-retention-user-'));
@@ -394,7 +457,10 @@ describe('ordinary task retention graph', () => {
       expect(
         f.store.getRecord<{ proposalKind: string }>('user-turn', pending.turn!.id)?.proposalKind,
       ).toBeNull();
-      expect(f.current().messages.at(-1)).toMatchObject({ kind: 'answer', excerpt: envelope.message });
+      expect(f.current().messages.at(-1)).toMatchObject({
+        kind: 'answer',
+        excerpt: envelope.message,
+      });
       f.store.releaseOwner(f.owner.id, f.owner.epoch);
       const plan = planArtifactRetention(f.store, f.artifacts);
       expect(plan.status).toBe('BLOCKED');

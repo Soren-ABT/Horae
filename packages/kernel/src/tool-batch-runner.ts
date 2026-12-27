@@ -5,6 +5,7 @@ import {
   prepareReleasedTool,
   settleFailedTool,
   settleReleasedTool,
+  type FrozenBatchReads,
   type ReleasedToolWork,
 } from './released-tool.js';
 import type { ProjectExecutionOptions } from './project-runner.js';
@@ -43,6 +44,7 @@ export async function runReleasedToolBatch(
   if (!members.length)
     throw new HoraeError('TOOL_BATCH_EMPTY', 'A tool batch needs at least one released call');
   let view = released.find((issued) => issued.request)?.view;
+  const reads: FrozenBatchReads = new Map();
   const result = await runToolBatch<ReleasedToolWork>({
     members,
     ...(options.signal && { signal: options.signal }),
@@ -52,7 +54,7 @@ export async function runReleasedToolBatch(
       // the lane itself keeps going, because an aborted call still owes a record.
       return options.toolWork
         ? options.toolWork(issued, signal)
-        : prepareReleasedTool(client, dataDir, issued, { ...options, signal });
+        : prepareReleasedTool(client, dataDir, issued, { ...options, signal }, reads);
     },
     settle: async (outcome) => {
       const issued = byId.get(outcome.member.requestId)!;

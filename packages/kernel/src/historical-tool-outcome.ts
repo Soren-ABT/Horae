@@ -6,6 +6,7 @@ import {
 import type { ArtifactStore, Store } from '../../storage/src/index.js';
 import { unexecutedToolMessage } from './text-tool-proposal.js';
 import { publicSessionMessagesSql } from './session-public-history.js';
+import { publicReplyFrame } from '../../contracts/src/public-reply-frame.js';
 
 type Reader = Pick<ArtifactStore, 'readRange'> | Pick<ArtifactStore, 'read'>;
 type Inspected = { hash: string; envelope: TextToolEnvelope };
@@ -15,6 +16,7 @@ type Message = Pick<UserMessageRecord, 'role'> &
 /** Older text-only runs sometimes committed the model's tool request as an answer. */
 export class HistoricalToolOutcome {
   private readonly checked = new Map<string, boolean>();
+  private readonly replies = new Map<string, { hash: string; text: string }>();
   constructor(
     private readonly store: Pick<Store, 'db'>,
     private readonly artifacts: Reader,
@@ -54,11 +56,17 @@ export class HistoricalToolOutcome {
       )
       .get({ turnId, operationId, taskId: this.taskId }) as
       { hash: string; native: number | null; completionHash: string | null } | undefined;
+    const text = row && inspected?.hash !== row.hash ? this.readText(row.hash) : undefined;
     const envelope =
-      row &&
-      (inspected?.hash === row.hash
-        ? inspected.envelope
-        : inspectTextToolEnvelope(this.readText(row.hash)));
+      row && (inspected?.hash === row.hash ? inspected.envelope : inspectTextToolEnvelope(text!));
+    if (row && !row.native && !row.completionHash && !envelope && text) {
+      const frame = publicReplyFrame(text);
+      if (frame)
+        this.replies.set(key, {
+          hash: row.hash,
+          text: frame.kind === 'public' ? frame.message : '这次没有收到可显示的答复。',
+        });
+    }
     let invalid = !!envelope && (!row?.native || !!envelope.commentary);
     if (invalid && row?.native && row.completionHash) {
       const completion = JSON.parse(this.readText(row.completionHash));
@@ -70,10 +78,12 @@ export class HistoricalToolOutcome {
 
   message(row: Message, inspected?: Inspected): string | undefined {
     if (row.role !== 'assistant' || !row.turnId || !row.operationId) return;
-    if (row.kind === 'answer')
-      return this.unexecuted(row.turnId, row.operationId, inspected)
-        ? unexecutedToolMessage
-        : undefined;
+    if (row.kind === 'answer') {
+      if (this.unexecuted(row.turnId, row.operationId, inspected)) return unexecutedToolMessage;
+      const reply = this.replies.get(JSON.stringify([row.turnId, row.operationId]));
+      if (reply && row.artifactHash === reply.hash) return reply.text;
+      return;
+    }
     if (row.kind !== 'tool' || !row.artifactHash) return;
 
     // Older native calls sometimes stored a text copy as their public note.
@@ -101,15 +111,24 @@ export class HistoricalToolOutcome {
       return envelope.commentary || 'Requested ' + completion.calls.length + ' tool operation(s).';
   }
 
+  presentation(row: Message) {
+    const text = this.message(row);
+    if (text)
+      return {
+        text,
+        invalid: row.kind === 'answer' && this.unexecuted(row.turnId!, row.operationId!),
+      };
+  }
+
   /** Keep model history and paged recall on the same projected content hash. */
   context(rows: UserMessageRecord[], artifacts: Pick<ArtifactStore, 'put'>): UserMessageRecord[] {
     return rows.map((row) => {
-      const replacement = this.message(row);
+      const replacement = this.presentation(row);
       return replacement
         ? {
             ...row,
-            kind: row.kind === 'tool' ? 'tool' : 'invalid',
-            artifactHash: artifacts.put(replacement).hash,
+            kind: replacement.invalid ? 'invalid' : row.kind,
+            artifactHash: artifacts.put(replacement.text).hash,
           }
         : row;
     });

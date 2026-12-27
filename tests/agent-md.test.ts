@@ -832,6 +832,30 @@ describe('scoped preferences and runtime rules', () => {
       ),
     ).toThrow();
   });
+  it('keeps failed checks visible until the same command succeeds on the current revision', () => {
+    const edit = { name: 'workspace.edit', status: 'OK', revision: 'r1', nextRevision: 'r2' };
+    const pass = { name: 'workspace.run', revision: 'r2', status: 'OK', key: 'tests', exitCode: 0 };
+    const fail = { ...pass, exitCode: 1 };
+    const lint = { ...pass, key: 'lint' };
+    const unavailable = { ...pass, status: 'ENVIRONMENT_UNAVAILABLE', exitCode: null };
+    const check = (...observations: GuidanceObservation[]) =>
+      observedSignals({ observations, revision: 'r2', tools: ['workspace.run'] });
+    expect(check(edit, fail, lint)).toEqual(['check-failed']);
+    expect(check(edit, fail, lint, pass)).toEqual(['check-scope']);
+    expect(check(edit, fail, { ...lint, exitCode: 1 }, pass)).toEqual(['check-failed']);
+    expect(check(edit, pass, fail)).toEqual(['check-failed']);
+    expect(check(edit, unavailable, lint)).toEqual(['check-blocked']);
+    expect(check(edit, unavailable, pass)).toEqual(['check-scope']);
+    expect(check(edit, fail, { ...pass, exitCode: null })).toEqual(['check-failed']);
+    expect(check(edit, fail, { ...pass, revision: 'r1' })).toEqual(['check-failed']);
+    expect(check(edit, { ...fail, revision: 'r1' }, lint)).toEqual(['check-scope']);
+    expect(check(fail, edit, lint)).toEqual(['check-scope']);
+    expect(check(edit, { ...fail, key: undefined }, { ...pass, key: undefined })).toEqual([
+      'check-failed',
+    ]);
+    expect(check(edit, fail, { ...pass, key: undefined })).toEqual(['check-failed']);
+    expect(check(fail, lint)).toEqual(['check-failed']);
+  });
   it('binds notices to actual results, and never treats an unrelated zero exit as verified behavior', () => {
     const edit = receiptObservation('workspace.edit', 'OK', {
       revisionHash: 'r1',

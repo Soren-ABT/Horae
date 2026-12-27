@@ -1,5 +1,6 @@
 import {
   classifyProviderError,
+  contextWindowError,
   type ProviderEvent,
   type ProviderKind,
   type StopReason,
@@ -189,7 +190,10 @@ export async function* normalizeStream(
         const nativeType = text(native.type) ?? text(event.code);
         const status =
           nativeType === 'rate_limit_error' ? 429 : nativeType === 'overloaded_error' ? 503 : 500;
-        yield { type: 'error', error: classifyProviderError({ status }) };
+        yield {
+          type: 'error',
+          error: contextWindowError(event) ?? classifyProviderError({ status }),
+        };
         reason = 'error';
         nativeReason = nativeType;
         terminal = true;
@@ -229,8 +233,14 @@ export async function* normalizeStream(
             text(object(response.incomplete_details).reason) ??
             text(response.status) ??
             String(event.type);
-          if (event.type === 'response.failed') reason = 'error';
-          else if (event.type === 'response.incomplete')
+          if (event.type === 'response.failed') {
+            reason = 'error';
+            const failure = contextWindowError(response.error);
+            if (!streamError && failure) {
+              streamError = true;
+              yield { type: 'error', error: failure };
+            }
+          } else if (event.type === 'response.incomplete')
             reason =
               nativeReason === 'content_filter'
                 ? 'refusal'

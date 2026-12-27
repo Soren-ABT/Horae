@@ -6,6 +6,7 @@ import type {
   ManagerReply,
 } from '../../contracts/src/context-management.js';
 import type { ArtifactStore } from '../../storage/src/index.js';
+import { readContextRange } from './context-range.js';
 
 export const contextDigest = (value: unknown) =>
   createHash('sha256').update(canonicalJson(value)).digest('hex');
@@ -163,45 +164,7 @@ export function contextTrigger(context: CompiledContext, selected: ContextBlock[
   };
 }
 
-export function readContextRange(
-  artifacts: ArtifactStore,
-  block: ContextBlock,
-  offset: number,
-  length: number,
-) {
-  const bytes = artifacts.read(block.artifactHash),
-    limit = block.offsetBytes + block.lengthBytes;
-  if (
-    !Number.isSafeInteger(offset) ||
-    !Number.isSafeInteger(length) ||
-    offset < block.offsetBytes ||
-    offset > limit ||
-    limit > bytes.length ||
-    length < 1
-  )
-    throw new HoraeError('CONTEXT_SOURCE_RANGE', 'Read is outside the authorized source range');
-  if (offset < bytes.length && (bytes[offset]! & 0xc0) === 0x80)
-    throw new HoraeError('CONTEXT_SOURCE_RANGE', 'Offset splits a UTF-8 character');
-  let end = Math.min(limit, offset + length);
-  while (end > offset && end < bytes.length && (bytes[end]! & 0xc0) === 0x80) end--;
-  if (end === offset && offset < limit)
-    throw new HoraeError(
-      'CONTEXT_SOURCE_RANGE',
-      'Read size cannot contain the next UTF-8 character',
-    );
-  // This is an authenticated byte range, not the beginning of a new file.
-  // U+FEFF must survive even when it happens to start the selected range.
-  const content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
-    bytes.subarray(offset, end),
-  );
-  return {
-    content,
-    offsetBytes: offset,
-    lengthBytes: end - offset,
-    nextOffsetBytes: end < limit ? end : null,
-    contentHash: createHash('sha256').update(content).digest('hex'),
-  };
-}
+export { readContextRange } from './context-range.js';
 
 function distinctSelections(rows: Obj[], protectedIds: Set<string>) {
   const keyed = rows.map((row) => ({

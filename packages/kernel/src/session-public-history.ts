@@ -16,15 +16,10 @@ export function sessionMessageExcerpt(
   history?: HistoricalToolOutcome,
 ): SessionMessage {
   const replacement = history?.message(message);
-  if (replacement)
-    return {
-      id: message.id,
-      sequence: message.sequence,
-      role: message.role,
-      text: replacement,
-      truncated: false,
-    };
-  const { bytes, size } = artifacts.readRange(message.artifactHash, 0, maxBytes);
+  const inline = replacement ? Buffer.from(replacement) : undefined;
+  const { bytes, size } = inline
+    ? { bytes: inline.subarray(0, maxBytes), size: inline.length }
+    : artifacts.readRange(message.artifactHash, 0, maxBytes);
   const truncated = bytes.length !== size;
   const text = new TextDecoder().decode(bytes, { stream: truncated });
   return { id: message.id, sequence: message.sequence, role: message.role, text, truncated };

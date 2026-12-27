@@ -16,6 +16,7 @@ export const ProjectInstructionSchema = z.strictObject({
   authority: z.literal('project-guidance-below-explicit-user-instructions'),
 });
 export type ProjectInstruction = z.infer<typeof ProjectInstructionSchema>;
+export const MAX_INSTRUCTION_MODULES = 16;
 export const InstructionManifestSchema = z.strictObject({
   version: z.literal(1),
   templateVersion: z.string().min(1).max(128),
@@ -36,7 +37,7 @@ export const InstructionManifestSchema = z.strictObject({
         byteLength: z.number().int().nonnegative(),
       }),
     )
-    .max(16),
+    .max(MAX_INSTRUCTION_MODULES),
   rootSources: z
     .array(
       z.strictObject({

@@ -158,11 +158,13 @@ export function ActivityBurst({
   task,
   hash,
   proposalHash,
+  caption,
 }: {
   parts: BurstPart[];
   task: UserTaskView;
   hash?: string;
   proposalHash?: string | null;
+  caption?: string;
 }) {
   const [open, setOpen] = useState(false);
   const calls = parts.flatMap(({ group }) => group.entries);
@@ -209,8 +211,8 @@ export function ActivityBurst({
       }}
     >
       <summary className={'flow-head' + (single ? ' tool-card-head' : '')} title={title}>
-        <Icon name={icon} size={16} />
-        <span className="flow-summary">{title}</span>
+        {!caption && <Icon name={icon} size={16} />}
+        <span className="flow-summary">{caption ?? title}</span>
         {calls.length > 1 && !counted && calls.every((call) => call.status === 'OK') && (
           <span className="flow-count">{t('{count} 项', { count: calls.length })}</span>
         )}

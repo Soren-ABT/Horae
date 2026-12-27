@@ -40,6 +40,21 @@ function entry(overrides: Partial<ActivityEntry> & { id: string }): ActivityEntr
 }
 
 describe('groupByTurn', () => {
+  it('explains withheld reads without offering an invented file result', () => {
+    const row = (reason: string) =>
+      rowsOf(entry({ id: 'read', status: 'DENIED', durationMs: null, reason }))[0]!;
+    expect(row('READ_ALREADY_VISIBLE').reason).toContain('跳过重复读取');
+    expect(row('READ_LOOP_STALLED').reason).toContain('停止自动推进');
+    expect(row('READ_ALREADY_VISIBLE')).not.toHaveProperty('readEntry');
+    expect(row('WORKSPACE_ERROR').reason).toBe('WORKSPACE_ERROR');
+    try {
+      setInterfaceLanguage('en-US');
+      expect(row('READ_ALREADY_VISIBLE').reason).toContain('Skipped the repeated read');
+      expect(row('READ_LOOP_STALLED').reason).toContain('The run stopped');
+    } finally {
+      setInterfaceLanguage('zh-CN');
+    }
+  });
   it('uses the same action glyph for proposals, receipts and file rows', () => {
     const read = entry({ id: 'read', tool: 'project.read' });
     const list = entry({ id: 'list', tool: 'project.list' });

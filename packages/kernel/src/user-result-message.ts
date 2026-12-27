@@ -1,8 +1,51 @@
+import { randomUUID } from 'node:crypto';
+import { isReportWork } from './report-work-message.js';
+import type { UserMessageRecord } from '../../contracts/src/user-task.js';
 import type { Store, ArtifactStore } from '../../storage/src/index.js';
 import type { UserResultContext, UserResultPort, ModelResultFacts } from './user-result-types.js';
 import { recoveryNotices } from './tool-recovery.js';
+import { verifiedCodingReply } from './coding-verification.js';
 import { modelFailureMessage } from '../../contracts/src/model-execution.js';
 import { unexecutedToolMessage } from './text-tool-proposal.js';
+
+function projectText(
+  ctx: UserResultContext,
+  host: UserResultPort,
+  store: Store,
+  artifacts: ArtifactStore,
+) {
+  return (text: string, maxCharacters?: number) => {
+    const verified = verifiedCodingReply(store, artifacts, host, ctx, text, maxCharacters);
+    if (!verified) return text;
+    ctx.verification = verified.evidence;
+    return verified.text;
+  };
+}
+
+/** The dashboard and goal ledger are distinct publication surfaces. Keep
+ * the original proposal for hashing, candidate provenance and tool admission. */
+export function resultFrontier(
+  ctx: UserResultContext,
+  host: UserResultPort,
+  store: Store,
+  artifacts: ArtifactStore,
+) {
+  const { frontier, goalProgress, message } = ctx.parsed!;
+  ctx.visibleGoal = goalProgress;
+  if (ctx.task.mode !== 'coding') return frontier;
+  const project = projectText(ctx, host, store, artifacts);
+  const field = (text: string) =>
+    ctx.messageId && text === message && ctx.responseText.length <= 8192
+      ? ctx.responseText
+      : project(text, 8192);
+  if (goalProgress)
+    ctx.visibleGoal = { ...goalProgress, reason: project(goalProgress.reason, 2048) };
+  return {
+    summary: field(frontier.summary),
+    nextSteps: frontier.nextSteps.map(field),
+    unresolved: frontier.unresolved.map(field),
+  };
+}
 
 export function resultMessage(
   ctx: UserResultContext,
@@ -12,8 +55,13 @@ export function resultMessage(
 ): string {
   const { facts, parsed, degraded, responseText, recovery, toolProtocolError } = ctx;
   if (ctx.fileCheck) return ctx.fileCheck.notice;
-  if (parsed || degraded) return responseText;
-  if (recovery === 'answer') return responseText;
+  // Only the public message is projected. Never rewrite the model artifact,
+  // tool arguments, receipt, or a locally generated recovery notice.
+  const publicText = projectText(ctx, host, store, artifacts);
+  if (parsed || degraded || recovery === 'answer') {
+    ctx.responseText = publicText(responseText);
+    return ctx.responseText;
+  }
   if (recovery) return recoveryNotices[recovery];
   if (facts.emptyReply) return '本轮没有收到可用的模型回复。';
   const diagnosis = facts.failure
@@ -50,5 +98,53 @@ export function resultMessage(
   )
     return diagnosis;
   const partial = artifacts.read(facts.partialResponseArtifactHash).toString('utf8');
-  return partial ? diagnosis + '\n\n已收到的部分回复\n\n' + partial : diagnosis;
+  return partial ? diagnosis + '\n\n已收到的部分回复\n\n' + publicText(partial) : diagnosis;
+}
+
+export function recordResultMessage(
+  ctx: UserResultContext,
+  host: UserResultPort,
+  store: Store,
+  artifacts: ArtifactStore,
+): string {
+  const { taskId, operationId, state, turn, parsed, degraded } = ctx;
+  const artifact = artifacts.put(resultMessage(ctx, host, store, artifacts));
+  const message: UserMessageRecord = {
+    ...(ctx.fileCheck &&
+      !ctx.fileCheck.read && {
+        fileDelivery: {
+          phase: ctx.fileCheck.ask ? 'ACCESS' : ctx.fileCheck.retry ? 'RECHECK' : 'UNVERIFIED',
+          ...(ctx.fileCheck.targets && { targets: ctx.fileCheck.targets }),
+          ...(ctx.fileCheck.explanation && { explanation: true as const }),
+          ...(ctx.fileCheck.resumeAtAuthorization !== undefined && {
+            resumeAtAuthorization: ctx.fileCheck.resumeAtAuthorization,
+          }),
+        },
+      }),
+    ...(parsed && isReportWork(parsed.kind, turn) ? { internal: true } : {}),
+    ...(turn.reasoning
+      ? { reasoningWorkUnitId: turn.reasoning.workUnitId }
+      : turn.reasoningAdvisory?.consumer?.scopeId &&
+          turn.reasoningAdvisory.consumer.scopeId !== 'root'
+        ? { reasoningWorkUnitId: turn.reasoningAdvisory.workUnitId }
+        : {}),
+    id: randomUUID(),
+    taskId,
+    sequence: state.nextMessageSequence++,
+    role: 'assistant',
+    inputVersion: turn.inputVersion,
+    contractVersion: turn.contractVersion,
+    artifactHash: artifact.hash,
+    operationId,
+    turnId: turn.id,
+    kind: ctx.fileCheck
+      ? ctx.fileCheck.ask
+        ? 'needs_input'
+        : 'invalid'
+      : parsed?.kind === 'candidate' || ctx.recovery === 'answer'
+        ? 'answer'
+        : (parsed?.kind ?? (degraded ? 'answer' : 'invalid')),
+  };
+  store.putRecord('user-message', message.id, message);
+  return message.id;
 }

@@ -90,11 +90,12 @@ function replacements(
       return edit.op === 'patch'
         ? { matched: false, count, hunk: index + 1 }
         : { matched: false, count };
-    if (
-      edit.op === 'patch' &&
-      (source.slice(at - 1, at + 1) === '\r\n' || source.slice(end - 1, end + 1) === '\r\n')
-    )
-      return { matched: false, count, hunk: index + 1, splitCRLF: true };
+    // Only a whole line ending can be removed. locate already expands LF
+    // in pure CRLF files. Never infer an ending from a mixed source.
+    if (source.slice(at - 1, at + 1) === '\r\n' || source.slice(end - 1, end + 1) === '\r\n')
+      return edit.op === 'patch'
+        ? { matched: false, count, hunk: index + 1, splitCRLF: true }
+        : { matched: false, count, splitCRLF: true };
     const conflict = ranges.find((range) => at < range.end && end > range.at);
     if (conflict) return { matched: false, count, hunk: index + 1, overlaps: conflict.number };
     ranges.push({ at, end, newText: hunk.newText, number: index + 1 });
@@ -106,13 +107,27 @@ function replacements(
     from = end;
   }
   const content = parts.join('') + source.slice(from);
-  if (!mixed) return { matched: true, bytes: preserveFileStyle(Buffer.from(content), previous) };
+  // Do not strip a second leading U+FEFF from a verified no-op.
+  if (content === source) return { matched: true, bytes: Buffer.from(previous) };
+  if (!mixed) {
+    // The full-file formatter consumes one BOM. Restore the header first
+    // when the original body itself starts with U+FEFF.
+    const whole = source.startsWith('\uFEFF') ? '\uFEFF' + content : content;
+    return { matched: true, bytes: preserveFileStyle(Buffer.from(whole), previous) };
+  }
   const bom = original.startsWith('\uFEFF') ? '\uFEFF' : '';
   return { matched: true, bytes: Buffer.from(bom + content) };
 }
 
 /** Materialize the exact candidate bytes without touching the project directory or storing blobs. */
-export function editedContent(edit: WorkspaceEdit, previous?: Buffer): Candidate {
+// A copy always has an absent destination. Its bytes must be supplied
+// separately, from the source entry in the pinned immutable manifest.
+export function editedContent(edit: WorkspaceEdit, previous?: Buffer, source?: Buffer): Candidate {
+  if (edit.op === 'copy') {
+    if (previous !== undefined || !source) return { matched: false, count: 0 };
+    text(source);
+    return { matched: true, bytes: source };
+  }
   const original = previous && text(previous);
   if (edit.op === 'delete') return { matched: true, bytes: null };
   if (edit.op === 'append') {
@@ -127,6 +142,14 @@ export function editedContent(edit: WorkspaceEdit, previous?: Buffer): Candidate
     if (original === undefined || previous === undefined) return { matched: false, count: 0 };
     return replacements(edit, original, previous);
   }
+  // A full write preserves the original leading BOM. If the body did not
+  // change, keep mixed line endings instead of manufacturing a revision.
+  if (
+    edit.op === 'write' &&
+    original !== undefined &&
+    edit.content.replace(/^\uFEFF/, '') === original.replace(/^\uFEFF/, '')
+  )
+    return { matched: true, bytes: Buffer.from(original, 'utf8') };
   const bytes = Buffer.from(edit.content, 'utf8');
   return { matched: true, bytes: previous ? preserveFileStyle(bytes, previous) : bytes };
 }

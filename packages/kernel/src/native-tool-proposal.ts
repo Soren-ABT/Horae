@@ -14,6 +14,9 @@ import {
 } from '../../providers/src/native-conversation.js';
 import type { ProviderRequest } from '../../providers/src/types.js';
 import { isIndependentRead } from './tool-batch.js';
+import { canGroupSiblings, disjointEdits, proposedSiblingVersion, siblingModes, siblingVersion } from './coding-chat-siblings.js';
+import { issuedCodingChat, receiptTools, resolveReceiptPins } from './coding-chat-receipts.js';
+import { atomicReplacements, patchOnWire } from './native-atomic-edits.js';
 import {
   workspaceEditDeclaration,
   logicalNativeToolName,
@@ -98,17 +101,36 @@ export function advertisedToolsInPrompt(prompt?: string): string[] {
   return toolNamesFromEnvelope(promptPacket(prompt)?.availableToolCallSchema);
 }
 
+export function issuedDeliveryProgress(prompt?: string) {
+  return promptPacket(prompt)?.deliveryProgress;
+}
+
+export function issuedReadProgress(prompt?:string) {
+  return promptPacket(prompt)?.requestedRead;
+}
+
 // Only the kernel's original packet can restrict an otherwise allowed edit.
 // This never grants a path. Check every edit in the proposal before queueing any.
 export function outsideIssuedTargets(calls: NonNullable<WorkProposal['tool']>[], prompt?: string) {
   const writes = calls.filter((c) => c.name === 'workspace.edit');
   if (!writes.length) return false;
-  const progress = promptPacket(prompt)?.deliveryProgress as
-    { exclusivePaths?: unknown; targets?: Array<{ path?: unknown }> } | undefined;
-  if (progress?.exclusivePaths !== true) return false;
-  if (!Array.isArray(progress.targets) || !progress.targets.length) return true;
-  const allowed = new Set(progress.targets.map((t) => t?.path));
-  return writes.some((c) => c.arguments.edits.some((e) => !allowed.has(e.path)));
+  const progress = issuedDeliveryProgress(prompt) as
+    | { exclusivePaths?: unknown; targets?: Array<{ path?: unknown; appendOnly?: unknown }> }
+    | undefined;
+  if (!Array.isArray(progress?.targets) || !progress.targets.length)
+    return progress?.exclusivePaths === true;
+  const allowed = new Map(progress.targets.map((t) => [t?.path, t]));
+  // One unnamed file. Before its first receipt, there is no trusted path.
+  // Let the ordinary create-only and approval checks run for a single edit.
+  if (progress.exclusivePaths === true && progress.targets.length === 1 && allowed.has(null))
+    return writes.length !== 1 || writes[0]!.arguments.edits.length !== 1;
+  return writes.some((c) =>
+    c.arguments.edits.some(
+      (e) =>
+        (progress.exclusivePaths === true && !allowed.has(e.path)) ||
+        (allowed.get(e.path)?.appendOnly === true && e.op !== 'append'),
+    ),
+  );
 }
 
 /** Both the wrapper and native paths retain the original packet on the issued request. */
@@ -118,14 +140,15 @@ export function permitsIssuedEdit(
 ): boolean {
   if (call.name !== 'workspace.edit') return true;
   const required = new Set(call.arguments.edits.map((edit) => edit.op));
-  if (!required.has('append') && !required.has('patch')) return true;
+  if (!required.has('append') && !required.has('patch') && !required.has('copy')) return true;
   const envelope = promptPacket(prompt)?.availableToolCallSchema;
-  return (['append', 'patch'] as const).every(
+  if(required.has('copy')&&!toolNamesFromEnvelope(envelope).includes('workspace.read'))return false;
+  return (['append', 'patch','copy'] as const).every(
     (op) => !required.has(op) || workspaceEditDeclaration(envelope, op) === 'offered',
   );
 }
 
-export function issuedBeforeEdit(prompt: string, op: 'append' | 'patch'): boolean {
+export function issuedBeforeEdit(prompt: string, op:'append'|'patch'|'copy'): boolean {
   return workspaceEditDeclaration(promptPacket(prompt)?.availableToolCallSchema, op) === 'legacy';
 }
 
@@ -146,8 +169,12 @@ function legacyWrappedTool(args: unknown): WorkProposal['tool'] {
 export function bindNativeCallGrants(
   completion: NativeCompletion,
   request: ProviderRequest,
+  freshToolResponse = false,
 ): NativeCompletion {
   const offered = advertisedToolsInPrompt(request.prompt);
+  const issued = completion.calls.some((c) => c.name === 'workspace_edit')
+    ? issuedCodingChat(request)
+    : undefined;
   const calls = completion.calls.map((call) => {
     const wrapped = call.name === 'horae_tool' ? legacyWrappedTool(call.arguments) : undefined;
     const name = wrapped?.name ?? logicalNativeToolName(call.name);
@@ -155,8 +182,34 @@ export function bindNativeCallGrants(
     const declared =
       declaresNativeFunction(request.native, nativeToolWireName(name)) ||
       (wrapped && declaresNativeFunction(request.native, 'horae_tool'));
-    return declared && offered.includes(name) ? call : { ...call, notDeclared: true as const };
+    if (!declared || !offered.includes(name)) return { ...call, notDeclared: true as const };
+    if (!issued || call.notDeclared || call.name !== 'workspace_edit') return call;
+    // Only normalize decoded calls. Replay uses the provider's original items.
+    return { ...call, arguments: resolveReceiptPins(call.arguments, issued) };
   });
+  if (
+    calls[0]?.name === 'workspace_edit' &&
+    offered.includes('workspace.edit') &&
+    patchOnWire(request.native) &&
+    atomicReplacements(calls) &&
+    workspaceEditDeclaration(promptPacket(request.prompt)?.availableToolCallSchema, 'patch') ===
+      'offered'
+  )
+    return { ...completion, calls, toolBatchMode: 'atomic-replacements-v1' };
+  if (freshToolResponse && issued) {
+    const version=proposedSiblingVersion(calls);
+    if (canGroupSiblings(completion,calls,request,issued,receiptTools,version))
+      return { ...completion, calls, toolBatchMode:siblingModes[version] };
+  }
+  // Only this request can grant a conversion. Do not reuse an earlier
+  // conversion mode or infer an isolation mode when rebinding a completion.
+  if (
+    completion.toolBatchMode === 'atomic-replacements-v1' ||
+    siblingVersion(completion.toolBatchMode)
+  ) {
+    const { toolBatchMode: _, ...plain } = completion;
+    return { ...plain, calls };
+  }
   return { ...completion, calls };
 }
 
@@ -183,6 +236,10 @@ export function isolatedReadCalls(completion: NativeCompletion, advertised: read
     else if (leadingEdit && (edit || call.notDeclared || resolution.kind !== 'invalid')) return;
   }
   if (accepted.length && accepted.length < completion.calls.length) return accepted;
+}
+
+export function rejectedBatchMessage(rejections: readonly string[]) {
+  return `Native tool batch rejected: ${rejections.join('; ')}. Only the advertised tools exist; tools.discover expands the grant but never invents a tool.`;
 }
 
 export function nativeToolRejection(
@@ -254,15 +311,40 @@ export function nativeToolRejection(
   });
 }
 
-export function nativeToolProposal(
+function selectProposalCalls(
   completion: NativeCompletion,
+  advertised: readonly string[],
+  prompt?: string,
+): NativeCompletion {
+  // Only newly bound completions can enter the atomic path. Preserve every
+  // original wire call for receipt correlation and immutable history.
+  const version=siblingVersion(completion.toolBatchMode);
+  if (
+    (completion.toolBatchMode === 'atomic-replacements-v1' || version) &&
+    advertised.includes('workspace.edit')
+  ) {
+    const edit =
+      version
+        ? disjointEdits(completion.calls,version)
+        : atomicReplacements(completion.calls);
+    if (edit && permitsIssuedEdit(edit, prompt))
+      completion = {
+        ...completion,
+        calls: [{ ...completion.calls[0]!, arguments: edit.arguments }],
+      };
+  }
+  const reads = isolatedReadCalls(completion, advertised);
+  return reads ? { ...completion, calls: reads } : completion;
+}
+
+export function nativeToolProposal(
+  original: NativeCompletion,
   prompt?: string,
   continuation = false,
   advertised: readonly string[] = advertisedToolsInPrompt(prompt),
 ): WorkProposal | null {
-  if (!completion.calls.length && !continuation) return null;
-  const reads = isolatedReadCalls(completion, advertised);
-  if (reads) completion = { ...completion, calls: reads };
+  if (!original.calls.length && !continuation) return null;
+  const completion = selectProposalCalls(original, advertised, prompt);
   let frontier: WorkProposal['frontier'] = {
     summary: 'Continue the current work.',
     nextSteps: [],
@@ -341,7 +423,7 @@ export function nativeToolProposal(
     return {
       version: 1,
       kind: 'progress',
-      message: `Native tool batch rejected: ${rejections.join('; ')}. Only the advertised tools exist; tools.discover expands the grant but never invents a tool.`,
+      message: rejectedBatchMessage(rejections),
       frontier,
     };
   const argumentsByCall = completion.calls.map(
@@ -382,12 +464,18 @@ export function nativeToolProposal(
     tool: calls[0],
     ...(calls.length > 1 ? { toolBatch: calls.slice(1) } : {}),
   });
-  return proposal.success
-    ? proposal.data
-    : {
-        version: 1,
-        kind: 'progress',
-        message: 'Native tool batch rejected: invalid knowledge targets.',
-        frontier,
-      };
+  if (proposal.success) return proposal.data;
+  const oversized = proposal.error.issues.some(
+    (issue) =>
+      (issue.code === 'too_big' && issue.path[0] === 'message') ||
+      (issue.code === 'custom' && issue.message === 'Work proposal exceeds the 64 KiB UTF-8 limit'),
+  );
+  return {
+    version: 1,
+    kind: 'progress',
+    message: oversized
+      ? 'Native tool batch rejected: shorten the commentary or split the work. The whole proposal must fit 64 KiB and the message is limited to 32768 characters.'
+      : 'Native tool batch rejected: invalid knowledge targets.',
+    frontier,
+  };
 }

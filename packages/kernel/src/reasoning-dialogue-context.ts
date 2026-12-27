@@ -1,5 +1,4 @@
 import { dialogueInstructions } from './reasoning-dialogue-prompts.js';
-import { createHash } from 'node:crypto';
 import { isUtf8 } from 'node:buffer';
 import { canonicalJson, HoraeError, type Task } from '../../contracts/src/index.js';
 import type { AttachmentAssociation } from '../../contracts/src/attachments.js';
@@ -14,7 +13,7 @@ import type {
   UserWorkspace,
 } from '../../contracts/src/user-task.js';
 import type { ArtifactStore, Store } from '../../storage/src/index.js';
-import { readContextRange } from './context-candidates.js';
+import { verifiedBytePage } from './context-range.js';
 import { KnowledgeAuthority } from './knowledge-state.js';
 import { orderedScopeToolResults } from './scope-tool-history.js';
 import { findToolVeto } from './tool-rule-matching.js';
@@ -29,7 +28,6 @@ import {
 export { freezeDialogueHistory } from './reasoning-dialogue-history.js';
 
 const INDEX_PAGE_SIZE = 12;
-const hashText = (value: string) => createHash('sha256').update(value).digest('hex');
 
 export interface DialogueHistoryEntry {
   id: string;
@@ -109,7 +107,7 @@ export type DialogueHistoryPage =
       kind: 'source';
       id: string;
       artifactHash: string;
-    } & ReturnType<typeof readContextRange>)
+    } & ReturnType<typeof verifiedBytePage>)
   | DialogueImagePage
   | DialogueUnavailablePage;
 
@@ -449,32 +447,11 @@ export function readDialogueHistory(
       reason: bytes ? 'UNSUPPORTED_MEDIA' : 'MISSING_ORIGINAL',
     };
   }
-  const block = {
-    blockId: entry.id,
-    kind: entry.kind,
-    label: entry.label,
-    artifactHash: request.expectedArtifactHash,
-    required: true,
-    offsetBytes: 0,
-    lengthBytes: bytes.length,
-  };
-  const range = readContextRange(
-    artifacts,
-    block,
-    request.offsetBytes ?? 0,
-    request.maxBytes ?? 8192,
-  );
-  // Buffer decoding preserves a BOM present in the authorized source bytes.
-  const content = bytes
-    .subarray(range.offsetBytes, range.offsetBytes + range.lengthBytes)
-    .toString('utf8');
   return {
     kind: 'source',
     id: entry.id,
     artifactHash: request.expectedArtifactHash,
-    ...range,
-    content,
-    contentHash: hashText(content),
+    ...verifiedBytePage(bytes, request.offsetBytes ?? 0, request.maxBytes ?? 8192),
   };
 }
 

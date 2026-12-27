@@ -41,6 +41,39 @@ export interface ReleasedToolOptions {
 
 export type ReleasedToolFamily = 'project' | 'workspace' | 'knowledge';
 
+/** One synchronous, immutable read can serve identical members of a released
+ * lane. The caller owns this map for that lane only, never for the whole run. */
+export type FrozenBatchReads = Map<
+  string,
+  ReturnType<typeof executeWorkspaceTool> | ReturnType<typeof executeProjectRead>
+>;
+
+function frozenReadKey(request: UserToolRequest, descriptor: ProjectToolDescriptor) {
+  if (
+    !/^(project|workspace)\.(read|list|search)$/.test(descriptor.call.name) ||
+    descriptor.call.name !== request.call.name ||
+    descriptor.argsHash !== request.argsHash ||
+    request.state !== 'DISPATCHED' ||
+    descriptor.requestId !== request.id ||
+    descriptor.attemptId !== request.attemptId
+  )
+    return;
+  return canonicalJson([
+    request.taskId,
+    request.sourceTurnId,
+    request.sourceOperationId,
+    request.inputVersion,
+    request.contractVersion,
+    request.authorizationVersion,
+    request.ruleFingerprint ?? null,
+    descriptor.summary.id,
+    descriptor.summary.manifestHash,
+    descriptor.workspace ?? null,
+    descriptor.argsHash,
+    descriptor.call,
+  ]);
+}
+
 export interface ReleasedToolWork {
   readonly request: UserToolRequest;
   readonly descriptor: ProjectToolDescriptor | KnowledgeToolDescriptor;
@@ -104,6 +137,7 @@ export async function prepareReleasedTool(
   dataDir: string,
   issued: UserToolNextResult,
   options: ReleasedToolOptions = {},
+  reads?: FrozenBatchReads,
 ): Promise<ReleasedToolWork> {
   const { descriptor, request } = issued;
   if (!issued.released || !descriptor || !request)
@@ -118,6 +152,9 @@ export async function prepareReleasedTool(
   if ('mcp' in descriptor)
     throw new HoraeError('MCP_EXECUTOR_REQUIRED', 'Managed MCP requires its own release port');
   await options.toolBarrier?.('after-tool-release', request.id);
+  // Only the batch has an outer cancellation settlement. A standalone
+  // released call must still return its own observation to the actor.
+  if (reads) options.signal?.throwIfAborted();
   if ('knowledge' in descriptor) {
     let result: unknown;
     try {
@@ -142,11 +179,17 @@ export async function prepareReleasedTool(
   }
   let result: unknown;
   try {
-    result = descriptor.workspace
-      ? WorkspaceToolResultSchema.parse(
-          executeWorkspaceTool(dataDir, descriptor.workspace.revisionHash, descriptor.call),
-        )
-      : executeProjectRead(dataDir, descriptor.summary, descriptor.call);
+    const key = reads && frozenReadKey(request, descriptor);
+    const cached = key ? reads?.get(key) : undefined;
+    const observed =
+      cached ??
+      (descriptor.workspace
+        ? WorkspaceToolResultSchema.parse(
+            executeWorkspaceTool(dataDir, descriptor.workspace.revisionHash, descriptor.call),
+          )
+        : executeProjectRead(dataDir, descriptor.summary, descriptor.call));
+    if (key && !cached && observed.status === 'OK') reads?.set(key, observed);
+    result = observed;
   } catch {
     // Count the admitted scan bound when a read fails partway through. An error
     // must never look like a successful empty result or erase consumed capacity.

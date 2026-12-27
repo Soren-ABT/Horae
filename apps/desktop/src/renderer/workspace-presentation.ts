@@ -40,6 +40,9 @@ export const stopReasons: Record<string, string> = {
   // The breaker now fires at 12 and leaves the task READY, so the copy says what
   // actually happened instead of implying the run was killed.
   REPEATED_PROPOSAL: '连续 12 次提交了同一份提案，推进已暂停；补充方向后可以继续。',
+  READ_LOOP_STALLED: '模型反复请求已读过的文件，自动推进已停止。工作区改动已保留，任务尚未交付。',
+  EDIT_LOOP_STALLED:
+    '编辑发生冲突后，模型再次提交了相同的改动。自动推进已停止，已有改动已保留，任务尚未交付。',
   // Only reachable when the turn produced no text at all; a malformed envelope is
   // shown as a normal answer with a note instead.
   INVALID_PROPOSAL: '本轮没有任何可用输出（模型未返回文本）；诊断原件在消息菜单里。',

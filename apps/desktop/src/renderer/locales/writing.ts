@@ -47,7 +47,10 @@ export const writing: Record<string, string> = {
   修改约束: 'Edit constraints',
   '这份旧草稿将作为 Horae 新任务发送，原文和硬约束保留。':
     'Horae will send this draft as a new task with its original text and constraints.',
-  '消息超过 64 KiB，请缩短后发送。': 'Message exceeds 64 KiB. Shorten it before sending.',
+  '任务描述过长，请分段发送或添加为文件。':
+    'The task is too long. Split it into messages or attach it as a file.',
+  '内容过长，未粘贴': 'Too much text to paste',
+  '原草稿已保留。请分段粘贴。': 'Your draft is unchanged. Paste the text in smaller parts.',
   '尚未确认首次发送，可以重试同一条消息。':
     'Delivery is unconfirmed. You can retry the same message.',
   返回草稿重新选择项目: 'Back to draft to choose a project',

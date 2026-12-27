@@ -149,10 +149,10 @@ export function readContextSummary(
     'model-result',
     execution.operationId,
   );
-  const settled =
-    result?.terminal && result.taskId === taskId && result.operationId === execution.operationId
-      ? result
-      : undefined;
+  // A rejected request can carry a diagnosis without a terminal usage record.
+  const bound =
+    result?.taskId === taskId && result.operationId === execution.operationId ? result : undefined;
+  const settled = bound?.terminal ? bound : undefined;
   const reported = settled && reportedUsage(execution.binding.provider, settled.nativeUsage);
   summary.latest = {
     model: execution.binding.model,
@@ -165,7 +165,7 @@ export function readContextSummary(
     outputReserve: meter.outputReserve,
     nativeTools: !!execution.request.native,
     ...(reported && { reported }),
-    ...(settled?.contextWindowExceeded
+    ...(bound?.contextWindowExceeded
       ? { contextLimited: true }
       : settled?.reason === 'truncated' && reported && reported.output >= meter.outputReserve
         ? { outputLimited: true }

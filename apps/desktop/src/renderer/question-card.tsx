@@ -1,11 +1,11 @@
 import { t } from './i18n.js';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type {
   UserQuestionView,
   UserTaskView,
 } from '../../../../packages/contracts/src/user-task.js';
 import { Button } from './design/primitives.js';
-import { workspaceAccessQuestion } from './workspace-access.js';
+import { workspaceAccessQuestion, workspaceAccessSource } from './workspace-access.js';
 import './host-exec.css';
 import './question-card.css';
 
@@ -14,29 +14,42 @@ import './question-card.css';
  * message; the existing composer decides whether to save or advance it.
  */
 export function QuestionCard({ task }: { task: UserTaskView }) {
-  const taskId = task.view.task.id;
-  const revision = task.view.task.revision;
-  const stopReason = task.view.task.stopReason;
+  const { id: taskId, revision } = task.view.task;
+  const source = workspaceAccessSource(task);
+  const questionId = source?.type === 'question' ? source.id : null;
   const [view, setView] = useState<UserQuestionView | null>(null);
+  useEffect(() => {
+    if (!questionId) return;
+    let active = true;
+    void window.horae.getUserQuestion({ taskId }).then(
+      (next) => {
+        if (active) setView(next);
+      },
+      () => {
+        if (active) setView(null);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [taskId, questionId, revision]);
+
+  if (!view || !questionId) return null;
+  // Selection, submission and errors belong to exactly one question. Option
+  // ids are local to that question and may recur on a later turn.
+  return <QuestionAnswer key={JSON.stringify([taskId, questionId])} task={task} view={view} />;
+}
+
+export function QuestionAnswer({ task, view }: { task: UserTaskView; view: UserQuestionView }) {
+  const { id: taskId, revision } = task.view.task;
   const [selected, setSelected] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [appended, setAppended] = useState(false);
 
-  const load = useCallback(async () => {
-    try {
-      setView(await window.horae.getUserQuestion({ taskId }));
-      setError('');
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
-    }
-  }, [taskId]);
-
-  useEffect(() => {
-    void load();
-  }, [load, revision, stopReason]);
-
-  if (!view || view.taskId !== taskId || task.run?.reason !== 'NEEDS_INPUT') return null;
+  const source = workspaceAccessSource(task);
+  if (source?.type !== 'question' || view.taskId !== taskId || view.questionId !== source.id)
+    return null;
   const { question } = view;
   // An option label supplied by the model cannot grant project access.
   if (question.options.some((option) => option.id === 'workspace_access'))
@@ -77,6 +90,11 @@ export function QuestionCard({ task }: { task: UserTaskView }) {
   return (
     <section className="panel-section question-card" aria-label={t('模型提问')}>
       <p className="form-note">{t('有个问题需要你确认')}</p>
+      {view.unverifiedTestClaims && (
+        <p className="form-note" role="note">
+          {t('问题或选项中提到的测试结果未经独立验证。')}
+        </p>
+      )}
       <p className="question-prompt">{view.question.prompt}</p>
       {error && <p role="alert">{error}</p>}
       <div className="question-options" role="group" aria-label={t('可选答案')}>

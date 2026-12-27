@@ -861,6 +861,63 @@ describe('current-root research source integrity', () => {
       RESEARCH_SOURCE_READ_LIMITS.artifacts,
     );
   });
+  it('verifies a UTF-8 page union using inspected windows, including a short last page', () => {
+    const text = '0123456789汉字abc';
+    const f = fixture(text);
+    const first = f.read('PROJECT', 0, 11);
+    const second = f.read('PROJECT', 10, 4);
+    const third = f.read('PROJECT', 13, 11);
+    expect(
+      [first, second, third].map((r) => [r.source.bytesLength, r.result.scannedBytes]),
+    ).toEqual([
+      [10, 19],
+      [3, 5],
+      [6, 6],
+    ]);
+    const full = { ...first.source, bytesLength: Buffer.byteLength(text) };
+    expect(f.resolver().verifySource(full).status).toBe('PASS');
+    expect(f.resolver().listRegisteredSources().items[0]?.readSpan.wholeFile).toBe(true);
+  });
+  it.each([
+    [0, 12, 'FAIL'],
+    [10, 3, 'FAIL'],
+    [10, 4, 'FAIL'],
+    [10, 6, 'FAIL'],
+    [10, 19, 'PASS'],
+  ] as const)(
+    'checks the scan count on a resealed receipt (offset %i, scanned %i)',
+    (offset, scannedBytes, expected) => {
+      const f = fixture('0123456789汉字abc');
+      const first = f.read('PROJECT', 0, 11);
+      const r = offset ? f.read('PROJECT', offset, 4) : first;
+      const resultArtifactHash = f.artifacts.put(canonicalJson({ ...r.result, scannedBytes })).hash;
+      const receiptArtifactHash = f.artifacts.put(
+        canonicalJson({ ...r.receipt, resultArtifactHash }),
+      ).hash;
+      f.store.putRecord('user-tool-request', r.request.id, {
+        ...r.request,
+        resultArtifactHash,
+        receiptArtifactHash,
+      });
+      f.store.appendEvent({
+        taskId: f.task.id,
+        type: 'UserToolResultRecorded',
+        payload: {
+          requestId: r.request.id,
+          attemptId: r.request.attemptId,
+          resultArtifactHash,
+          status: 'OK',
+          historical: false,
+        },
+      });
+      const source = {
+        ...r.source,
+        toolReceiptArtifactHash: receiptArtifactHash,
+        toolResultArtifactHash: resultArtifactHash,
+      };
+      expect(f.resolver().verifySource(source).status).toBe(expected);
+    },
+  );
   it('builds a whole-file roster option only from complete actual read unions and never reads the source body for listing', () => {
     const f = fixture('x'.repeat(30000)),
       first = f.read('PROJECT', 0, 16384);

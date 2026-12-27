@@ -123,6 +123,14 @@ export const WorkspaceEditSchema = z.discriminatedUnion('op', [
         'Use one patch per file. Each oldText must uniquely match the same original file. Hunks cannot overlap. All changes are applied together.',
       ),
   }),
+  z.strictObject({
+    op: z.literal('copy'),
+    path: ProjectPathSchema,
+    expectedHash: z.null(),
+    sourcePath: ProjectPathSchema.describe(
+      'Create one new file from the verified source in this exact revision, unchanged. Omit content. Only when the host offers this copy.',
+    ),
+  }),
 ]);
 export type WorkspaceEdit = z.infer<typeof WorkspaceEditSchema>;
 const [List, Read, Search] = ProjectToolCallSchema.options;
@@ -138,10 +146,24 @@ export const WorkspaceToolCallSchema = z.discriminatedUnion('name', [
         .array(WorkspaceEditSchema)
         .min(1)
         .max(WORKSPACE_LIMITS.edits)
-        .refine(
-          (edits) => new Set(edits.map((edit) => edit.path.toLowerCase())).size === edits.length,
-          'Use one edit per path per batch. Combine changes to the same file in one patch with non-overlapping hunks.',
-        ),
+        .superRefine((edits, context) => {
+          if (edits.length !== 1 && edits.some((e) => e.op === 'copy'))
+            context.addIssue({ code: 'custom', message: 'Submit the verified copy separately.' });
+          const indices = new Map<string, number>();
+          for (const [index, edit] of edits.entries()) {
+            const path = edit.path.toLowerCase();
+            const first = indices.get(path);
+            if (first !== undefined) {
+              context.addIssue({
+                code: 'custom',
+                path: [index, 'path'],
+                message: `Same file as edits[${first}]. Use one edit per path. Combine non-overlapping hunks in one patch if offered.`,
+              });
+              return;
+            }
+            indices.set(path, index);
+          }
+        }),
     }),
   }),
 ]);

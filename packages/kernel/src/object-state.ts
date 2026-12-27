@@ -24,6 +24,17 @@ import {
 import { createWorkspaceRevision } from '../../workspaces/src/index.js';
 import type { ArtifactStore, Store } from '../../storage/src/index.js';
 const hash = (v: unknown) => createHash('sha256').update(canonicalJson(v)).digest('hex');
+// A tool result can have the same bytes in several requests or tasks.
+export function runtimeObjectId(
+  taskId: string,
+  scopeId: string | null,
+  sourceId: string,
+  artifactHash: string,
+  kind: ObjectRef['kind'],
+  label: string,
+) {
+  return 'object-' + hash({ taskId, scopeId, sourceId, artifactHash, kind, label }).slice(0, 48);
+}
 interface ObjectRecord {
   ref: ObjectRef;
   taskId: string;
@@ -66,9 +77,7 @@ export class ObjectAuthority {
     kind: ObjectRef['kind'],
     label: string,
   ): ObjectRef {
-    const id =
-      'object-' +
-      hash({ taskId: task.id, scopeId, sourceId, artifactHash, kind, label }).slice(0, 48);
+    const id = runtimeObjectId(task.id, scopeId, sourceId, artifactHash, kind, label);
     const previous = this.store.getRecord<ObjectRecord>('runtime-object', id);
     if (previous) return previous.ref;
     const content = this.artifacts.read(artifactHash),

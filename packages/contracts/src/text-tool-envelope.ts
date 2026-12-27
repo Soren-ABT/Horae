@@ -96,9 +96,63 @@ function secondProposal(tail: string) {
   return false;
 }
 
+function fields(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+// These shapes only request a fresh proposal. Missing tags, misplaced
+// arguments or an independent preamble never enter dispatch.
+function brokenRead(value: unknown) {
+  if (!fields(value) || typeof value.message !== 'string' || !value.message.trim()) return false;
+  const keys = Object.keys(value);
+  if (value.version === 1 && value.kind === 'progress' && keys.length === 4) {
+    const args = value['workspace.read'] ?? value['project.read'];
+    return (
+      fields(args) &&
+      typeof args.path === 'string' &&
+      Object.keys(args).every((k) => ['path', 'offsetBytes', 'maxBytes'].includes(k))
+    );
+  }
+  if (!fields(value.tool) || !fields(value.frontier) || !fields(value.tool.arguments)) return false;
+  return (
+    (value.version === undefined || value.kind === undefined) &&
+    (value.version === undefined || value.version === 1) &&
+    (value.kind === undefined || value.kind === 'tool') &&
+    keys.every((k) => ['message', 'tool', 'frontier', 'kind', 'version'].includes(k)) &&
+    (value.tool.name === 'workspace.read' || value.tool.name === 'project.read') &&
+    typeof value.tool.arguments.path === 'string' &&
+    typeof value.frontier.summary === 'string' &&
+    Array.isArray(value.frontier.nextSteps) &&
+    Array.isArray(value.frontier.unresolved)
+  );
+}
+function describesRead(prefix: string, value: Record<string, unknown>) {
+  if (
+    !prefix ||
+    prefix.length > 400 ||
+    !fields(value.tool) ||
+    !fields(value.frontier) ||
+    !fields(value.tool.arguments) ||
+    typeof value.tool.arguments.path !== 'string' ||
+    !['workspace.read', 'project.read'].includes(String(value.tool.name)) ||
+    typeof value.message !== 'string'
+  )
+    return false;
+  if (
+    /示例|例如|演示|格式|假设|以下|如下|解释|不要|\b(?:example|sample|how to|explain|format|illustrate|hypothetical|tutorial)\b/iu.test(
+      prefix,
+    )
+  )
+    return false;
+  return (
+    /(?:我(?:将|会|正在|先)|正在|接下来)[^。！\n]{0,16}读取|\b(?:I will|I['’]ll|I am|I['’]m)\s+(?:first\s+)?read(?:ing)?\b/iu.test(
+      prefix,
+    ) && /读取|\bread(?:ing)?\b/iu.test(value.message)
+  );
+}
+
 /** Only a complete root envelope or its own repeated public message may introduce an action. */
 export function inspectTextToolEnvelope(text: string): TextToolEnvelope | undefined {
-  if (!text.includes('"tool"') && !text.includes('\\u')) return;
+  if (!text.includes('"tool"') && !text.includes('\\u') && !text.includes('.read"')) return;
   const input = text.trim();
   // An inline object can be a misplaced wire copy. It can never be an action:
   // only the original line-delimited framing may authorize a text proposal.
@@ -135,10 +189,15 @@ export function inspectTextToolEnvelope(text: string): TextToolEnvelope | undefi
     if (!toolEnvelope(value)) {
       // JSON.parse may have discarded the original kind or version.
       if (duplicate) return malformedEnvelope(body, commentary, fenced, inline);
+      if (!commentary && closed && brokenRead(value))
+        return { kind: 'malformed', commentary, interruptedCall: true };
       return;
     }
     if (!matchesCommentary(commentary, value.message)) {
-      if (!fenced && repeatedNarration(commentary, value.message))
+      if (
+        (!fenced && repeatedNarration(commentary, value.message)) ||
+        describesRead(commentary, value)
+      )
         return { kind: 'malformed', commentary, ambiguous: true };
       return;
     }
@@ -193,7 +252,8 @@ function brokenToolEnvelope(
   second = false,
 ): { message?: string; interruptedCall?: true } | undefined {
   let message: string | undefined;
-  let depth = 0;
+  const openers: string[] = [];
+  let mismatch = false;
   let kind = false,
     version = false,
     frontier = false,
@@ -204,10 +264,12 @@ function brokenToolEnvelope(
     versionValue = /\s*:\s*1(?=\s*(?:[,}]|$))/y;
   for (const match of body.matchAll(tokens)) {
     const token = match[0];
-    if (token === '{' || token === '[') depth++;
-    else if (token === '}' || token === ']') {
-      if (--depth === 0) break;
-    } else if (depth === 1) {
+    if (token === '{' || token === '[') {
+      openers.push(token);
+    } else if (token === '}' || token === ']') {
+      if (openers.pop() !== (token === '}' ? '{' : '[')) mismatch = true;
+      if (openers.length === 0) break;
+    } else if (openers.length === 1) {
       const end = match.index + token.length;
       colon.lastIndex = end;
       if (!colon.test(body)) continue;
@@ -227,7 +289,10 @@ function brokenToolEnvelope(
   // A stream can stop before the last discriminator or its closing delimiter.
   // Missing fields only count for incomplete roots with distinctive metadata.
   // This path can suppress a broken proposal, never authorize an invocation.
-  const interrupted = depth > 0 && message !== undefined && call && frontier && (kind || version);
+  const interrupted =
+    message !== undefined &&
+    call &&
+    ((openers.length > 0 && frontier && (kind || version)) || (mismatch && kind && version));
   return interrupted || (kind && version && (second || frontier || (message !== undefined && call)))
     ? message === undefined
       ? {}

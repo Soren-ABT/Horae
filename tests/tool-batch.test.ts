@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { getEventListeners } from 'node:events';
+import { describe, expect, it, vi } from 'vitest';
 import { HoraeError } from '../packages/contracts/src/index.js';
 import type { UserToolBatchMember, UserToolRequest } from '../packages/contracts/src/user-task.js';
 import {
@@ -271,6 +272,90 @@ describe('tool batch execution', () => {
       [2, 'value-2'],
       [3, 'value-3'],
     ]);
+  });
+
+  it('records the ready prefix while a later read is still pending', async () => {
+    const slow = Promise.withResolvers<number>();
+    const settled: number[] = [];
+    const work = runToolBatch({
+      members: [member(2), member(1), member(0), member(3)],
+      run: (item) => (item.batchIndex === 2 ? slow.promise : Promise.resolve(item.batchIndex)),
+      settle: async (outcome) => {
+        settled.push(outcome.member.batchIndex);
+      },
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const prefix = settled.slice();
+    slow.resolve(2);
+    const result = await work;
+    expect(prefix).toEqual([0, 1]);
+    expect(settled).toEqual([0, 1, 2, 3]);
+    expect(result.outcomes.map((outcome) => outcome.member.batchIndex)).toEqual(settled);
+  });
+
+  it.each([
+    ['TOOL_CANCELLED', 'resolve'],
+    ['TOOL_CANCELLED', 'reject'],
+    ['TOOL_TIMEOUT', 'resolve'],
+    ['TOOL_TIMEOUT', 'reject'],
+  ])('keeps %s when abort listeners synchronously %s the executor', async (code, reaction) => {
+    vi.useFakeTimers();
+    try {
+      const outer = new AbortController();
+      const settled: ToolBatchOutcome<string>[] = [];
+      const abort = vi.fn();
+      const work = runToolBatch<string>({
+        members: [member(0, 20)],
+        signal: outer.signal,
+        run: (_, signal) =>
+          new Promise((resolve, reject) => {
+            signal.addEventListener(
+              'abort',
+              () => {
+                abort();
+                if (reaction === 'resolve') resolve('stale result');
+                else reject(new Error('executor cleanup'));
+              },
+              { once: true },
+            );
+          }),
+        settle: async (outcome) => {
+          settled.push(outcome);
+        },
+      });
+      if (code === 'TOOL_CANCELLED') outer.abort();
+      else vi.advanceTimersByTime(20);
+      const result = await work;
+      outer.abort();
+      vi.advanceTimersByTime(20);
+      expect(abort).toHaveBeenCalledTimes(1);
+      expect(getEventListeners(outer.signal, 'abort')).toHaveLength(0);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(settled).toHaveLength(1);
+      expect(settled[0]).toMatchObject({ ok: false, code, timedOut: code === 'TOOL_TIMEOUT' });
+      expect(result.outcomes).toEqual(settled);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('preserves a completed read when the next executor cancels and throws on startup', async () => {
+    const outer = new AbortController();
+    const settled: string[] = [];
+    const result = await runToolBatch({
+      members: [member(0), member(1), member(2)],
+      signal: outer.signal,
+      run: (item) => {
+        if (item.batchIndex === 0) return Promise.resolve('completed');
+        outer.abort();
+        throw new Error('cancelled during startup');
+      },
+      settle: async (outcome) => {
+        settled.push(outcome.ok ? outcome.value : outcome.code);
+      },
+    });
+    expect(settled).toEqual(['completed', 'TOOL_CANCELLED', 'TOOL_CANCELLED']);
+    expect(result.settlementFailures).toEqual([]);
   });
 
   it('does not discard a sibling when one call fails', async () => {

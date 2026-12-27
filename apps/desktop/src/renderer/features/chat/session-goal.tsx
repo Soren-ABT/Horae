@@ -5,6 +5,7 @@ import type { UserTaskView } from '../../../../../../packages/contracts/src/user
 import { Dialog } from '../../design/primitives.js';
 import { Icon } from '../../icons.js';
 import { locale, t } from '../../i18n.js';
+import { guardChatPaste } from '../../composer-paste.js';
 import type { ComposerEntry } from './composer-controls.js';
 import {
   goalStatus,
@@ -92,6 +93,7 @@ export function GoalEditor({ taskId, base, current, busy, submit, back }: GoalEd
           rows={4}
           required
           maxLength={8192}
+          onPaste={guardChatPaste}
           value={draft.objective}
           placeholder={t('写清要交付什么、如何验证，以及何时需要停下来询问。')}
           onChange={(e) => update({ ...draft, objective: e.target.value })}
