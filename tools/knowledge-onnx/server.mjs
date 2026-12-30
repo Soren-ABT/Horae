@@ -5,6 +5,9 @@ import { MAX_BATCH, validInput } from './engine.mjs';
 
 const HOST = '127.0.0.1';
 const MAX_BODY = 400 * 1024;
+// For slightly oversized requests, drain a bounded tail before closing the
+// socket. Closing during a local upload can discard the HTTP 413 on Windows.
+const MAX_DRAIN = MAX_BODY + 64 * 1024;
 const ALLOWED_FIELDS = new Set(['model', 'input', 'encoding_format', 'dimensions', 'input_type']);
 
 export function generateLocalToken() {
@@ -68,16 +71,18 @@ async function parseInput(request, engine) {
     return { error: 'JSON_REQUIRED', status: 415 };
   }
   const tooLarge = { error: 'BODY_TOO_LARGE', status: 413 };
-  if (Number(request.headers['content-length']) > MAX_BODY) return tooLarge;
+  const declared = Number(request.headers['content-length'] ?? 0);
+  if (declared > MAX_DRAIN) return tooLarge;
   const chunks = [];
   let size = 0;
   let body;
   try {
     for await (const chunk of request.iterator({ destroyOnReturn: false })) {
       size += chunk.length;
-      if (size > MAX_BODY) return tooLarge;
-      chunks.push(chunk);
+      if (size > MAX_DRAIN) return tooLarge;
+      if (declared <= MAX_BODY && size <= MAX_BODY) chunks.push(chunk);
     }
+    if (declared > MAX_BODY || size > MAX_BODY) return tooLarge;
     body = JSON.parse(
       new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, size)),
     );

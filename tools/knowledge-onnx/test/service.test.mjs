@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomInt } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { request as httpRequest } from 'node:http';
 import { test } from 'node:test';
@@ -19,7 +20,16 @@ const valid = { model: stub.modelId, input: ['sample', '中文'] };
 
 async function fixture(t, engine = stub) {
   const token = generateLocalToken();
-  const server = await startEmbeddingServer({ engine, token, port: 0 });
+  // Some Windows ephemeral ranges contain ports that Fetch refuses to use.
+  let server;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      server = await startEmbeddingServer({ engine, token, port: randomInt(49152, 65536) });
+      break;
+    } catch (error) {
+      if (attempt >= 15 || !['EACCES', 'EADDRINUSE'].includes(error.code)) throw error;
+    }
+  }
   t.after(() => server.close());
   const headers = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' };
   const post = (body, extra = {}, path = '/embeddings') =>
@@ -195,6 +205,26 @@ test('strict body, route, model and encoding checks precede inference', async (t
     assert.doesNotMatch(await result.text(), /sample|local-invalid|example\.invalid/);
   }
   assert.equal(called, 0);
+});
+
+test('an upload just above the body limit receives a complete 413 without inference', async (t) => {
+  let calls = 0;
+  const { post } = await fixture(t, {
+    ...stub,
+    embed() {
+      calls++;
+    },
+  });
+  for (const extra of [1, 10240, 65536]) {
+    const data = JSON.stringify(valid);
+    const oversized = data + ' '.repeat(400 * 1024 + extra - Buffer.byteLength(data));
+    for (let n = 0; n < 4; n++) {
+      const response = await post(oversized);
+      assert.equal(response.status, 413);
+      assert.equal((await response.json()).error.code, 'BODY_TOO_LARGE');
+    }
+  }
+  assert.equal(calls, 0);
 });
 
 test('errors remain generic and an overloaded service rejects new work', async (t) => {
