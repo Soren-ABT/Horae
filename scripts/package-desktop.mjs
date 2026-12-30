@@ -1,3 +1,4 @@
+import { indexChildren, windowsPackageLevel } from './production-layout.mjs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -103,17 +104,10 @@ function verifyFiles(base, files) {
   }
 }
 
-function indexInstalledChildren(dependencies, index = new Map()) {
-  for (const pkg of Object.values(dependencies)) {
-    const children = { ...pkg.dependencies, ...pkg.optionalDependencies };
-    if (!Object.keys(children).length) continue;
-    index.set(pkg.path, { ...index.get(pkg.path), ...children });
-    indexInstalledChildren(children, index);
-  }
-  return index;
-}
-
-function copyProductionPackages(dependencies, destination, indexedChildren, inherited = new Map()) {
+function copyProductionPackages(requested, destination, indexedChildren, inherited = new Map()) {
+  const dependencies = windows
+    ? windowsPackageLevel(requested, indexedChildren, inherited)
+    : requested;
   const visible = new Map(inherited);
   for (const [name, pkg] of Object.entries(dependencies)) visible.set(name, pkg.path);
   const installedModules = realpathSync(join(workspace, 'node_modules'));
@@ -167,7 +161,7 @@ function stageRuntime(directory) {
   copyProductionPackages(
     tree.dependencies,
     join(directory, 'node_modules'),
-    indexInstalledChildren(tree.dependencies),
+    indexChildren(tree.dependencies),
   );
   for (const tree of ['dist/apps/cli', 'dist/apps/daemon', 'dist/packages'])
     cpSync(join(workspace, tree), join(directory, tree), {

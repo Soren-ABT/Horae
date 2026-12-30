@@ -4,6 +4,19 @@ import { HoraeError } from '../../contracts/src/index.js';
 import { hostExecEnvironment } from '../../contracts/src/host-exec.js';
 import type { TerminalSize } from '../../contracts/src/session-api.js';
 
+function windowsShellArgs(showBanner: boolean) {
+  // ConPTY transports UTF-8. Windows PowerShell 5.1 otherwise encodes console
+  // writes with the system code page, which can replace names with '?'.
+  const setup = [
+    '[Console]::InputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)',
+    '$OutputEncoding = [Console]::OutputEncoding',
+  ];
+  // -Command suppresses the default banner. Report the actual running engine.
+  if (showBanner)
+    setup.push("[Console]::WriteLine('Windows PowerShell ' + $PSVersionTable.PSVersion)");
+  return ['-NoLogo', '-NoProfile', '-NoExit', '-Command', setup.join('; ')];
+}
+
 /** This interactive shell is owned by the local user controller. */
 export async function launchPty(
   root: string,
@@ -19,7 +32,7 @@ export async function launchPty(
   const shell = windows
     ? join(systemRoot!, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
     : '/bin/sh';
-  const args = windows ? (options.showBanner ? ['-NoProfile'] : ['-NoLogo', '-NoProfile']) : ['-i'];
+  const args = windows ? windowsShellArgs(options.showBanner ?? false) : ['-i'];
   const extra = { TERM: 'xterm-256color' };
   const env = hostExecEnvironment(process.env, extra);
   if (!windows) {

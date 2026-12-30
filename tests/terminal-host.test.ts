@@ -70,6 +70,10 @@ test.skipIf(process.platform !== 'win32')(
       expect(stripVTControlCharacters(all)).toContain('Windows PowerShell');
       expect(stripVTControlCharacters(all)).toContain('PS ' + root + '> ');
       await host.handle({ action: 'RESIZE', taskId, sessionId, cols: 150, rows: 32 });
+      await send(
+        "[Console]::WriteLine('编码'+'='+[Console]::InputEncoding.CodePage+','+[Console]::OutputEncoding.CodePage+','+$OutputEncoding.CodePage)\r",
+      );
+      await waitFor(/编码=65001,65001,65001/u);
       await send('$v = 42\r');
       expect((await host.handle({ action: 'OPEN', taskId }))?.sessionId).toBe(sessionId);
       await send(
