@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import { promisify } from 'node:util';
+import { promisify, stripVTControlCharacters } from 'node:util';
 import { expect, test, vi } from 'vitest';
 import { PtyOutput } from '../packages/control/src/pty-output.js';
 import { canonicalJson } from '../packages/contracts/src/index.js';
@@ -53,7 +53,7 @@ function waitForOutput(client: HoraeClient, ref: TerminalRef, from: number, patt
       const page = await client.readTerminal(ref, after);
       content += decoder.decode(Buffer.from(page.dataBase64, 'base64'), { stream: true });
       after = page.to;
-      const match = pattern.exec(content);
+      const match = pattern.exec(stripVTControlCharacters(content));
       expect(
         match,
         `waiting for ${pattern} after byte ${from}, received through ${after}: ${content.slice(-2000)}`,
@@ -161,23 +161,34 @@ test.skipIf(process.platform !== 'win32')(
       await second.writeTerminal(ref, transferred, 1, input);
       await second.writeTerminal(ref, transferred, 1, input);
       const nextOutput = await waitForOutput(second, ref, firstOutput.after, /PTY_NEXT:2:99/);
+      // Wait for an active PowerShell loop, not a marker printed before the
+      // first cmdlet starts. A missed Ctrl+C leaves a visible sequence of ticks.
       await second.writeTerminal(
         ref,
         transferred,
         2,
-        "[Console]::WriteLine(('PTY_' + 'WAIT')); Start-Sleep -Seconds 25\r",
+        'for ($tick = 1; $tick -le 100; $tick++) { Start-Sleep -Milliseconds 250; ' +
+          "[Console]::WriteLine(('PTY_' + 'WAIT:' + $tick)) }\r",
       );
-      const waiting = await waitForOutput(second, ref, nextOutput.after, /PTY_WAIT/);
+      const waiting = await waitForOutput(second, ref, nextOutput.after, /PTY_WAIT:2\b/);
       await second.writeTerminal(ref, transferred, 3, '\x03');
       // PowerShell flushes its pending input while interrupting Start-Sleep.
-      const prompt = await waitForOutput(second, ref, waiting.after, /PS [^\r\n>]+> /);
+      // ConPTY may move the cursor instead of writing a trailing space.
+      const prompt = await waitForOutput(second, ref, waiting.after, /PS [^\r\n>]+>/);
       await second.writeTerminal(
         ref,
         transferred,
         4,
-        "[Console]::WriteLine(('PTY_' + 'INTERRUPTED:' + $horaeCheck))\r",
+        "[Console]::WriteLine(('PTY_' + 'INTERRUPTED:' + $horaeCheck + ':' + $tick + '!'))\r",
       );
-      const interrupted = await waitForOutput(second, ref, prompt.after, /PTY_INTERRUPTED:2/);
+      const interrupted = await waitForOutput(
+        second,
+        ref,
+        prompt.after,
+        /PTY_INTERRUPTED:2:(\d+)!/,
+      );
+      expect(Number(interrupted.match[1])).toBeGreaterThanOrEqual(2);
+      expect(Number(interrupted.match[1])).toBeLessThanOrEqual(100);
 
       const node = process.execPath.replaceAll("'", "''");
       await second.writeTerminal(
