@@ -275,7 +275,8 @@ try {
         forceCodeSigning: !!release && (windows || mac),
         win: {
           target: 'nsis',
-          signAndEditExecutable: !!release,
+          // Unsigned previews still need Horae's own name and version in Windows.
+          signExecutable: !!release,
           ...(feed?.windowsPublisher && {
             signtoolOptions: { publisherName: feed.windowsPublisher },
           }),

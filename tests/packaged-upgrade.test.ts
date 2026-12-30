@@ -79,6 +79,19 @@ test.runIf(process.platform === 'win32' && !!executable)(
       expect(version).toEqual(expect.any(String));
       expect(info.info.version).toBe(version);
       expect(info.updates).toMatchObject({ state: 'UNAVAILABLE', runningVersion: version });
+      // Explorer reads the executable's resource, independently of app.asar.
+      const { stdout } = await exec(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          '$file = [Diagnostics.FileVersionInfo]::GetVersionInfo($env:HORAE_B6_PACKAGED_EXE); ' +
+            '[Console]::WriteLine($file.ProductName); [Console]::WriteLine($file.FileVersion)',
+        ],
+        { windowsHide: true },
+      );
+      expect(stdout.trim().split(/\r?\n/)).toEqual(['Horae', version]);
       const resources = join(dirname(executable!), 'resources');
       controller = await createDesktopController({
         dataDir,
