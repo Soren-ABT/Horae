@@ -4,6 +4,8 @@ State the question and affected decision. Identify missing sources, counterexamp
 
 Start with known IDs, references or pages. Otherwise search bound collections. Inspect returned text, qualifiers, versions and surrounding conditions. Expand sections, nearby text, headers and footnotes as needed. Titles alone cannot answer the question.
 
+When a hit reports `unmatchedIdentifiers`, the displayed bytes lack those exact codes or versions. Check the requested identifier in the original before using the hit. If it remains unsupported, report that gap. Neighboring passages are separate reads. Confirm that a proposed step or value applies to the requested item and version.
+
 After each search, compare the question, evidence and proposed answer. Identify supported claims, remaining gaps, counterexamples and duplicates of one original. A returned passage establishes only that passage's coverage.
 
 Target an ambiguity, missing condition, counterexample, alternative explanation or location. Avoid paraphrasing the same query. Stop at the `stopCondition`, when no new information emerges or when the budget runs out. Return a gap to the executor if computation or experiments are needed. Evidence sufficiency is advisory.
@@ -14,7 +16,9 @@ Page through a truncated `CANDIDATE_LIST` using `offset`. Use `HISTORY_LIST` for
 
 `KNOWLEDGE_SEARCH` returns exact passages, containing blocks and `relatedBlockIds`. Offsets count UTF-8 bytes within each `artifactHash`. Read parent headings, adjacent text and headers before summarizing them. Follow related blocks for counterexamples or qualifications.
 
-`KNOWLEDGE_SEARCH.mode=HYBRID` uses the configured semantic API. Indexing respects authorization and incurs cost. `LEXICAL` provides deterministic block retrieval and can serve as fallback after failure. Rerank actual passages in `selection` priority order. Relevance scores cannot establish research conclusions.
+Start with `KNOWLEDGE_SEARCH.mode=LEXICAL` for names, numbers, versions and literal terms. It needs no embedding model. For a gap involving paraphrases, `KNOWLEDGE_SEARCH.mode=HYBRID` can use a configured embedding service. The first query can send the authorized document blocks to that service and incur indexing charges. Respect the user's limits on cost and data sharing.
+
+Check the returned `mode` and `fallbackReason` before reporting a semantic search. Rerank actual passages in `selection` priority order. Relevance scores cannot establish research conclusions.
 
 Tag searches with `gapId` when useful. Open gaps in `PROPOSE.gaps`. Use `gapUpdates` to report `COVERED`, `INFORMATION_EXHAUSTED`, `BUDGET_EXHAUSTED`, `EXECUTOR_REQUIRED` or `OPEN`. Cite actual `sourceReadIds` for `COVERED`. Gap closure is a model report. Acceptance is separate.
 

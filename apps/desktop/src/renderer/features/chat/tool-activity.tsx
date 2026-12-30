@@ -8,7 +8,7 @@ import {
 import { Icon } from '../../icons.js';
 import { activityIcon, activityNote, type ActivityGroup } from './activity-format.js';
 import { ActivityBurst } from './activity-burst.js';
-import { ChatContent } from './chat-ui.js';
+import { ChatContent } from './chat-content.js';
 import { projectToolCards, type ToolCard } from './tool-card.js';
 const clusterNames = {
   revise_work: '修订工单',

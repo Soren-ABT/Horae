@@ -1,9 +1,11 @@
 import { t } from '../../i18n.js';
 import { BrowserPageActions } from './browser-page-actions.js';
 import { useBrowserWorkspace } from '../../use-browser-workspace.js';
-import { useId, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { findWorkspaceTools, preferredTools, type ToolId } from './workspace-tools.js';
 import { Icon } from '../../icons.js';
+import { menuOwnsKey } from '../../ui/menu-navigation.js';
+import { visibleElement } from '../../ui/focus-surface.js';
 import type { useSideLauncherController } from './side-launcher-controller.js';
 export type SideLauncherViewProps = ReturnType<typeof useSideLauncherController>;
 export function SideLauncherView({
@@ -148,15 +150,20 @@ function SideLauncherTools({ recent, task, more, setMore, choose }: SideLauncher
   const toggle = useRef<HTMLButtonElement>(null);
   const sections = useRef<HTMLDivElement>(null);
   const savedScroll = useRef(0);
+  const moveFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!moveFocus.current) return;
+    moveFocus.current = false;
+    const panel = sections.current;
+    if (!visibleElement(panel)) return;
+    const target = more ? panel.querySelector('input') : toggle.current;
+    target?.focus({ preventScroll: true });
+    panel.scrollTop = more ? 0 : savedScroll.current;
+  }, [more]);
   const changeLevel = () => {
     if (sections.current && !more) savedScroll.current = sections.current.scrollTop;
+    moveFocus.current = true;
     setMore(!more);
-    requestAnimationFrame(() => {
-      if (!sections.current) return;
-      if (more) toggle.current?.focus({ preventScroll: true });
-      else sections.current.querySelector('input')?.focus({ preventScroll: true });
-      sections.current.scrollTop = more ? savedScroll.current : 0;
-    });
   };
   return (
     <div className="side-launcher-scroll" ref={sections}>
@@ -178,7 +185,7 @@ function SideLauncherTools({ recent, task, more, setMore, choose }: SideLauncher
         </button>
       </header>
       {more ? (
-        <ToolDirectory id={menuId} choose={choose} />
+        <ToolDirectory id={menuId} mode={task.view.task.mode} choose={choose} />
       ) : (
         <>
           <div className="side-tool-grid">
@@ -227,27 +234,49 @@ function SideLauncherTools({ recent, task, more, setMore, choose }: SideLauncher
   );
 }
 
-function ToolDirectory({ id, choose }: { id: string; choose: (id: ToolId) => void }) {
+function ToolDirectory({
+  id,
+  mode,
+  choose,
+}: {
+  id: string;
+  mode: SideLauncherViewProps['task']['view']['task']['mode'];
+  choose: (id: ToolId) => void;
+}) {
   const [query, setQuery] = useState('');
-  const groups = findWorkspaceTools(query);
-  const first = groups[0]?.tools[0];
+  const groups = findWorkspaceTools(query, mode);
+  const first = query.trim() ? groups[0]?.tools[0] : undefined;
+  const hint = id + '-suggestion';
   return (
     <div
       id={id}
       className="side-tool-grid-legacy"
       onKeyDown={(event) => {
-        if (event.nativeEvent.isComposing || event.altKey || event.metaKey || event.ctrlKey) return;
-        if (event.key === 'Enter' && event.target instanceof HTMLInputElement) {
-          if (first && query.trim()) choose(first.id);
-          return;
+        if (!menuOwnsKey(event)) return;
+        if (event.target instanceof HTMLInputElement) {
+          if (event.key === 'Escape' && query) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!event.repeat) setQuery('');
+            return;
+          }
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!event.repeat && first) choose(first.id);
+            return;
+          }
         }
         if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
         const choices = Array.from(
           event.currentTarget.querySelectorAll<HTMLElement>('input,button'),
         );
-        const index = choices.indexOf(document.activeElement as HTMLElement);
+        const index = choices.indexOf(
+          event.currentTarget.ownerDocument.activeElement as HTMLElement,
+        );
         if (index < 0) return;
         event.preventDefault();
+        event.stopPropagation();
         choices[
           (index + (event.key === 'ArrowDown' ? 1 : -1) + choices.length) % choices.length
         ]?.focus();
@@ -258,11 +287,17 @@ function ToolDirectory({ id, choose }: { id: string; choose: (id: ToolId) => voi
         <input
           type="search"
           aria-label={t('查找工作区工具')}
+          aria-describedby={first ? hint : undefined}
           placeholder={t('查找工具')}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
       </label>
+      {first && (
+        <p className="side-tool-suggestion" role="status" id={hint}>
+          {t('按 Enter 打开“{name}”，按 ↑↓ 选择', { name: t(first.title) })}
+        </p>
+      )}
       {!groups.length && (
         <p className="side-muted" role="status">
           {t('没有匹配的工具，试试“文件”或“权限”。')}
@@ -276,12 +311,13 @@ function ToolDirectory({ id, choose }: { id: string; choose: (id: ToolId) => voi
               <button
                 type="button"
                 className="side-tool"
+                data-suggested={first?.id === tool.id || undefined}
                 key={tool.id}
                 onClick={() => choose(tool.id)}
               >
                 <Icon name={tool.icon} size={17} />
                 <span>{t(tool.title)}</span>
-                {tool.shortcut && <kbd>{tool.shortcut}</kbd>}
+                {tool.shortcut && <kbd aria-hidden="true">{tool.shortcut}</kbd>}
               </button>
             ))}
           </div>

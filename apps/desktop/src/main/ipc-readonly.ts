@@ -10,6 +10,8 @@ export const READ_ONLY_METHODS: readonly DesktopCall['method'][] = [
   'mcpServers',
   'mcpAuthorization',
   'mcpTaskGrants',
+  'skillProfile',
+  'skillCatalog',
   'readDesktop',
   'readAssistantPreview',
   'sideBrowser',

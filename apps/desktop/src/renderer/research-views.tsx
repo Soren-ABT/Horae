@@ -1,6 +1,6 @@
 import { t } from './i18n.js';
 import { RESEARCH_UNKNOWN_COVERAGE } from '../../../../packages/contracts/src/research.js';
-import { KnowledgeDocumentPreview } from './features/library/knowledge-library.js';
+import { KnowledgeDocumentPreview } from './features/library/knowledge-document-preview.js';
 import type { ResearchViewModel } from './research-controller.js';
 import { ResearchEditor } from './research-editor-view.js';
 import { claimTypes, unknownLabels } from './research-labels.js';

@@ -225,9 +225,17 @@
     padding: 5px 9px;
   }
 }
-.document-reader-source mark[aria-label='搜索命中'] {
+.document-reader-source mark {
   color: inherit;
-  background: #dceaff;
+  background: var(--accent-soft, #dceaff);
   border-radius: 3px;
-  box-shadow: 0 0 0 2px #dceaff;
+  box-shadow: 0 0 0 2px var(--accent-soft, #dceaff);
+}
+@media (forced-colors: active) {
+  .document-reader-source mark {
+    forced-color-adjust: none;
+    color: HighlightText;
+    background: Highlight;
+    box-shadow: none;
+  }
 }

@@ -1,4 +1,5 @@
-import { useCallback, useLayoutEffect, useReducer } from 'react';
+import { prepareWorkspace } from './workspace-loader.js';
+import { useCallback, useLayoutEffect, useMemo, useReducer } from 'react';
 import type { ConversationRecord } from '../../../../packages/contracts/src/navigation.js';
 import { visibleSurface } from './ui/focus-surface.js';
 import type { ForkConversation } from './workspace-branch.js';
@@ -42,16 +43,21 @@ export function useAppConversationNavigation({
     },
     [setSelected, setProjectId, setScreen, setError],
   );
-  const visibleConversations = navigation.conversations.filter(
-    (item) => item.archived === showArchived,
+  const visibleConversations = useMemo(
+    () => navigation.conversations.filter((item) => item.archived === showArchived),
+    [navigation.conversations, showArchived],
   );
-  const selectConversation = (taskId: string) => {
-    const item = navigation.conversations.find((item) => item.taskId === taskId);
-    setSelected(taskId);
-    setProjectId(item?.projectId ?? null);
-    setScreen('chat');
-    setError('');
-  };
+  const selectConversation = useCallback(
+    (taskId: string) => {
+      prepareWorkspace();
+      const item = navigation.conversations.find((item) => item.taskId === taskId);
+      setSelected(taskId);
+      setProjectId(item?.projectId ?? null);
+      setScreen('chat');
+      setError('');
+    },
+    [navigation.conversations, setSelected, setProjectId, setScreen, setError],
+  );
   const openBranch = (taskId: string) => {
     setSelected(taskId);
     setShowArchived(false);

@@ -1,5 +1,5 @@
 import { t } from './i18n.js';
-import { ChatContent } from './features/chat/chat-ui.js';
+import { ChatContent } from './features/chat/chat-content.js';
 import { budgetAmount } from './presentation.js';
 
 import type { ReasoningDetailViewModel } from './reasoning-detail-controller.js';

@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import type { ModelTaskPlan } from '../../../../packages/contracts/src/model-task-plan.js';
 import type { StoredEvent } from '../shared/types.js';
 import type { AppController } from './app.js';
@@ -49,6 +49,7 @@ export function useSelectedTaskReads({
   connections,
 }: Ports): void {
   const readKey = view ? workspaceTaskReadKey(view.task) : null;
+  const failedRead = useRef(false);
   const legacyModels = useMemo(
     () =>
       JSON.stringify(
@@ -69,29 +70,38 @@ export function useSelectedTaskReads({
     artifactGeneration.current++;
   }, [selected]);
   useEffect(() => {
+    failedRead.current = false;
     if (!selected || !view) return;
     let active = true;
     const current = () =>
       active && !!latestView.current && workspaceTaskReadKey(latestView.current.task) === readKey;
+    const read = async () => {
+      if (!current()) throw new Error('TASK_READ_SCOPE_CHANGED');
+      const mock = latestView.current?.task.modelBinding.provider === 'mock';
+      const [task, taskResourceSnapshot, agents] = await Promise.all([
+        window.horae.getUserTask({ taskId: selected, latest: true, limit: messagePageSize }),
+        window.horae.getTaskModelResources({ taskId: selected }),
+        mock ? Promise.resolve(null) : window.horae.getUserCluster({ taskId: selected, limit: 50 }),
+      ]);
+      if (!current()) throw new Error('TASK_READ_SCOPE_CHANGED');
+      const [plan, rows]: [ModelTaskPlan | null, StoredEvent[]] = task
+        ? [null, []]
+        : await Promise.all([
+            mock ? Promise.resolve(null) : window.horae.getModelTaskPlan(selected),
+            window.horae.getEvents(selected),
+          ]);
+      return { task, taskResourceSnapshot, agents, plan, rows };
+    };
     const reader = new ReadCoordinator(
-      async () => {
-        if (!current()) throw new Error('TASK_READ_SCOPE_CHANGED');
-        const mock = latestView.current?.task.modelBinding.provider === 'mock';
-        const [task, taskResourceSnapshot, agents] = await Promise.all([
-          window.horae.getUserTask({ taskId: selected, latest: true, limit: messagePageSize }),
-          window.horae.getTaskModelResources({ taskId: selected }),
-          mock
-            ? Promise.resolve(null)
-            : window.horae.getUserCluster({ taskId: selected, limit: 50 }),
-        ]);
-        if (!current()) throw new Error('TASK_READ_SCOPE_CHANGED');
-        const [plan, rows]: [ModelTaskPlan | null, StoredEvent[]] = task
-          ? [null, []]
-          : await Promise.all([
-              mock ? Promise.resolve(null) : window.horae.getModelTaskPlan(selected),
-              window.horae.getEvents(selected),
-            ]);
-        return { task, taskResourceSnapshot, agents, plan, rows };
+      () => {
+        failedRead.current = false;
+        return read().catch((error) => {
+          if (current() && !shutdown.current) {
+            failedRead.current = true;
+            setError(error instanceof Error ? error.message : '任务读取失败');
+          }
+          throw error;
+        });
       },
       ({ task, taskResourceSnapshot, agents, plan, rows }) => {
         if (shutdown.current || !current()) return;
@@ -103,9 +113,6 @@ export function useSelectedTaskReads({
       },
     );
     selectedReader.current = reader;
-    void reader.refresh().catch((e) => {
-      if (active && !shutdown.current) setError(e instanceof Error ? e.message : '任务读取失败');
-    });
     return () => {
       active = false;
       reader.dispose();
@@ -113,10 +120,17 @@ export function useSelectedTaskReads({
     };
   }, [selected, readKey]);
   useEffect(() => {
-    void selectedReader.current?.refresh().catch((error) => {
-      if (!shutdown.current) setError(error instanceof Error ? error.message : '任务读取失败');
-    });
-  }, [selected, view?.task.revision, resources?.revision, legacyModels]);
+    // Run once for a new scope, then only on meaningful invalidation. Calling
+    // refresh again during setup queues a redundant post-completion read.
+    failedRead.current = false;
+    void selectedReader.current?.refresh().catch(() => {});
+  }, [selected, readKey, view?.task.revision, resources?.revision, legacyModels]);
+  useEffect(() => {
+    // A failed read after a write must not leave its controls waiting forever.
+    // Retry the read on the next desktop update, even at the same revision.
+    if (failedRead.current && !shutdown.current)
+      void selectedReader.current?.refresh().catch(() => {});
+  }, [view]);
   useEffect(() => {
     if (!conversation?.presetId || !conversation.presetRevision) {
       setFrozenPreset(null);

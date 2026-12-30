@@ -20,6 +20,7 @@ export type SettingsSection =
   | 'browser'
   | 'browserConnections'
   | 'mcp'
+  | 'skills'
   | 'about';
 
 export interface SettingsEntry {
@@ -112,7 +113,7 @@ export const settingsGroups: readonly SettingsGroup[] = [
         label: '键盘快捷键',
         description: '全部快捷键一览',
         icon: 'keyboard',
-        keywords: ['快捷键', 'Ctrl', '撤销', '搜索'],
+        keywords: ['快捷键', 'Ctrl', '撤销', '搜索', 'hotkeys', 'shortcuts'],
       },
       {
         id: 'data',
@@ -191,7 +192,51 @@ export const settingsGroups: readonly SettingsGroup[] = [
         label: 'MCP 服务',
         description: '论文检索、GitHub 和自定义工具连接',
         icon: 'mcp',
-        keywords: ['arXiv', 'OpenAlex', 'GitHub', '科研', 'stdio', 'OAuth', '授权'],
+        keywords: [
+          'arXiv',
+          'OpenAlex',
+          'GitHub',
+          '科研',
+          'stdio',
+          'OAuth',
+          '授权',
+          '工具',
+          '对话授权',
+          '撤回授权',
+          'read_skill',
+          'chat access',
+          'grant',
+          'revoke',
+          '插件',
+          '扩展',
+          'plugins',
+          'tools',
+          'MCP',
+          'integrations',
+        ],
+      },
+      {
+        id: 'skills',
+        label: '技能',
+        description: '查看技能来源，为当前对话选择或停用技能',
+        keywords: [
+          'skills',
+          'SKILL.md',
+          '内置技能',
+          '项目技能',
+          '个人技能',
+          '插件技能',
+          '激活技能',
+          '替换技能',
+          '停用技能',
+          'activate',
+          'replace',
+          'disable',
+          'IEEE',
+          '核对研究证据',
+          '验证修复',
+        ],
+        icon: 'book-open',
       },
       {
         id: 'browser',

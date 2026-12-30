@@ -577,7 +577,11 @@ export class RuntimeSwitchAuthority {
         taskId,
         inputVersion: task.inputVersion,
         contractVersion: task.contractVersion,
-        state: liveState.candidate ? 'STOPPED' : s.resume && s.hostOwnerEpoch === this.host.ownerEpoch ? 'ACTIVE' : 'PAUSED',
+        state: liveState.candidate
+          ? 'STOPPED'
+          : s.resume && s.hostOwnerEpoch === this.host.ownerEpoch
+            ? 'ACTIVE'
+            : 'PAUSED',
         reason: liveState.candidate ? 'DELIVERED' : 'RUNTIME_SWITCH',
         maxSteps: remaining,
         stepsAllocated: 0,

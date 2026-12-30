@@ -11,7 +11,8 @@ import { toast } from '../../ui/toast.js';
 import { CodeBlock } from './code-block.js';
 import { ChatTable } from './chat-table.js';
 import { rehypeTableColumns } from './chat-table-columns.js';
-import { markdownBatches, rehypeStreamingTail } from './streaming-markdown.js';
+import { createMarkdownBatcher, rehypeStreamingTail } from './streaming-markdown.js';
+import { remarkOpenCodeFence } from './open-code-fence.js';
 
 const components: Components = {
   a: ({ href, children }) =>
@@ -54,7 +55,7 @@ const MarkdownBatch = memo(function MarkdownBatch({ text, live }: { text: string
   return (
     <Markdown
       skipHtml
-      remarkPlugins={[remarkGfm, remarkMath, remarkBreaks]}
+      remarkPlugins={[remarkGfm, remarkMath, remarkBreaks, ...(live ? [remarkOpenCodeFence] : [])]}
       rehypePlugins={[
         ...(live ? [rehypeStreamingTail] : []),
         [rehypeTableColumns, { streaming: live }],
@@ -80,14 +81,14 @@ export const ChatContent = memo(function ChatContent({
   id?: string;
   streaming?: boolean;
 }) {
-  const [incremental] = useState(streaming);
+  const [batch] = useState(() => (streaming ? createMarkdownBatcher() : null));
   if (text.length > 131072)
     return (
       <div id={id} className="chat-content chat-prose">
         {text}
       </div>
     );
-  const batches = incremental ? markdownBatches(text) : [text];
+  const batches = batch ? batch(text) : [text];
   return (
     <div id={id} className="chat-content">
       {batches.map((batch, index) => (

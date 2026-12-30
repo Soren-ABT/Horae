@@ -3,8 +3,7 @@ import { ProjectEditor } from './navigation.js';
 type createAppShellCommandsPorts = {
   perform: AppController['perform'];
   projectEditor: AppController['projectEditor'];
-  setProjectId: AppController['setProjectId'];
-  setProjectEditor: AppController['setProjectEditor'];
+  beginProjectSave: AppController['beginProjectSave'];
   setSelected: AppController['setSelected'];
   setScreen: AppController['setScreen'];
 };
@@ -21,6 +20,7 @@ export function createAppShellCommands(
     },
     saveProject: async (value) => {
       await props.perform('save-project', async () => {
+        const commit = props.beginProjectSave();
         const saved = props.projectEditor
           ? await window.horae.updateNavigationProject({
               projectId: props.projectEditor.id,
@@ -28,8 +28,7 @@ export function createAppShellCommands(
               ...value,
             })
           : await window.horae.createNavigationProject({ id: crypto.randomUUID(), ...value });
-        props.setProjectId(saved.id);
-        props.setProjectEditor(undefined);
+        if (!commit(saved)) return;
         props.setSelected(null);
         props.setScreen('chat');
       });

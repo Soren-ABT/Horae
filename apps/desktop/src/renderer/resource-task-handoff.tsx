@@ -10,7 +10,8 @@ import type {
   ModelResourceCatalog,
   TaskResourceSnapshot,
 } from '../../../../packages/contracts/src/model-resources.js';
-import { modes } from './presentation.js';
+import type { WorkMode } from './presentation.js';
+import { TaskModeChoice } from './task-mode.js';
 
 export function requestModeSwitch(
   task: UserTaskView,
@@ -33,20 +34,18 @@ export function requestModeSwitch(
   });
 }
 
-export function ResourceTaskHandoff({
-  task,
-  snapshot,
-  busy,
-  perform,
-  onArtifact,
-}: {
+type HandoffProps = {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   task: UserTaskView;
   snapshot: TaskResourceSnapshot;
   busy: string;
   perform: (label: string, job: () => Promise<unknown>) => Promise<void>;
   onArtifact: (hash: string) => void;
-}) {
-  const [modelId, setModelId] = useState('');
+};
+
+export function ResourceTaskHandoff(props: HandoffProps) {
+  const { task, snapshot, busy, perform, onArtifact } = props;
   const [switchModel, setSwitchModel] = useState('');
   const target = task.runtime?.binding.architecture === 'ULTRA' ? 'SINGLE' : 'ULTRA';
   const switchPool = snapshot.pools.find(
@@ -54,16 +53,6 @@ export function ResourceTaskHandoff({
   );
   const transition = task.runtime?.architectureSwitch;
   const switching = transition && ['DRAINING', 'BLOCKED'].includes(transition.state);
-  const [mode, setMode] = useState<'general' | 'coding' | 'research'>(
-    task.view.task.mode === 'reasoning' ? 'general' : task.view.task.mode,
-  );
-  const [reason, setReason] = useState('');
-  const [confirmed, setConfirmed] = useState(false);
-  const pool = snapshot.pools.find(
-    (p) =>
-      p.role ===
-      (snapshot.preferences.strategy === 'ULTRA' ? 'COMMANDER' : snapshot.preferences.executorPool),
-  );
   return (
     <section className="task-handoff" aria-label={t('任务模型交接')}>
       {task.runtime && (
@@ -136,83 +125,149 @@ export function ResourceTaskHandoff({
           </button>
         </div>
       )}
-      <details>
-        <summary>
-          {snapshot.preferences.strategy === 'ULTRA' ? t('更换指挥者') : t('更换执行者')}
-        </summary>
-        <form
-          className="handoff-body"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!modelId || !reason.trim() || !confirmed) return;
-            void perform('resource-root-handoff', async () => {
-              await window.horae.handoffTaskModelResources({
-                taskId: task.view.task.id,
-                expectedRevision: task.view.task.revision,
-                modelEntryId: modelId,
-                mode,
-                reason: reason.trim(),
-              });
-              setReason('');
-              setConfirmed(false);
-            });
-          }}
-        >
-          <label>
-            {t('工作领域')}
-            <select
-              aria-label={t('接续工作领域')}
-              value={mode}
-              onChange={(e) => setMode(e.target.value as typeof mode)}
-            >
-              {modes.map((item) => (
-                <option value={item.id} key={item.id}>
-                  {item.title} · {t(item.description)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            {t('接续模型')}
-            <select
-              aria-label={t('接续模型')}
-              value={modelId}
-              onChange={(e) => setModelId(e.target.value)}
-            >
-              <option value="">{t('选择本任务已授权模型')}</option>
-              {pool?.members.map((member) => (
-                <option key={member.modelEntryId} value={member.modelEntryId}>
-                  {member.label} · {member.slot.modelBinding.model}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            {t('交接原因')}
-            <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={2048} />
-          </label>
-          <label className="inline-check">
-            <input
-              type="checkbox"
-              checked={confirmed}
-              onChange={(e) => setConfirmed(e.target.checked)}
-            />
-            {t('允许接续模型读取本任务历史和获准资料。')}
-          </label>
-          <p className="form-note">
-            {t('先暂停并收束未决工作。交接保留历史，完成后由你继续推进。')}
-          </p>
-          <button
-            className="primary-button"
-            disabled={
-              !!busy || !task.allowedActions.migrate || !modelId || !reason.trim() || !confirmed
-            }
-          >
-            {t('保存交接')}
-          </button>
-        </form>
-      </details>
+      <ResourceModeForm
+        key={JSON.stringify([
+          task.view.task.id,
+          task.root.modelBinding.revision,
+          task.view.task.mode,
+          snapshot.artifactHash,
+        ])}
+        {...props}
+      />
     </section>
+  );
+}
+
+function ResourceModeForm({ task, snapshot, busy, perform, open, onOpenChange }: HandoffProps) {
+  const current = task.view.task.mode;
+  const [mode, setMode] = useState<WorkMode | null>(current === 'reasoning' ? null : current);
+  const [modelId, setModelId] = useState('');
+  const [reason, setReason] = useState('');
+  const [consent, setConsent] = useState<number | null>(null);
+  const { revision, status } = task.view.task;
+  const ready = task.allowedActions.migrate;
+  const locked = !!busy || !ready;
+  const confirmed = ready && consent === revision;
+  const commander = snapshot.preferences.strategy === 'ULTRA';
+  const pool = snapshot.pools.find(
+    ({ role }) => role === (commander ? 'COMMANDER' : snapshot.preferences.executorPool),
+  );
+  const members = pool?.members ?? [];
+  const selected = members.find((member) => member.modelEntryId === modelId);
+  const canSave = !locked && confirmed && !!mode && !!selected && !!reason.trim();
+  return (
+    <details
+      open={open}
+      onToggle={(event) => {
+        if (!event.currentTarget.open) setConsent(null);
+        onOpenChange(event.currentTarget.open);
+      }}
+    >
+      <summary>
+        {t('模型与模式交接')} <span>{commander ? t('更换指挥者') : t('更换执行者')}</span>
+      </summary>
+      <form
+        className="handoff-body"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!mode || !canSave) return;
+          const summary = event.currentTarget.parentElement?.querySelector('summary');
+          void perform('resource-root-handoff', async () => {
+            await window.horae.handoffTaskModelResources({
+              taskId: task.view.task.id,
+              expectedRevision: revision,
+              modelEntryId: modelId,
+              mode,
+              reason: reason.trim(),
+            });
+            setReason('');
+            setConsent(null);
+            onOpenChange(false);
+            if (
+              document.activeElement === document.body ||
+              summary?.parentElement?.contains(document.activeElement)
+            )
+              summary?.focus({ preventScroll: true });
+          });
+        }}
+      >
+        <TaskModeChoice
+          current={current}
+          value={mode}
+          disabled={locked}
+          onChange={(next) => {
+            setMode(next);
+            setConsent(null);
+          }}
+        />
+        {!ready ? (
+          <p className="model-reason" role="status">
+            {['ACCEPTED', 'CANCELLED'].includes(status)
+              ? t('已结束的对话无法交接。')
+              : t('先暂停推进，并完成未决调用和工具核对，再进行交接。')}
+          </p>
+        ) : (
+          !mode && <p className="form-note">{t('先选择接续的工作模式。')}</p>
+        )}
+        <label>
+          {t('接续模型')}
+          <select
+            aria-label={t('接续模型')}
+            value={modelId}
+            disabled={locked}
+            onChange={(e) => {
+              setModelId(e.target.value);
+              setConsent(null);
+            }}
+          >
+            <option value="">{t('选择本任务已授权模型')}</option>
+            {members.map((member) => {
+              const model = member.slot.modelBinding.model;
+              const ambiguous = members.some(
+                (other) =>
+                  other !== member &&
+                  other.label === member.label &&
+                  other.slot.modelBinding.model === model,
+              );
+              return (
+                <option key={member.modelEntryId} value={member.modelEntryId}>
+                  {member.label}
+                  {model !== member.label ? ' · ' + model : ''}
+                  {ambiguous ? ' · ' + member.modelEntryId : ''}
+                </option>
+              );
+            })}
+          </select>
+        </label>
+        <label>
+          {t('交接原因')}
+          <input
+            value={reason}
+            disabled={locked}
+            onChange={(e) => setReason(e.target.value)}
+            maxLength={2048}
+            placeholder={t('例如：转入实验分析，或更换接续模型')}
+          />
+        </label>
+        <p className="form-note">
+          {t(
+            '目标、硬约束、历史、手动授权和已用额度会保留。默认论文服务随模式调整。旧候选与修改审查需要重新确认。',
+          )}
+        </p>
+        <label className="handoff-confirm">
+          <input
+            type="checkbox"
+            disabled={locked || !selected || !mode}
+            checked={confirmed}
+            onChange={(e) => setConsent(e.target.checked ? revision : null)}
+          />
+          {t('允许接续模型读取本任务历史和获准资料。')}
+        </label>
+        <button className="primary-button" disabled={!canSave}>
+          {t('保存交接')}
+        </button>
+      </form>
+    </details>
   );
 }
 

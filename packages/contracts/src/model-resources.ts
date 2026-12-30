@@ -126,6 +126,8 @@ export const ModelCapabilitiesSchema = z
         dimensions: z.number().int().min(1).max(3072),
         version: z.string().trim().min(1).max(100),
         normalization: z.literal('L2'),
+        /** Explicit extension for asymmetric, self-hosted loopback models. */
+        sendInputType: z.literal(true).optional(),
       })
       .optional(),
   })

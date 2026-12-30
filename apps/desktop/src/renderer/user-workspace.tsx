@@ -24,6 +24,7 @@ import { WorkspaceView } from './workspace-dock-view.js';
 import { useWorkspaceHistoryRead } from './workspace-history-read.js';
 import { useWorkspaceMessageNavigation } from './workspace-message-navigation.js';
 import { useWorkspacePermissionRead } from './workspace-permission-read.js';
+import { useWorkspaceWriteSync } from './workspace-write-sync.js';
 import { workspacePanelNames } from './workspace-presentation.js';
 import { createWorkspaceReasoningAction } from './workspace-reasoning-action.js';
 import { workspaceReasoningState } from './workspace-reasoning-state.js';
@@ -495,9 +496,9 @@ export function useUserWorkspaceController({
   const revokeAttachment = createWorkspaceAttachmentAction({ cancelled, view, isPending, perform });
   const manifest = task.instructionManifest;
   const pendingApproval = approvals.view?.requests.find((request) => request.status === 'PENDING');
-  const commandActions = useRef({ openPanel, openCandidate, openSide: showWorkspaceTab });
-  commandActions.current = { openPanel, openCandidate, openSide: showWorkspaceTab };
-  useWorkspaceCommands({ onCommandsChange, panelNames, commandActions, view, candidate });
+  const commandActions = useRef({ openPanel, setHandoffOpen, openSide: showWorkspaceTab });
+  commandActions.current = { openPanel, setHandoffOpen, openSide: showWorkspaceTab };
+  useWorkspaceCommands({ onCommandsChange, panelNames, commandActions, view });
   // The reference folds a turn's tool calls under its "用时 …" row. The calls are
   // therefore rendered by the assistant reply, and the proposal messages for the
   // same turn are skipped; a turn with no reply keeps its cards.
@@ -685,7 +686,8 @@ type UserTaskWorkspaceProps = Parameters<typeof useUserWorkspaceController>[0] &
   BranchWorkspaceNavigation;
 
 function UserTaskWorkspaceInstance(props: UserTaskWorkspaceProps) {
-  const model = useUserWorkspaceController(props);
+  const writes = useWorkspaceWriteSync(props.task.view.task, props);
+  const model = useUserWorkspaceController({ ...props, ...writes });
   const appendNote = useEffectEvent((event: Event) => {
     const { taskId, text } = (event as CustomEvent<{ taskId: string; text: string }>).detail;
     if (taskId === model.view.task.id)

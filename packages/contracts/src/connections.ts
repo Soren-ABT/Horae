@@ -76,7 +76,7 @@ export type ConnectionProbeCode =
 export interface ConnectionProbeResult {
   connectionId: string;
   revision: number;
-  profile: 'short-text-connectivity-v1';
+  profile: 'short-text-connectivity-v1' | 'embedding-v1';
   status: 'SUCCESS' | 'REACHABLE' | 'FAILED' | 'CANCELLED';
   code: ConnectionProbeCode;
   elapsedMs: number;

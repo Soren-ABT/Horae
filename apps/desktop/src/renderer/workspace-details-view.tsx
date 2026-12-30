@@ -2,7 +2,7 @@ import { t } from './i18n.js';
 import { Activity } from 'react';
 import { AGENT_MD_SIGNALS } from '../../../../packages/contracts/src/agent-md.js';
 import { ApprovalHistory } from './approval-ui.js';
-import { ChatContent } from './features/chat/chat-ui.js';
+import { ChatContent } from './features/chat/chat-content.js';
 import { UserKnowledge } from './knowledge.js';
 import { budgetAmount } from './presentation.js';
 import { UserProject } from './project.js';
@@ -254,6 +254,8 @@ export function WorkspaceDetailsContent(props: WorkspaceDetailsContentProps) {
         <>
           <ResourceTaskHandoff
             task={props.task}
+            open={props.handoffOpen}
+            onOpenChange={props.setHandoffOpen}
             snapshot={props.taskResources}
             busy={props.busy}
             perform={props.perform}

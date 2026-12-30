@@ -1,3 +1,4 @@
+import { useId, useRef } from 'react';
 import { t } from '../../i18n.js';
 import { ScheduledTaskRow } from './scheduled-task-row.js';
 import {
@@ -11,60 +12,45 @@ import {
 import { ScheduleDialog } from './schedule-dialog.js';
 import { ScheduledHistory } from './scheduled-history.js';
 import type { useScheduledSidebarController } from './scheduled-sidebar-controller.js';
+import { menuOwnsKey } from '../../ui/menu-navigation.js';
 import { usePopupMenu } from '../../ui/popup-menu.js';
 export type ScheduledSidebarViewProps = ReturnType<typeof useScheduledSidebarController> & {
   onOpenTask: (taskId: string) => void;
 };
-export function ScheduledSidebarView({
-  controlTask,
-  trash,
-  setTrash,
-  query,
-  setQuery,
-  searchOpen,
-  setSearchOpen,
-  filterOpen,
-  setFilterOpen,
-  menuFor,
-  setMenuFor,
-  dialog,
-  setDialog,
-  historyTask,
-  setHistoryId,
-  closeHistory,
-  onOpenTask,
-  statusFilter,
-  hasStatusFilter,
-  empty,
-  showNoMatches,
-  setStatusFilter,
-  collapsed,
-  setCollapsed,
-  error,
-  load,
-  groups,
-  failuresFor,
-  acknowledge,
-}: ScheduledSidebarViewProps) {
+export function ScheduledSidebarView(props: ScheduledSidebarViewProps) {
+  const {
+    controlTask,
+    editTask,
+    trash,
+    setTrash,
+    menuFor,
+    setMenuFor,
+    dialog,
+    setDialog,
+    historyTask,
+    setHistoryId,
+    closeHistory,
+    onOpenTask,
+    empty,
+    showNoMatches,
+    collapsed,
+    setCollapsed,
+    error,
+    load,
+    groups,
+    failuresFor,
+    acknowledge,
+  } = props;
   const now = new Date();
   const viewerZone = systemTimeZone();
   return (
     <div className="scheduled-sidebar">
-      <ScheduledSidebarTitle
-        {...{
-          query,
-          setQuery,
-          searchOpen,
-          setSearchOpen,
-          filterOpen,
-          setFilterOpen,
-          setMenuFor,
-          statusFilter,
-          hasStatusFilter,
-          setStatusFilter,
-        }}
-      />
-      <button className="scheduled-sidebar-row is-create" onClick={() => setDialog({})}>
+      <ScheduledSidebarTitle {...props} />
+      <button
+        className="scheduled-sidebar-row is-create"
+        aria-haspopup="dialog"
+        onClick={() => setDialog({})}
+      >
         <Glyph path={icons.plus} size={16} />
         {t('新建任务')}
       </button>
@@ -114,7 +100,7 @@ export function ScheduledSidebarView({
                   }
                   onAck={acknowledge}
                   onAction={(action) => void controlTask(task, action)}
-                  onEdit={() => setDialog({ task })}
+                  onEdit={() => void editTask(task.id)}
                   onHistory={() => {
                     setMenuFor(null);
                     setHistoryId(task.id);
@@ -189,6 +175,9 @@ function ScheduledSidebarTitle({
   hasStatusFilter,
   setStatusFilter,
 }: ScheduledSidebarTitleProps) {
+  const filterId = useId();
+  const searchId = useId();
+  const searchTrigger = useRef<HTMLButtonElement>(null);
   const menu = usePopupMenu(filterOpen, () => setFilterOpen(false));
   const showFilter = () => {
     setSearchOpen(false);
@@ -204,12 +193,8 @@ function ScheduledSidebarTitle({
             <button
               ref={menu.trigger}
               aria-haspopup="menu"
-              onKeyDown={(event) => {
-                if (!filterOpen && event.key === 'ArrowDown') {
-                  event.preventDefault();
-                  showFilter();
-                }
-              }}
+              aria-controls={filterOpen ? filterId : undefined}
+              onKeyDown={(event) => menu.onTriggerKeyDown(event, showFilter)}
               className={'icon-button' + (filterOpen || hasStatusFilter ? ' is-active' : '')}
               aria-label={t('筛选定时任务')}
               aria-expanded={filterOpen}
@@ -220,6 +205,7 @@ function ScheduledSidebarTitle({
             </button>
             {filterOpen && (
               <div
+                id={filterId}
                 className="scheduled-popover"
                 role="menu"
                 aria-label={t('筛选定时任务')}
@@ -229,6 +215,7 @@ function ScheduledSidebarTitle({
                 {(['running', 'paused', 'done'] as Group[]).map((status) => (
                   <button
                     key={status}
+                    tabIndex={-1}
                     role="menuitemcheckbox"
                     aria-checked={statusFilter[status]}
                     onClick={() =>
@@ -246,8 +233,10 @@ function ScheduledSidebarTitle({
             )}
           </div>
           <button
+            ref={searchTrigger}
             className={'icon-button' + (searchOpen ? ' is-active' : '')}
             aria-label={t('搜索定时任务')}
+            aria-controls={searchOpen ? searchId : undefined}
             aria-expanded={searchOpen}
             title={t('搜索')}
             onClick={() => {
@@ -264,12 +253,25 @@ function ScheduledSidebarTitle({
         <label className="scheduled-search">
           <Glyph path={icons.search} size={15} />
           <input
+            id={searchId}
             autoFocus
+            type="search"
             aria-label={t('搜索定时任务')}
             value={query}
             maxLength={120}
             placeholder={t('搜索定时任务')}
             onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape' || !menuOwnsKey(event)) return;
+              event.preventDefault();
+              event.stopPropagation();
+              if (event.repeat) return;
+              if (query) setQuery('');
+              else {
+                setSearchOpen(false);
+                searchTrigger.current?.focus({ preventScroll: true });
+              }
+            }}
           />
         </label>
       )}

@@ -342,7 +342,7 @@ export class DesktopService {
           : Promise.resolve('horae-local-backend'),
       transport: (config) => this.network.providerTransport(config),
       available: () => !this.stopping && (this.background || this.injectedProtector),
-      begin: async (record) => {
+      begin: async (record, request) => {
         const broker = await this.modelResources.credential(record);
         if (!broker) return null;
         const operationId = 'probe-' + randomUUID();
@@ -351,10 +351,7 @@ export class DesktopService {
             operationId,
             taskId: 'probe',
             config: record,
-            request: {
-              prompt: 'Connection check. Reply with OK only.',
-              maxOutputTokens: 512,
-            },
+            request,
           },
           credential: broker.lease,
         });

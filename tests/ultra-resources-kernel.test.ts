@@ -910,9 +910,15 @@ describe('resource-based Ultra authoritative admission', () => {
     const e = setup('ULTRA', true);
     spawn(e);
     const artifactHash = candidate(e, 'work');
-    action(e, {kind:'merge',scopeId:'work',candidateArtifactHash:artifactHash,disposition:'INCLUDE',reason:'Integrate'});
-    expect(view(e).scopes.find(s => s.id === 'work')!.resolution!.disposition).toBe('INCLUDE');
-    expect(view(e).scopes.map(s => s.id)).toEqual(['work']);
+    action(e, {
+      kind: 'merge',
+      scopeId: 'work',
+      candidateArtifactHash: artifactHash,
+      disposition: 'INCLUDE',
+      reason: 'Integrate',
+    });
+    expect(view(e).scopes.find((s) => s.id === 'work')!.resolution!.disposition).toBe('INCLUDE');
+    expect(view(e).scopes.map((s) => s.id)).toEqual(['work']);
   });
   it('rolls back resource snapshot and task creation on project version refusal', () => {
     const e = setup('SINGLE'),

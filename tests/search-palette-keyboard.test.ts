@@ -1,10 +1,32 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import {
+  enterTarget,
   searchPaletteKeyDown,
   type PaletteKeyboardPorts,
 } from '../apps/desktop/src/renderer/search-palette-keyboard.js';
 
 afterEach(() => vi.unstubAllGlobals());
+it('keeps the visible default and Enter action aligned after refresh or removal', () => {
+  const { ports } = fixture();
+  expect(enterTarget(ports.enabledRows, null)).toBe(ports.enabledRows[0]);
+  expect(enterTarget(ports.enabledRows, 'two')).toBe(ports.enabledRows[1]);
+  expect(enterTarget(ports.enabledRows, 'removed')).toBe(ports.enabledRows[0]);
+  expect(enterTarget([], 'two')).toBeUndefined();
+});
+
+it('resumes editing from a result without consuming native text or stealing modified keys', () => {
+  const f = fixture();
+  const target = Object.assign(f.first, { closest: () => f.first });
+  for (const key of [' ', 'Control', 'F1']) f.key(key, { target });
+  f.key('x', { target, ctrlKey: true });
+  f.key('a', { target, keyCode: 229 });
+  f.key('ArrowUp', { target, altKey: true });
+  expect(f.input.focus).not.toHaveBeenCalled();
+  expect(f.ports.focusRow).not.toHaveBeenCalled();
+  expect(f.key('X', { target, shiftKey: true }).preventDefault).not.toHaveBeenCalled();
+  f.key('Backspace', { target });
+  expect(f.input.focus).toHaveBeenCalledTimes(2);
+});
 function fixture() {
   class Element {
     focus = vi.fn();

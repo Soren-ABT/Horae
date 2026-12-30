@@ -33,14 +33,24 @@ export function codingTail(current: Row, prior: readonly { packet: Row }[]) {
 
   // In an early unshortened exchange the next replay still shares the
   // object list. Wait until the observations already diverge before it.
-  if (!prior.length || prior.some(({packet})=>hasReference(packet))) objectDefaults(current.objects);
+  if (!prior.length || prior.some(({ packet }) => hasReference(packet)))
+    objectDefaults(current.objects);
 }
 
-function hasReference(packet:Row){
-  return Array.isArray(packet.projectToolObservations)&&packet.projectToolObservations.some(r=>record(r)&&r.contentReference);
+function hasReference(packet: Row) {
+  return (
+    Array.isArray(packet.projectToolObservations) &&
+    packet.projectToolObservations.some((r) => record(r) && r.contentReference)
+  );
 }
-function objectDefaults(objects:unknown) {
-  if (!record(objects)||'refDefaults' in objects||!Array.isArray(objects.refs)||objects.refs.length<2)return;
+function objectDefaults(objects: unknown) {
+  if (
+    !record(objects) ||
+    'refDefaults' in objects ||
+    !Array.isArray(objects.refs) ||
+    objects.refs.length < 2
+  )
+    return;
   const refs = objects.refs;
   if (
     !refs.every(
@@ -124,19 +134,27 @@ function editOutputs(history: readonly unknown[]) {
 
 // A repeated receipt may occur on several turns, but a single native result
 // cannot establish two different edit identities. Include malformed siblings.
-function uniqueEditBodies(current:Row,prior:readonly {packet:Row}[]) {
-  const owners=new Map<unknown,unknown>();
-  for(const {packet} of [...prior,{packet:current}]){
-    if(!Array.isArray(packet.projectToolObservations))continue;
-    for(const r of packet.projectToolObservations){
-      if(!record(r)||r.name!=='workspace.edit')continue;
-      for(const value of [r.resultArtifactHash,typeof r.content==='string'?r.content:undefined]){
-        if(!value)continue;
-        owners.set(value,!owners.has(value)||owners.get(value)===r.requestId?r.requestId:null);
+function uniqueEditBodies(current: Row, prior: readonly { packet: Row }[]) {
+  const owners = new Map<unknown, unknown>();
+  for (const { packet } of [...prior, { packet: current }]) {
+    if (!Array.isArray(packet.projectToolObservations)) continue;
+    for (const r of packet.projectToolObservations) {
+      if (!record(r) || r.name !== 'workspace.edit') continue;
+      for (const value of [
+        r.resultArtifactHash,
+        typeof r.content === 'string' ? r.content : undefined,
+      ]) {
+        if (!value) continue;
+        owners.set(
+          value,
+          !owners.has(value) || owners.get(value) === r.requestId ? r.requestId : null,
+        );
       }
     }
   }
-  return (row:Row)=>owners.get(row.resultArtifactHash)===row.requestId&&owners.get(row.content)===row.requestId;
+  return (row: Row) =>
+    owners.get(row.resultArtifactHash) === row.requestId &&
+    owners.get(row.content) === row.requestId;
 }
 
 function staleWorkspaceCopy(row: Row, ws: Row, outputs: ReadonlyMap<unknown, number> | undefined) {
@@ -149,7 +167,7 @@ function staleWorkspaceCopy(row: Row, ws: Row, outputs: ReadonlyMap<unknown, num
     row.resultRevisionHash === ws.revisionHash ||
     typeof row.snapshotId !== 'string' ||
     !row.snapshotId ||
-    ('snapshotId' in ws&&ws.snapshotId!==row.snapshotId)||
+    ('snapshotId' in ws && ws.snapshotId !== row.snapshotId) ||
     !digest(row.manifestHash)
   )
     return false;
@@ -185,24 +203,35 @@ function reuseStaleReads(
   const targets = new Map<string, number | null>();
   for (const { packet } of prior) {
     if (!Array.isArray(packet.projectToolObservations)) return;
-    const reads = replayObservations(packet), grant = packet.workspaceAccess;
+    const reads = replayObservations(packet),
+      grant = packet.workspaceAccess;
     for (const row of packet.projectToolObservations) {
       if (!record(row) || typeof row.requestId !== 'string') continue;
-      const id = row.requestId, full = candidates.get(id);
+      const id = row.requestId,
+        full = candidates.get(id);
       if (!full || full.name !== 'workspace.read' || targets.get(id) === null) continue;
       // Any earlier indirection, recall, duplicate ID or contradictory binding
       // precludes a reverse reference. Preserve temporal flags at both ends.
       if (
-        reads.get(id) !== row || typeof packet.turnOrdinal !== 'number' ||
-        typeof row.required !== 'boolean' || typeof row.currentVersion !== 'boolean' ||
-        !record(grant) || grant.id !== row.workspaceId || !digest(grant.revisionHash) ||
-        grant.snapshotId!==row.snapshotId||!Array.isArray(grant.allowedTools)||!grant.allowedTools.includes('workspace.read')||
+        reads.get(id) !== row ||
+        typeof packet.turnOrdinal !== 'number' ||
+        typeof row.required !== 'boolean' ||
+        typeof row.currentVersion !== 'boolean' ||
+        !record(grant) ||
+        grant.id !== row.workspaceId ||
+        !digest(grant.revisionHash) ||
+        grant.snapshotId !== row.snapshotId ||
+        !Array.isArray(grant.allowedTools) ||
+        !grant.allowedTools.includes('workspace.read') ||
         grant.authorizationVersion !== row.authorizationVersion ||
         row.currentVersion !== (row.revisionHash === grant.revisionHash) ||
-        (row.currentVersion && (row.snapshotId !== grant.snapshotId ||
-          row.manifestHash !== grant.manifestHash || !verifiedWholeFiles(packet, [row], grant).length)) ||
+        (row.currentVersion &&
+          (row.snapshotId !== grant.snapshotId ||
+            row.manifestHash !== grant.manifestHash ||
+            !verifiedWholeFiles(packet, [row], grant).length)) ||
         JSON.stringify({ ...row, required: false, currentVersion: false }) !== JSON.stringify(full)
-      ) targets.set(id, null);
+      )
+        targets.set(id, null);
       else if (!targets.has(id)) targets.set(id, packet.turnOrdinal);
     }
   }
@@ -215,6 +244,19 @@ function reuseStaleReads(
   }
 }
 
+function factorHistoryRow(row: Row, offset: number, refs: Set<string>) {
+  delete row.content;
+  row.contentReference = reference;
+  refs.add(JSON.stringify(['history-tool', offset, row.requestId, row.resultArtifactHash]));
+}
+
+function hasHistoryAnchor(packet: Row) {
+  return (
+    Array.isArray(packet.projectToolObservations) &&
+    packet.projectToolObservations.some((row) => record(row) && row.contentReference === reference)
+  );
+}
+
 // Reuse bytes only. A now-stale workspace result must retain its old revision
 // and its flags at each position. Its anchor is never evidence of a new edit.
 export function factorHistoricalResults(
@@ -222,33 +264,35 @@ export function factorHistoricalResults(
   prior: readonly { packet: Row }[],
   refs: Set<string>,
   intactHistory: readonly unknown[],
-  transcript?: { items: readonly unknown[], credit: number },
+  transcript?: { items: readonly unknown[]; credit: number },
 ) {
   // A sliding single-exchange window often shares the entire initial read
   // sequence. Leave it intact, and don't rewrite an unshortened prefix.
-  if (!prior.length || (!transcript && prior.length < 2) || !record(current.workspaceAccess)) return;
+  if (!prior.length || (!transcript && prior.length < 2) || !record(current.workspaceAccess))
+    return;
   const ws = current.workspaceAccess;
-  const anchored = (p: Row) =>
-    Array.isArray(p.projectToolObservations) &&
-    p.projectToolObservations.some((r) => record(r) && r.contentReference === reference);
-  const shifted = anchored(prior[0]!.packet);
+  const shifted = hasHistoryAnchor(prior[0]!.packet);
   const candidates = replayObservations(current);
-  const last = Array.isArray(current.projectToolObservations) && current.projectToolObservations.at(-1);
-  const afterEdit = transcript && !intactHistory.length &&
-    record(last) && typeof last.requestId === 'string' && candidates.get(last.requestId) === last &&
-    last.name === 'workspace.edit' && last.status === 'OK' && last.required === true &&
-    last.currentVersion === true && last.workspaceId === ws.id &&
-    last.resultRevisionHash === ws.revisionHash && last.authorizationVersion === ws.authorizationVersion &&
+  const last =
+    Array.isArray(current.projectToolObservations) && current.projectToolObservations.at(-1);
+  const afterEdit =
+    transcript &&
+    !intactHistory.length &&
+    record(last) &&
+    typeof last.requestId === 'string' &&
+    candidates.get(last.requestId) === last &&
+    last.name === 'workspace.edit' &&
+    last.status === 'OK' &&
+    last.required === true &&
+    last.currentVersion === true &&
+    last.workspaceId === ws.id &&
+    last.resultRevisionHash === ws.revisionHash &&
+    last.authorizationVersion === ws.authorizationVersion &&
     verifiedPayload(last)?.kind === 'edit';
   const outputs = editOutputs(afterEdit ? transcript.items : intactHistory);
-  const uniqueEdit = uniqueEditBodies(current,prior);
+  const uniqueEdit = uniqueEditBodies(current, prior);
   const paired = new Set<string>();
   let credit = transcript?.credit ?? 0;
-  const factor = (row: Row, offset: number) => {
-    delete row.content;
-    row.contentReference = reference;
-    refs.add(JSON.stringify(['history-tool', offset, row.requestId, row.resultArtifactHash]));
-  };
   for (const [id, row] of candidates) {
     if (
       row.required !== false ||
@@ -260,7 +304,7 @@ export function factorHistoricalResults(
       row.contractVersion !== current.contractVersion ||
       !digest(row.receiptArtifactHash) ||
       !digest(row.resultArtifactHash) ||
-      (row.name==='workspace.edit'&&!uniqueEdit(row)) ||
+      (row.name === 'workspace.edit' && !uniqueEdit(row)) ||
       !(row.name === 'project.read'
         ? (shifted || credit > 0) && verifiedWholeFiles(current, [row], ws).length
         : staleWorkspaceCopy(row, ws, outputs))
@@ -268,69 +312,95 @@ export function factorHistoricalResults(
       candidates.delete(id);
   }
   if (!candidates.size) return;
-  if(prior.length>=2) prior.forEach(({ packet }, offset) => {
-    if ((!anchored(packet) && !(afterEdit && offset > 0)) || !record(packet.workspaceAccess)) return;
-    const eligible: {row: Row, saved:number}[] = [];
-    for (const [id, row] of replayObservations(packet)) {
-      const full = candidates.get(id);
+  if (prior.length >= 2)
+    prior.forEach(({ packet }, offset) => {
       if (
-        !full ||
-        (row.name!=='project.read' &&
-          (('snapshotId'in packet.workspaceAccess&&row.snapshotId!==packet.workspaceAccess.snapshotId)||
-          (row.name==='workspace.read'&&row.currentVersion&&'manifestHash'in packet.workspaceAccess&&row.manifestHash!==packet.workspaceAccess.manifestHash)))||
-        typeof row.required !== 'boolean' ||
-        typeof row.currentVersion !== 'boolean' ||
-        JSON.stringify({ ...row, required: full.required, currentVersion: full.currentVersion }) !==
-          JSON.stringify(full)
+        (!hasHistoryAnchor(packet) && !(afterEdit && offset > 0)) ||
+        !record(packet.workspaceAccess)
       )
-        continue;
-      if (row.name === 'project.read') {
+        return;
+      const eligible: { row: Row; saved: number }[] = [];
+      for (const [id, row] of replayObservations(packet)) {
+        const full = candidates.get(id);
         if (
-          !row.currentVersion ||
-          !verifiedWholeFiles(packet, [row], packet.workspaceAccess).length
+          !full ||
+          (row.name !== 'project.read' &&
+            (('snapshotId' in packet.workspaceAccess &&
+              row.snapshotId !== packet.workspaceAccess.snapshotId) ||
+              (row.name === 'workspace.read' &&
+                row.currentVersion &&
+                'manifestHash' in packet.workspaceAccess &&
+                row.manifestHash !== packet.workspaceAccess.manifestHash))) ||
+          typeof row.required !== 'boolean' ||
+          typeof row.currentVersion !== 'boolean' ||
+          JSON.stringify({
+            ...row,
+            required: full.required,
+            currentVersion: full.currentVersion,
+          }) !== JSON.stringify(full)
         )
           continue;
-        if (!shifted) {
-          // A later edit must not retroactively invalidate a prefix that
-          // has already been replayed inline across several read turns.
-          const next=prior[offset+1]?.packet??current;
-          if (row.required && credit > 0 && Array.isArray(next.projectToolObservations)&&
-              next.projectToolObservations.some(r=>record(r)&&r.name==='workspace.edit'&&r.status==='OK'&&r.required===true&&r.currentVersion===true)) {
-            const { content, ...rest } = row;
-            const bytes = (v: Row) => Buffer.byteLength(JSON.stringify(JSON.stringify(v)));
-            const saved = bytes(row) - bytes({...rest,contentReference: reference});
-            if (saved > 0 && saved <= credit) eligible.push({row,saved});
+        if (row.name === 'project.read') {
+          if (
+            !row.currentVersion ||
+            !verifiedWholeFiles(packet, [row], packet.workspaceAccess).length
+          )
+            continue;
+          if (!shifted) {
+            // A later edit must not retroactively invalidate a prefix that
+            // has already been replayed inline across several read turns.
+            const next = prior[offset + 1]?.packet ?? current;
+            if (
+              row.required &&
+              credit > 0 &&
+              Array.isArray(next.projectToolObservations) &&
+              next.projectToolObservations.some(
+                (r) =>
+                  record(r) &&
+                  r.name === 'workspace.edit' &&
+                  r.status === 'OK' &&
+                  r.required === true &&
+                  r.currentVersion === true,
+              )
+            ) {
+              const { content, ...rest } = row;
+              const bytes = (v: Row) => Buffer.byteLength(JSON.stringify(JSON.stringify(v)));
+              const saved = bytes(row) - bytes({ ...rest, contentReference: reference });
+              if (saved > 0 && saved <= credit) eligible.push({ row, saved });
+            }
+            continue;
           }
-          continue;
-        }
-      } else if (row.name === 'workspace.edit') {
-        if (
-          !row.currentVersion ||
-          (row.required ? outputs?.get(row.content) !== offset : !afterEdit || !paired.has(id)) ||
-          row.resultRevisionHash !== packet.workspaceAccess.revisionHash
+        } else if (row.name === 'workspace.edit') {
+          if (
+            !row.currentVersion ||
+            (row.required ? outputs?.get(row.content) !== offset : !afterEdit || !paired.has(id)) ||
+            row.resultRevisionHash !== packet.workspaceAccess.revisionHash
+          )
+            continue;
+          paired.add(id);
+        } else if (
+          row.currentVersion !==
+          (row.revisionHash === packet.workspaceAccess.revisionHash)
         )
           continue;
-        paired.add(id);
-      } else if (row.currentVersion !== (row.revisionHash === packet.workspaceAccess.revisionHash))
-        continue;
-      factor(row, offset);
-    }
-    // Bound any extra indirection in an intact transcript by the immutable
-    // bytes promoted ahead of it. Always leave an exact current anchor.
-    for (const {row, saved} of eligible.sort((a,b)=>b.saved-a.saved)) {
-      if (saved > credit) continue;
-      credit = 0;
-      factor(row, offset);
-    }
-  });
-  if (transcript && !intactHistory.length && (afterEdit || prior.length>=2))
-    reuseStaleReads(prior,candidates,refs);
+        factorHistoryRow(row, offset, refs);
+      }
+      // Bound any extra indirection in an intact transcript by the immutable
+      // bytes promoted ahead of it. Always leave an exact current anchor.
+      for (const { row, saved } of eligible.sort((a, b) => b.saved - a.saved)) {
+        if (saved > credit) continue;
+        credit = 0;
+        factorHistoryRow(row, offset, refs);
+      }
+    });
+  if (transcript && !intactHistory.length && (afterEdit || prior.length >= 2))
+    reuseStaleReads(prior, candidates, refs);
   if (transcript && (intactHistory.length || afterEdit)) {
     // Reproduce the object layout the replayed packet had as a current
     // turn. The first packet with a read pointer still has a full list.
-    let shortened=false;
-    for(const {packet} of prior){
-      if(shortened)objectDefaults(packet.objects);
+    let shortened = false;
+    for (const { packet } of prior) {
+      if (shortened) objectDefaults(packet.objects);
       shortened ||= hasReference(packet);
     }
   }

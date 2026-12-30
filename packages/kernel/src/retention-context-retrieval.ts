@@ -1,7 +1,11 @@
 import { z } from 'zod';
 import { RealModelBindingSchema } from '../../contracts/src/model-execution.js';
 import { PdfOriginSchema, PdfTextSpanSchema } from '../../contracts/src/pdf.js';
-import { BLOCK_INDEX_VERSION, CHUNKER_VERSION } from '../../knowledge/src/text-blocks.js';
+import {
+  BLOCK_INDEX_VERSION,
+  CHUNKER_VERSION,
+  LEGACY_CHUNKER_VERSION,
+} from '../../knowledge/src/text-blocks.js';
 import { Id, Hash, Count, Text } from './retention-context-sources.js';
 import { referencedArtifacts, retentionResult } from './retention-user-common.js';
 
@@ -9,6 +13,7 @@ const Embedding = z.strictObject({
   dimensions: Count,
   version: Id,
   normalization: z.literal('L2'),
+  sendInputType: z.literal(true).optional(),
 });
 const Index = z.strictObject({
   id: Id,
@@ -20,8 +25,10 @@ const Index = z.strictObject({
   authorizationHash: Hash.optional(),
   modelBinding: RealModelBindingSchema.optional(),
   embedding: Embedding.optional(),
-  chunkerVersion: z.literal(CHUNKER_VERSION).optional(),
+  chunkerVersion: z.enum([CHUNKER_VERSION, LEGACY_CHUNKER_VERSION]).optional(),
   blocks: Count.optional(),
+  planPages: z.array(Hash).optional(),
+  cursor: Count.optional(),
   manifestHash: Hash.nullable().optional(),
   reason: Text.nullable().optional(),
   completedOperations: z.array(Id).optional(),
@@ -94,6 +101,7 @@ export function contextRetrievalRecordRetention(kind: string, _id: string, raw: 
       referencedArtifacts(value, [
         ['generationHash', 'knowledge-generation'],
         ['manifestHash', 'context-retrieval-manifest'],
+        ['planPages.*', 'opaque'],
       ]),
     );
   }
@@ -116,6 +124,20 @@ export function contextRetrievalRecordRetention(kind: string, _id: string, raw: 
     );
   }
   if (kind === 'context-hybrid-result') {
+    const current = z
+      .strictObject({
+        result: z.strictObject({ version: z.literal(2), queryVectorHash: Hash }),
+        indexId: Id,
+        queryOperationId: Id,
+        createdAt: Count,
+      })
+      .safeParse(raw);
+    if (current.success)
+      return retentionResult(
+        referencedArtifacts(current.data, [['result.queryVectorHash', 'context-vector']]),
+        [],
+        [{ kind: 'context-semantic-index', id: current.data.indexId, path: 'indexId' }],
+      );
     const value = z
       .strictObject({ result: SearchResult, indexId: Id, queryOperationId: Id, createdAt: Count })
       .parse(raw);
@@ -147,10 +169,12 @@ export function contextRetrievalArtifactRetention(format: string, raw: unknown) 
       generationHash: Hash,
       model: RealModelBindingSchema,
       embedding: Embedding,
+      packed: z.array(Hash).optional(),
       blocks: z.array(
         z.strictObject({
           blockId: Id,
           artifactHash: Hash,
+          contentHash: Hash.optional(),
           offsetBytes: Count,
           lengthBytes: Count,
           vectorHash: Hash,
@@ -163,6 +187,7 @@ export function contextRetrievalArtifactRetention(format: string, raw: unknown) 
       ['generationHash', 'knowledge-generation'],
       ['blocks.*.artifactHash', 'opaque'],
       ['blocks.*.vectorHash', 'context-vector'],
+      ['packed.*', 'opaque'],
     ]),
   );
 }

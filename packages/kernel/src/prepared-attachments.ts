@@ -21,7 +21,7 @@ function fail(message: string): never {
   throw new HoraeError('ATTACHMENT_INVALID', message);
 }
 export function registeredAttachmentCollection(
-  store: Store,
+  store: Pick<Store, 'getRecord'>,
   collectionId: string,
   generationHash: string,
   includePrivate = false,

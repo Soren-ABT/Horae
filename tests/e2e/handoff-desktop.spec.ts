@@ -212,9 +212,11 @@ test('desktop handoff keeps task authority and drafts, then explicitly advances 
     await handoff
       .getByLabel('交接原因', { exact: true })
       .fill('使用第二个连接复核原问题，保持既有预算。');
+    await handoff.getByRole('checkbox').check();
     await handoff
       .getByRole('combobox', { name: '模型连接', exact: true })
       .selectOption(JSON.stringify([b.id, b.revision]));
+    await expect(handoff.getByRole('checkbox')).not.toBeChecked();
     for (const label of [
       '输入费率',
       '缓存读取费率',

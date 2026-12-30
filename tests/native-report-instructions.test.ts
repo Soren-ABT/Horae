@@ -94,7 +94,16 @@ describe('optional report attribution in native replies', () => {
     expect(render({})).toContain('可以直接输出答复正文');
     expect(render({})).not.toContain(stage.proposal.nextStep);
     expect(render({ page: { stageIndex: { start: 10 } } })).not.toContain('valueMentions');
-    expect(nativePacketReplyInstructions(template, { dialogueReports: [{ ...handoff, report }] }, true, true, false, true)).toContain('也可以直接输出正文');
+    expect(
+      nativePacketReplyInstructions(
+        template,
+        { dialogueReports: [{ ...handoff, report }] },
+        true,
+        true,
+        false,
+        true,
+      ),
+    ).toContain('也可以直接输出正文');
   });
 
   it('ignores obsolete recovery messages and keeps ordinary replies direct', () => {

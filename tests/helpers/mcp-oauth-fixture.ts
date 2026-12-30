@@ -1,3 +1,4 @@
+import { listenHttpFixture } from './loopback-http.js';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -151,8 +152,7 @@ export async function mcpOAuthFixture() {
     response.writeHead(404).end();
   }
 
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
+  await listenHttpFixture(server);
   origin = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
   return {
     endpoint: origin + '/mcp',

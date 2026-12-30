@@ -12,10 +12,27 @@ import type {
   SearchPaletteProps,
 } from './search-palette-types.js';
 import { syncWindowChrome } from './features/settings/color-mode.js';
+import { visibleElement } from './ui/focus-surface.js';
+
+/** Moving focus to search unmounts outline rows and menu items. Capture their
+ * own trigger now, so a later task's handle is never mistaken for the origin. */
+export function searchOrigin() {
+  const target = document.activeElement;
+  const fallbacks: HTMLElement[] = [];
+  if (target instanceof HTMLElement && target !== document.body) {
+    fallbacks.push(target);
+    const boundary = target.closest<HTMLElement>('.outline-sheet, [role="menu"]');
+    const trigger = boundary?.id
+      ? document.querySelector<HTMLElement>('[aria-controls="' + CSS.escape(boundary.id) + '"]')
+      : boundary?.closest('details')?.querySelector<HTMLElement>('summary');
+    if (trigger) fallbacks.push(trigger);
+  }
+  return fallbacks;
+}
 type Ports = {
   panel: RefObject<HTMLDivElement | null>;
   input: RefObject<HTMLInputElement | null>;
-  previousFocus: RefObject<HTMLElement | null>;
+  previousFocus: HTMLElement[];
   closed: { current: boolean };
   generation: { current: number };
   callbacks: { current: SearchPaletteProps };
@@ -43,9 +60,10 @@ export function useSearchPaletteInteraction({
     };
   }, []);
   const restoreFocus = () => {
-    const previous = previousFocus.current;
-    if (previous?.isConnected && !previous.matches(':disabled') && !previous.closest('[inert]'))
-      previous.focus({ preventScroll: true });
+    const previous = previousFocus.find(
+      (item) => item.isConnected && !item.matches(':disabled') && visibleElement(item),
+    );
+    previous?.focus({ preventScroll: true });
   };
   const dismiss = (invoke?: () => void) => {
     if (closed.current) return;
@@ -72,7 +90,7 @@ export function useSearchPaletteInteraction({
       // another key. Capture Escape for this top search even from document.body.
       event.preventDefault();
       event.stopPropagation();
-      dismiss();
+      if (!event.repeat) dismiss();
     };
     document.addEventListener('keydown', escape, true);
     input.current?.focus();

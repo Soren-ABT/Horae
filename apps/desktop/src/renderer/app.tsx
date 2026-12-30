@@ -15,18 +15,18 @@ import type {
 import type { ModelTaskPlan } from '../../../../packages/contracts/src/model-task-plan.js';
 import type {
   ConversationRecord,
-  NavigationProject,
   NavigationSnapshot,
   RunPresetVersion,
 } from '../../../../packages/contracts/src/navigation.js';
 import type { UserTaskView } from '../../../../packages/contracts/src/user-task.js';
 import type { ConnectionSummary, DesktopSnapshot, StoredEvent } from '../shared/types.js';
 import { createAppArtifactRead } from './app-artifact-read.js';
-import { createAppConversationRows } from './app-conversation-rows.js';
+import { useAppConversationRows } from './app-conversation-rows.js';
 import { createAppLibraryImport } from './app-library-import.js';
 import { AppShell } from './app-main-view.js';
-import { createAppScopedAction } from './app-scoped-action.js';
-import { useAppScreen, restoreSettingsFocus } from './app-screen.js';
+import { IntegrationPreviewBoundary } from './integration-preview.js';
+import { useAppScopedAction } from './app-scoped-action.js';
+import { useAppScreen } from './app-screen.js';
 import { useAppConversationNavigation } from './app-conversation-navigation.js';
 import { createAppSearchCommands } from './app-search-commands.js';
 import { useAppShortcuts } from './app-shortcuts.js';
@@ -42,15 +42,21 @@ import {
   readGoalDraft,
   saveFirstSend,
   saveGoalDraft,
+  type GoalDraft,
 } from './draft-storage.js';
 import type { LibraryFilter } from './features/library/knowledge-library.js';
-import { FirstSendController, completeFirstSendDraft } from './first-send-controller.js';
+import {
+  FirstSendController,
+  completeFirstSendDraft,
+  type FirstSendInput,
+} from './first-send-controller.js';
 import type { MessageSearchNavigation } from './message-navigation.js';
 import { useNavigationHistory } from './navigation-history.js';
 import { usePanelResize } from './panel-resize.js';
 import { useNavigationSidebar } from './navigation-sidebar-visibility.js';
 import { applyDefaultPermission } from './permission-preset.js';
 import { loadDisplayName, type SettingsSection } from './profile.js';
+import { selectedProject, useProjectSelection } from './project-selection.js';
 import { type ReadHandle } from './read-coordinator.js';
 import { resourceReady } from './resource-composer.js';
 import { ScopedPendingActions } from './scoped-pending.js';
@@ -85,6 +91,8 @@ import './features/chat/composer-picker.css';
 import './design/inspector.css';
 import './design/icon-motion.css';
 import './design/status-motion.css';
+import './ui/segmented.css';
+import './design/welcome.css';
 import { useInterfaceLanguage } from './i18n.js';
 
 // Device-local appearance must land before the first paint: zoom and motion are CSS driven.
@@ -113,7 +121,21 @@ function savedView(): { taskId: string | null; projectId: string | null } {
     return { taskId: null, projectId: null };
   }
 }
-/** A project shows this many chats before offering 展开显示, like the reference. */
+function welcomeGoal(
+  draft: GoalDraft,
+  pending: FirstSendInput | null,
+  preset: RunPresetVersion | null,
+): GoalDraft {
+  if (!pending) return draft;
+  return {
+    ...draft,
+    mode: pending.mode ?? preset?.mode ?? draft.mode,
+    rootGoal: pending.goal,
+    initialReasoning: 'initialReasoning' in pending ? pending.initialReasoning : undefined,
+    pauseGlobalMemory: !('desktopMemory' in pending) || pending.desktopMemory !== 'ALLOW',
+    hardConstraints: pending.hardConstraints?.map((item) => item.text) ?? [],
+  };
+}
 
 function useAppController() {
   const [initialView] = useState(savedView);
@@ -125,11 +147,14 @@ function useAppController() {
   const [nextCursor, setNextCursor] = useState<DesktopReadCursor | null>(null);
   const [connections, setConnections] = useState<ConnectionSummary[]>([]);
   const [selected, setSelected] = useState<string | null>(initialView.taskId);
-  const [projectId, setProjectId] = useState<string | null>(initialView.projectId);
   const { screen, setScreen, settingsOrigin, navigationIntent } = useAppScreen();
+  const projectSelection = useProjectSelection(
+    initialView.projectId,
+    setNavigation,
+    navigationIntent,
+  );
+  const { projectId, setProjectId, setProjectEditor } = projectSelection;
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('presets');
-  const settingsReturnFocus = useRef<HTMLElement | null>(null);
-  const settingsOpen = useRef(false);
   const [headerToolsHost, setHeaderToolsHost] = useState<HTMLElement | null>(null);
   const {
     visible: sidebar,
@@ -152,7 +177,7 @@ function useAppController() {
     collapseAt: 204,
     onCollapse: () => setSidebar(false),
   });
-  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState<boolean | 'commands'>(false);
   const [taskCommands, setTaskCommands] = useState<SearchCommand[]>([]);
   const [messageNavigation, setMessageNavigation] = useState<MessageSearchNavigation | null>(null);
   const [showArchived, setShowArchived] = useState(false);
@@ -160,9 +185,6 @@ function useAppController() {
   const [expandedProjects, setExpandedProjects] = useState<Set<string>>(() => new Set());
   const [recentOpen, setRecentOpen] = useState(true);
   const [projectsOpen, setProjectsOpen] = useState(true);
-  const [projectEditor, setProjectEditor] = useState<NavigationProject | null | undefined>(
-    undefined,
-  );
   const [displayName, setDisplayName] = useState(loadDisplayName);
   const [storedDraft] = useState(readGoalDraft);
   const [draft, setDraft] = useState(storedDraft.value);
@@ -259,7 +281,7 @@ function useAppController() {
     firstSendController.activate();
     return () => firstSendController.dispose();
   }, [firstSendController]);
-  const perform = createAppScopedAction({
+  const perform = useAppScopedAction({
     scope,
     setError,
     shutdown,
@@ -279,7 +301,7 @@ function useAppController() {
     setTaskStatuses,
     setNextCursor,
     setPageCursor,
-    setProjectId,
+    projectEpoch: projectSelection.projectEpoch,
     setConnections,
     resourceInitialization,
     setResources,
@@ -292,7 +314,8 @@ function useAppController() {
   });
 
   useEffect(() => {
-    setDraftError(saveGoalDraft(draft));
+    const issue = saveGoalDraft(draft);
+    if (draftError !== issue) setDraftError(issue);
   }, [draft]);
   useEffect(() => {
     try {
@@ -308,9 +331,11 @@ function useAppController() {
     selectedConversation?.taskId === selected
       ? selectedConversation
       : navigation.conversations.find((item) => item.taskId === selected);
-  const project = navigation.projects.find((item) => item.id === projectId) ?? null;
+  const project = selectedProject(navigation.projects, projectId);
   const welcomeProjectId = firstSend ? (firstSend.projectId ?? null) : projectId;
-  const welcomeProject = navigation.projects.find((item) => item.id === welcomeProjectId) ?? null;
+  const welcomeProject = firstSend
+    ? selectedProject(navigation.projects, welcomeProjectId)
+    : project;
   const confirmedFirstSendRejected =
     !!firstSend &&
     projectRejection?.proof === 'DURABLE_REFUSAL' &&
@@ -322,16 +347,7 @@ function useAppController() {
     confirmedFirstSendRejected && projectRejection?.outcome === 'ATTACHMENT_REJECTED';
   const confirmedResourceRejected =
     confirmedFirstSendRejected && projectRejection?.outcome === 'RESOURCE_REJECTED';
-  const welcomeDraft = firstSend
-    ? {
-        ...draft,
-        mode: firstSend.mode ?? pendingPreset?.mode ?? draft.mode,
-        rootGoal: firstSend.goal,
-        initialReasoning: 'initialReasoning' in firstSend ? firstSend.initialReasoning : undefined,
-        pauseGlobalMemory: !('desktopMemory' in firstSend) || firstSend.desktopMemory !== 'ALLOW',
-        hardConstraints: firstSend.hardConstraints?.map((item) => item.text) ?? [],
-      }
-    : draft;
+  const welcomeDraft = welcomeGoal(draft, firstSend, pendingPreset);
   const selectedPreset =
     navigation.presets.find(
       (item) =>
@@ -364,35 +380,19 @@ function useAppController() {
 
   const openSettings = useCallback(
     (section: SettingsSection) => {
-      if (!settingsOpen.current) {
-        settingsReturnFocus.current =
-          document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      }
-      settingsOpen.current = true;
       artifactGeneration.current++;
       setSettingsSection(section);
       setSettingsVisible(true);
       setScreen('settings');
       setArtifact(null);
       setError('');
-      requestAnimationFrame(() => {
-        const page = document.querySelector<HTMLElement>('.settings-page');
-        if (page) page.scrollTop = 0;
-      });
     },
     [setSettingsVisible, setScreen],
   );
   const closeSettings = useCallback(() => {
-    settingsOpen.current = false;
     setScreen(settingsOrigin.current);
     setError('');
-    requestAnimationFrame(() =>
-      restoreSettingsFocus(settingsReturnFocus.current, settingsOrigin.current),
-    );
   }, [settingsOrigin, setScreen]);
-  useEffect(() => {
-    if (screen !== 'settings') settingsOpen.current = false;
-  }, [screen]);
   const { newChat, visibleConversations, selectConversation, openBranch, forkConversation } =
     useAppConversationNavigation({
       navigation,
@@ -438,28 +438,32 @@ function useAppController() {
       resources,
       resourcesReady: !!resources && resourceReady(resources),
       project,
+      projectId,
       attachmentsReady: attachments.ready,
       selections: attachments.selections,
     });
   const restoreFirstDraft = () => void firstSendController.restore(draft);
   const importLibrary = createAppLibraryImport({ setScreen, perform, setLibrarySeeds });
-  const searchCommands = createAppSearchCommands({
-    newChat,
-    setScreen,
-    importLibrary,
-    firstSend,
-    restoringFirstDraft,
-    setProjectEditor,
-    project,
-    sidebar,
-    setSidebar,
-    openSettings,
-    screen,
-    selected,
-    userTask,
-    taskCommands,
-  });
-  const conversationRow = createAppConversationRows({
+  const searchCommands: SearchCommand[] = searchOpen
+    ? createAppSearchCommands({
+        newChat,
+        setDraft,
+        setScreen,
+        importLibrary,
+        firstSend,
+        restoringFirstDraft,
+        setProjectEditor,
+        project,
+        sidebar,
+        setSidebar,
+        openSettings,
+        screen,
+        selected,
+        userTask,
+        taskCommands,
+      })
+    : [];
+  const conversationRow = useAppConversationRows({
     navigation,
     selected,
     screen,
@@ -541,8 +545,7 @@ function useAppController() {
     perform,
     preset,
     project,
-    projectEditor,
-    projectId,
+    ...projectSelection,
     projectsOpen,
     readSelection,
     readers,
@@ -579,8 +582,6 @@ function useAppController() {
     setNextCursor,
     setPageCursor,
     setPresetId,
-    setProjectEditor,
-    setProjectId,
     setProjectsOpen,
     setRecentOpen,
     setResources,
@@ -640,7 +641,11 @@ export function App() {
     [],
   );
   const model = useAppController();
-  return <AppShell {...model} />;
+  return (
+    <IntegrationPreviewBoundary app={model}>
+      <AppShell {...model} />
+    </IntegrationPreviewBoundary>
+  );
 }
 
 createRoot(document.getElementById('root')!).render(

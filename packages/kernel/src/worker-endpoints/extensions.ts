@@ -6,8 +6,12 @@ import type { extensionTools } from '../extension-tools.js';
 import type { extensionProvider } from '../extension-providers.js';
 
 type Ports = {
-  globalMemory: (raw: unknown) => import('../../../contracts/src/global-memory.js').GlobalMemoryView;
-  contextSummary: (raw: unknown) => import('../../../contracts/src/global-memory.js').ContextSummary;
+  globalMemory: (
+    raw: unknown,
+  ) => import('../../../contracts/src/global-memory.js').GlobalMemoryView;
+  contextSummary: (
+    raw: unknown,
+  ) => import('../../../contracts/src/global-memory.js').ContextSummary;
   agentMd: (raw: unknown) => import('../../../contracts/src/agent-md.js').AgentMdSettings;
   extensions: ExtensionAuthority;
   skills: SkillAuthority;

@@ -5,6 +5,7 @@ import {
   KNOWLEDGE_LIMITS,
   KnowledgeToolCallSchema,
   KnowledgeBindingSchema,
+  KnowledgeRankingSchema,
 } from '../../contracts/src/knowledge.js';
 import { z } from 'zod';
 import { canonicalJson } from '../../contracts/src/canonical-json.js';
@@ -13,13 +14,9 @@ import { KnowledgeCorpus, readKnowledgeArtifact } from './corpus.js';
 
 const args = process.argv.slice(2);
 // Ranking is a process-scoped choice issued by the broker, not a tool parameter.
-const ranking =
-  args.at(-1) === '--research-v2'
-    ? 'research-v2'
-    : args.at(-1) === '--research-v1'
-      ? 'research-v1'
-      : 'standard-v1';
-if (ranking !== 'standard-v1') args.pop();
+const ranking = args.at(-1)?.startsWith('--')
+  ? KnowledgeRankingSchema.parse(args.pop()!.slice(2))
+  : 'standard-v1';
 if (
   ![4, 6].includes(args.length) ||
   args[0] !== '--artifacts' ||

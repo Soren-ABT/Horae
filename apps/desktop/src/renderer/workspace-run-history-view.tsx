@@ -1,5 +1,6 @@
 import { t } from './i18n.js';
-import { Activity } from 'react';
+import { Activity, lazy, Suspense, useMemo } from 'react';
+import { reviewHistoryScope } from './collaboration-history-scope.js';
 import { UserExecution } from './execution.js';
 import { ActivityStream } from './features/chat/activity-stream.js';
 import { HostExecution } from './host-exec.js';
@@ -13,6 +14,11 @@ import { TaskPlanPanel } from './task-plan-panel.js';
 import type { UserWorkspaceController } from './user-workspace.js';
 import { EventLog } from './views.js';
 import { runStates, stopReasons } from './workspace-presentation.js';
+const CollaborationHistory = lazy(() =>
+  import('./collaboration-history.js').then(({ CollaborationHistory }) => ({
+    default: CollaborationHistory,
+  })),
+);
 type RunDetailsProps = {
   run: UserWorkspaceController['run'];
   task: UserWorkspaceController['task'];
@@ -198,6 +204,14 @@ type RunHistoryContentProps = {
   runEventsError: UserWorkspaceController['runEventsError'];
   runEvents: UserWorkspaceController['runEvents'];
 };
+function PastReviews({ task, runEvents }: Pick<RunHistoryContentProps, 'task' | 'runEvents'>) {
+  const scope = useMemo(() => reviewHistoryScope(task, runEvents), [task, runEvents]);
+  return scope ? (
+    <Suspense fallback={null}>
+      <CollaborationHistory key={scope.taskId} {...scope} />
+    </Suspense>
+  ) : null;
+}
 export function RunHistoryContent(props: RunHistoryContentProps) {
   const { inbox } = props;
   const head =
@@ -208,6 +222,7 @@ export function RunHistoryContent(props: RunHistoryContentProps) {
   return (
     <>
       <ActivityStream task={props.task} approvals={props.approvals.view?.requests} />
+      <PastReviews task={props.task} runEvents={props.runEvents} />
       <RunDetails {...props} />
       <TaskPlanPanel key={props.task.view.task.id} task={props.task} steps={props.steps} />
       <SubagentRecords

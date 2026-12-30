@@ -1,14 +1,15 @@
-import { t } from './i18n.js';
-import { useState } from 'react';
+import { t, useInterfaceLanguage } from './i18n.js';
+import { memo, useState } from 'react';
 import type {
   ConversationRecord,
   NavigationProject,
 } from '../../../../packages/contracts/src/navigation.js';
-import { projectPreviewCount } from './app-navigation-presentation.js';
+import { chatsByProject, projectPreviewCount } from './app-navigation-presentation.js';
 import { createProjectNavigationItemCommands } from './app-sidebar-commands.js';
 import type { AppController } from './app.js';
 import { LibrarySidebar } from './features/library/library-sidebar.js';
-import { ScheduledSidebar } from './features/scheduled/scheduled-tasks.js';
+import './features/scheduled/scheduled-tasks.css';
+import { ScheduledSidebar } from './features/scheduled/scheduled-sidebar.js';
 import { Icon } from './icons.js';
 import { ModeMenu } from './mode-menu.js';
 import { RailMore } from './app-rail-view.js';
@@ -98,28 +99,27 @@ type ProjectNavigationItemsProps = {
   setExpandedProjects: AppController['setExpandedProjects'];
 };
 export function ProjectNavigationItems(props: ProjectNavigationItemsProps) {
+  if (!props.projectsOpen) return null;
+  const groups = chatsByProject(props.visibleConversations);
   return (
     <>
-      {props.projectsOpen &&
-        props.navigation.projects.map((item) => {
-          const chats = props.visibleConversations.filter(
-            (chat) => chat.projectId === item.id && !chat.pinned,
-          );
-          const expanded = props.expandedProjects.has(item.id);
-          const shown = expanded ? chats : chats.slice(0, projectPreviewCount);
-          return (
-            <ProjectNavigationItem
-              key={item.id}
-              {...props}
-              {...{
-                item,
-                shown,
-                chats,
-                expanded,
-              }}
-            />
-          );
-        })}
+      {props.navigation.projects.map((item) => {
+        const chats = groups.get(item.id) ?? [];
+        const expanded = props.expandedProjects.has(item.id);
+        const shown = expanded ? chats : chats.slice(0, projectPreviewCount);
+        return (
+          <ProjectNavigationItem
+            key={item.id}
+            {...props}
+            {...{
+              item,
+              shown,
+              chats,
+              expanded,
+            }}
+          />
+        );
+      })}
     </>
   );
 }
@@ -322,76 +322,37 @@ export function TaskSidebarContent(props: TaskSidebarContentProps) {
     </>
   );
 }
-type SidebarScrollProps = {
-  activityOpen: AppController['activityOpen'];
-  visibleConversations: AppController['visibleConversations'];
-  navigation: AppController['navigation'];
-  showArchived: AppController['showArchived'];
-  screen: AppController['screen'];
-  selected: AppController['selected'];
-  selectConversation: AppController['selectConversation'];
-  conversationRow: AppController['conversationRow'];
-  projectsOpen: AppController['projectsOpen'];
-  setProjectsOpen: AppController['setProjectsOpen'];
-  setProjectEditor: AppController['setProjectEditor'];
-  expandedProjects: AppController['expandedProjects'];
-  projectId: AppController['projectId'];
-  newChat: AppController['newChat'];
-  perform: AppController['perform'];
-  setExpandedProjects: AppController['setExpandedProjects'];
-  recentOpen: AppController['recentOpen'];
-  setRecentOpen: AppController['setRecentOpen'];
-  setShowArchived: AppController['setShowArchived'];
-  pageCursor: AppController['pageCursor'];
-  nextCursor: AppController['nextCursor'];
-  setPageCursor: AppController['setPageCursor'];
-};
-export function SidebarScroll(props: SidebarScrollProps) {
-  return <div className="sidebar-scroll">{<TaskSidebarContent {...props} />}</div>;
-}
-type TaskSidebarProps = {
-  openSettings: AppController['openSettings'];
-  view: AppController['view'];
-  draft: AppController['draft'];
-  setDraft: AppController['setDraft'];
-  newChat: AppController['newChat'];
-  activityOpen: AppController['activityOpen'];
-  setActivityOpen: AppController['setActivityOpen'];
-  setSearchOpen: AppController['setSearchOpen'];
-  setScreen: AppController['setScreen'];
-  visibleConversations: AppController['visibleConversations'];
-  navigation: AppController['navigation'];
-  showArchived: AppController['showArchived'];
-  screen: AppController['screen'];
-  selected: AppController['selected'];
-  selectConversation: AppController['selectConversation'];
-  conversationRow: AppController['conversationRow'];
-  projectsOpen: AppController['projectsOpen'];
-  setProjectsOpen: AppController['setProjectsOpen'];
-  setProjectEditor: AppController['setProjectEditor'];
-  expandedProjects: AppController['expandedProjects'];
-  projectId: AppController['projectId'];
-  perform: AppController['perform'];
-  setExpandedProjects: AppController['setExpandedProjects'];
-  recentOpen: AppController['recentOpen'];
-  setRecentOpen: AppController['setRecentOpen'];
-  setShowArchived: AppController['setShowArchived'];
-  pageCursor: AppController['pageCursor'];
-  nextCursor: AppController['nextCursor'];
-  setPageCursor: AppController['setPageCursor'];
-};
+// Draft edits affect the mode controls above the list. Pass only the list's
+// own inputs below so the project tree can stay mounted without redrawing it.
+export const SidebarScroll = memo(function SidebarScroll(props: TaskSidebarContentProps) {
+  useInterfaceLanguage();
+  return (
+    <div className="sidebar-scroll">
+      <TaskSidebarContent {...props} />
+    </div>
+  );
+});
+type SidebarModeProps = Pick<AppController, 'welcomeDraft' | 'firstSend' | 'restoringFirstDraft'>;
+type TaskSidebarProps = SidebarModeProps &
+  TaskSidebarContentProps &
+  Pick<
+    AppController,
+    'openSettings' | 'view' | 'setDraft' | 'setActivityOpen' | 'setSearchOpen' | 'setScreen'
+  >;
 export function TaskSidebar(props: TaskSidebarProps) {
   const { view } = props;
   return (
     <>
       <div className="sidebar-brand">
         <ModeMenu
-          mode={view?.task.mode ?? newWorkMode(props.draft.mode)}
+          mode={view?.task.mode ?? newWorkMode(props.welcomeDraft.mode)}
+          fromTask={!!props.selected}
+          locked={!!props.firstSend || props.restoringFirstDraft}
           className="sidebar-mode-menu"
           onChange={(mode) => {
             if (view?.task.mode === mode) return;
-            props.setDraft((old) => ({ ...old, mode }));
-            props.newChat();
+            props.setDraft((old) => (old.mode === mode ? old : { ...old, mode }));
+            if (props.selected || props.screen !== 'chat') props.newChat();
           }}
         />
         <div className="brand-actions">
@@ -437,11 +398,34 @@ export function TaskSidebar(props: TaskSidebarProps) {
         </button>
         <RailMore {...props} />
       </div>
-      <SidebarScroll {...props} />
+      <SidebarScroll
+        activityOpen={props.activityOpen}
+        visibleConversations={props.visibleConversations}
+        navigation={props.navigation}
+        showArchived={props.showArchived}
+        screen={props.screen}
+        selected={props.selected}
+        selectConversation={props.selectConversation}
+        conversationRow={props.conversationRow}
+        projectsOpen={props.projectsOpen}
+        setProjectsOpen={props.setProjectsOpen}
+        setProjectEditor={props.setProjectEditor}
+        expandedProjects={props.expandedProjects}
+        projectId={props.projectId}
+        newChat={props.newChat}
+        perform={props.perform}
+        setExpandedProjects={props.setExpandedProjects}
+        recentOpen={props.recentOpen}
+        setRecentOpen={props.setRecentOpen}
+        setShowArchived={props.setShowArchived}
+        pageCursor={props.pageCursor}
+        nextCursor={props.nextCursor}
+        setPageCursor={props.setPageCursor}
+      />
     </>
   );
 }
-type SidebarContentProps = {
+type SidebarContentProps = SidebarModeProps & {
   openSettings: AppController['openSettings'];
   screen: AppController['screen'];
   settingsSection: AppController['settingsSection'];
@@ -455,7 +439,6 @@ type SidebarContentProps = {
   setActivityOpen: AppController['setActivityOpen'];
   librarySeeds: AppController['librarySeeds'];
   view: AppController['view'];
-  draft: AppController['draft'];
   setDraft: AppController['setDraft'];
   newChat: AppController['newChat'];
   activityOpen: AppController['activityOpen'];
@@ -508,7 +491,7 @@ export function SidebarContent(props: SidebarContentProps) {
     </>
   );
 }
-type AppSidebarProps = {
+type AppSidebarProps = SidebarModeProps & {
   openSettings: AppController['openSettings'];
   sidebarRef: AppController['sidebarRef'];
   screen: AppController['screen'];
@@ -525,7 +508,6 @@ type AppSidebarProps = {
   setActivityOpen: AppController['setActivityOpen'];
   librarySeeds: AppController['librarySeeds'];
   view: AppController['view'];
-  draft: AppController['draft'];
   setDraft: AppController['setDraft'];
   newChat: AppController['newChat'];
   activityOpen: AppController['activityOpen'];

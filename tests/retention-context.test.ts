@@ -101,6 +101,7 @@ describe('context owner reference closure', () => {
         kind: 'KNOWLEDGE_SEARCH' as const,
         mode: 'HYBRID' as const,
         query: 'alpha',
+        limit: 4,
         purpose: 'Check original measured value',
       };
     const index = retrieval.prepare(f.task(), job, binding, search)!;
@@ -110,7 +111,7 @@ describe('context owner reference closure', () => {
     });
     const query = retrieval.prepare(f.task(), job, binding, search)!;
     expect(query.kind).toBe('EMBED_QUERY');
-    retrieval.accept(job, query, 'retention-embedding-query', { vectors: [[0.6, 0.8]] });
+    retrieval.accept(job, query, 'retention-embedding-query', { vectors: [[0.8, 0.6]] });
     expect(retrieval.result(job, binding, search).hits.length).toBeGreaterThan(0);
     const latest = f.next();
     let issued = f.engine.contextNext({
@@ -135,8 +136,26 @@ describe('context owner reference closure', () => {
     const report = planArtifactRetention(f.store, f.artifacts);
     expect(report.blockers).toEqual([]);
     const vector = f.store.listRecords<{ vectorHash: string }>('context-semantic-vector')[0]!;
+    const published = f.store.listRecords<{ planPages: string[]; manifestHash: string }>(
+      'context-semantic-index',
+    )[0]!;
+    const { packed } = JSON.parse(f.artifacts.read(published.manifestHash).toString('utf8'));
+    const cached = f.store.listRecords<{ result: { queryVectorHash: string } }>(
+      'context-hybrid-result',
+    )[0]!;
+    const segments = source.generation.sparseIndex!.segments.map((s) => s.hash);
+    expect(segments.length).toBeGreaterThan(0);
+    expect(packed).toHaveLength(1);
     expect(report.retained.map((r) => r.hash)).toEqual(
-      expect.arrayContaining([vector.vectorHash, source.original.hash]),
+      expect.arrayContaining([
+        vector.vectorHash,
+        source.original.hash,
+        published.manifestHash,
+        cached.result.queryVectorHash,
+        ...published.planPages,
+        ...packed,
+        ...segments,
+      ]),
     );
     unlinkSync(f.artifacts.pathFor(vector.vectorHash));
     const missing = planArtifactRetention(f.store, f.artifacts);

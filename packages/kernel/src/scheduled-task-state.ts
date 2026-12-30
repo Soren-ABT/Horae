@@ -94,9 +94,8 @@ export function groupOf(state: ScheduledState): ScheduledGroup {
 export function viewOf(task: ScheduledTask): ScheduledTaskView {
   return {
     ...task,
-    group: task.state === 'COMPLETED' && task.lastStatus === 'BLOCKED'
-      ? 'paused'
-      : groupOf(task.state),
+    group:
+      task.state === 'COMPLETED' && task.lastStatus === 'BLOCKED' ? 'paused' : groupOf(task.state),
     canResume: task.state === 'PAUSED' || task.state === 'BLOCKED',
     canRunNow: task.state === 'ACTIVE' || task.state === 'PAUSED' || task.state === 'BLOCKED',
   };
@@ -645,9 +644,10 @@ export function settleScheduledRun(
     state = 'PAUSED';
     // A run parked on an approval must not be retried around the person; the
     // schedule stays down until they answer and explicitly resume it.
-    pauseReason = settled.errorCode === 'WAITING_APPROVAL' || settled.errorCode === 'WEB_SEARCH_NOT_CONFIGURED'
-      ? settled.errorCode
-      : 'NEEDS_INPUT';
+    pauseReason =
+      settled.errorCode === 'WAITING_APPROVAL' || settled.errorCode === 'WEB_SEARCH_NOT_CONFIGURED'
+        ? settled.errorCode
+        : 'NEEDS_INPUT';
   } else if (!succeeded && failureStreak >= 3 && state === 'ACTIVE') {
     state = 'PAUSED';
     pauseReason = 'REPEATED_FAILURE';

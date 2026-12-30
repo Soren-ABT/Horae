@@ -25,6 +25,7 @@ export interface Appearance {
   /** Code block font size in px. */
   codeSize: number;
   motion: MotionPreference;
+  welcomeLayout: 'docked' | 'centered';
 }
 
 export const APPEARANCE_KEY = 'horae.appearance.v1';
@@ -42,6 +43,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
   uiScale: 1,
   codeSize: 15,
   motion: 'system',
+  welcomeLayout: 'docked',
 };
 
 export function clampCodeSize(value: number): number {
@@ -84,8 +86,12 @@ export function normalizeAppearance(raw: unknown): Appearance {
     interfaceSize: normalizeSize(record.interfaceSize, 12, 18) ?? DEFAULT_APPEARANCE.interfaceSize,
     contentSize: normalizeSize(record.contentSize, 13, 22),
     uiScale: typeof record.uiScale === 'number' ? clampUiScale(record.uiScale) : 1,
-    codeSize: typeof record.codeSize === 'number' ? clampCodeSize(record.codeSize) : DEFAULT_APPEARANCE.codeSize,
+    codeSize:
+      typeof record.codeSize === 'number'
+        ? clampCodeSize(record.codeSize)
+        : DEFAULT_APPEARANCE.codeSize,
     motion,
+    welcomeLayout: record.welcomeLayout === 'centered' ? 'centered' : 'docked',
   };
 }
 
@@ -150,6 +156,7 @@ export function applyAppearance(appearance: Appearance = getAppearance()): void 
   root.style.setProperty('--app-ui-scale', String(appearance.uiScale));
   root.style.setProperty('--app-code-size', `${appearance.codeSize}px`);
   root.dataset.motion = appearance.motion;
+  root.dataset.welcomeLayout = appearance.welcomeLayout;
 }
 
 /** Mirror to the main-process settings file so the value survives profile resets. */

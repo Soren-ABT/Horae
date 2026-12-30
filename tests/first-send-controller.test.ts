@@ -80,6 +80,7 @@ function fixture(initial: FirstSendInput | null = null) {
     },
     resourcesReady: true,
     attachmentsReady: true,
+    projectId: 'project',
     project: {
       id: 'project',
       revision: 8,
@@ -143,6 +144,22 @@ function fixture(initial: FirstSendInput | null = null) {
 }
 
 describe('window first-send lifecycle', () => {
+  it('does not replace an unresolved project with another project or an unbound task', async () => {
+    const f = fixture();
+    await f.controller.send({ ...f.context, project: null });
+    await f.controller.send({ ...f.context, projectId: 'other' });
+    await f.controller.send({ ...f.context, projectId: null });
+    await f.controller.send({
+      ...f.context,
+      project: { ...f.context.project!, deletedAt: '2026-12-29' },
+    });
+    expect(f.ports.save).not.toHaveBeenCalled();
+    expect(f.ports.uuid).not.toHaveBeenCalled();
+    expect(f.ports.attemptResource).not.toHaveBeenCalled();
+    await f.controller.send({ ...f.context, projectId: null, project: null });
+    expect(f.ports.attemptResource).toHaveBeenCalledOnce();
+    expect(vi.mocked(f.ports.attemptResource).mock.calls[0]![0]).not.toHaveProperty('projectId');
+  });
   it('replays the initial solver exactly and clears it only for an unchanged draft', async () => {
     const f = fixture();
     f.context.selections = [];
@@ -170,7 +187,7 @@ describe('window first-send lifecycle', () => {
     expect(first).toMatchObject({ desktopMemory: 'PAUSE' });
     const saved = vi.fn(() => '');
     completeFirstSendDraft(f.context.draft, first, saved, vi.fn());
-    expect(saved).toHaveBeenCalledWith(expect.not.objectContaining({pauseGlobalMemory: true}));
+    expect(saved).toHaveBeenCalledWith(expect.not.objectContaining({ pauseGlobalMemory: true }));
   });
   it('opens a project chat from an attachment alone and requests editing for the selected project', async () => {
     const f = fixture();
@@ -211,6 +228,8 @@ describe('window first-send lifecycle', () => {
       resources: null,
       resourcesReady: false,
       attachmentsReady: false,
+      project: null,
+      projectId: 'a-new-selection',
     });
     expect(vi.mocked(f.ports.attemptResource).mock.calls.map(([input]) => input)).toEqual([
       original,

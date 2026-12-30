@@ -318,7 +318,10 @@ export class ClusterObservationAuthority {
       };
       s.state = 'CANDIDATE';
       if (report) {
-        const use = proposal.dialogueUse && validDialogueUse(report, proposal) ? proposal.dialogueUse : undefined;
+        const use =
+          proposal.dialogueUse && validDialogueUse(report, proposal)
+            ? proposal.dialogueUse
+            : undefined;
         recordDialogueUse(this.store, report, turn.id, use);
       }
       s.resolution = null;

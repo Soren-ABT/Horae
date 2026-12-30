@@ -238,12 +238,20 @@ export function qualifyTestClaims(
   text: string,
   evidence: () => CodingExecutionEvidence,
   maxCharacters?: number,
+  previous?: string,
 ) {
   let result: CodingExecutionEvidence | undefined;
   const explained = new Set<boolean>();
   const output = qualifyNarrative(
     text,
-    (zh) => {
+    (zh, history) => {
+      if (history) {
+        result ??= evidence();
+        if (history === 'earlier') return 'Test results for that revision are unverified.';
+        return (
+          'I cannot verify the reported test results' + (history === 'yesterday' ? ' from' : '')
+        );
+      }
       if (explained.has(zh)) return zh ? '未验证。' : 'Unverified.';
       explained.add(zh);
       result ??= evidence();
@@ -251,6 +259,7 @@ export function qualifyTestClaims(
     },
     maxCharacters ?? USER_TASK_LIMITS.messageBytes,
     maxCharacters === undefined ? Buffer.byteLength : (s) => s.length,
+    previous,
   );
   if (result) return { text: output, evidence: result };
 }
@@ -329,6 +338,7 @@ export function verifiedCodingReply(
   ctx: UserResultContext,
   text: string,
   maxCharacters?: number,
+  previous?: string,
 ) {
   const { task, turn } = ctx;
   if (
@@ -386,5 +396,6 @@ export function verifiedCodingReply(
       );
     },
     maxCharacters,
+    previous,
   );
 }

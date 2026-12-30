@@ -687,7 +687,9 @@ describe('bilateral dialogue through the root engine', () => {
       const request = requestBody(e, turn).request!;
       const body = request.native!.body as { instructions: string; tools: { name: string }[] };
       expect(body.instructions).toContain('可直接验证的事实和例行执行留在主线');
-      expect(body.instructions).toMatch(/不把自己的推演写成两位助手的发言|只以自己的名义回答，简要说明本次未进行双席核对/);
+      expect(body.instructions).toMatch(
+        /不把自己的推演写成两位助手的发言|只以自己的名义回答，简要说明本次未进行双席核对/,
+      );
       expect(body.instructions).toContain(NATIVE_DIALOGUE_FUNCTION);
       expect(body.instructions).not.toContain('复制 dialogueRequest.consumer.premiseVersion');
       expect(body.instructions).not.toContain('"kind":"request_reasoning"');

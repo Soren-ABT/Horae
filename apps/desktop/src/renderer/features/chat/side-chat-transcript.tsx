@@ -13,6 +13,7 @@ import {
 import { TranscriptFailure, repeatedFailures } from './transcript-failure.js';
 import { StoredMessageContent } from './stored-message-content.js';
 import { useTranscriptFollow } from './use-transcript-follow.js';
+import { jumpToLatest } from './transcript-return.js';
 
 function SideChatMessages({ task }: { task: UserTaskView }) {
   const preview = useAssistantAnswerPreview(task, task.run, task.messages);
@@ -100,14 +101,7 @@ export function SideChatTranscript({
         <button
           className="side-chat-latest"
           type="button"
-          onClick={() => {
-            const scroll = viewport.current;
-            if (!scroll) return;
-            following.current = true;
-            scroll.scrollTop = scroll.scrollHeight;
-            scroll.focus({ preventScroll: true });
-            setAtBottom(true);
-          }}
+          onClick={() => jumpToLatest(viewport.current)}
         >
           <Icon name="arrow-down" size={14} />
           {t('回到最新')}

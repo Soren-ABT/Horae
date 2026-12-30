@@ -1,3 +1,4 @@
+import { showTaskHandoff } from './task-mode.js';
 import { t } from './i18n.js';
 import type { RefObject } from 'react';
 import { chatModels } from '../../../../packages/contracts/src/chat-models.js';
@@ -37,8 +38,7 @@ export function WorkspaceConnectionNotice(props: Props) {
       props.modelTrigger.current?.click();
       return;
     }
-    props.openPanel('models');
-    props.setHandoffOpen(true);
+    showTaskHandoff(props);
   }
   return (
     <div className="composer-feedback" role="status">

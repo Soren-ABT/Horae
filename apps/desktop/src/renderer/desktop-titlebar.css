@@ -42,14 +42,37 @@
   background: var(--surface-sunken);
   color: var(--text);
 }
-.desktop-menubar {
+.desktop-menu-space {
+  position: relative;
+  flex: 1;
+  min-width: 0;
   margin-left: 10px;
+}
+.desktop-menu-measure {
+  position: absolute;
+  display: flex;
+  visibility: hidden;
+  pointer-events: none;
+  width: max-content;
+}
+.desktop-menubar {
+  width: max-content;
+}
+.desktop-menu-space[data-density='tight'] button.desktop-menu-trigger {
+  padding-inline: 6px;
+}
+.desktop-menu-space[data-density='folded'] button.desktop-menu-trigger {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  padding: 0;
 }
 .desktop-menu-host {
   position: relative;
 }
 .desktop-menu-trigger {
   padding: 0 11px;
+  white-space: nowrap;
   height: 30px;
   border-radius: 8px;
   font-size: 14px;
@@ -60,10 +83,6 @@
 .desktop-menu-trigger[aria-expanded='true'] {
   background: var(--surface-sunken);
   color: var(--text);
-}
-.desktop-drag-region {
-  flex: 1;
-  height: 100%;
 }
 .desktop-menu-popup {
   position: absolute;
@@ -78,7 +97,12 @@
   box-shadow: 0 12px 35px #00000015;
   color: var(--text);
 }
-.desktop-menu-popup > button {
+.desktop-menu-section {
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  padding: 6px 8px 2px;
+}
+.desktop-menu-popup button {
   width: 100%;
   display: flex;
   align-items: center;
@@ -90,7 +114,7 @@
   white-space: nowrap;
   font-size: 12px;
 }
-.desktop-menu-popup > button > span:nth-child(2) {
+.desktop-menu-popup button > span:nth-child(2) {
   flex: 1;
 }
 .desktop-menu-popup .menu-check {

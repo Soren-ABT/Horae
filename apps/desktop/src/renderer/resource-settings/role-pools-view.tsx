@@ -22,7 +22,7 @@ import {
 
 function RoleStatus({ catalog, role }: { catalog: ModelResourceCatalog; role: ResourceRole }) {
   const pool = catalog.pools.find((candidate) => candidate.role === role);
-  if (!pool?.members.length) return <span>{t('尚未配置')}</span>;
+  if (!pool?.members.length) return <span>{t(role === 'EMBEDDING' ? '可选' : '尚未配置')}</span>;
   const eligible = eligibleMembers(catalog, role);
   const count = eligible.length;
   const total = pool.members.length;
@@ -174,7 +174,11 @@ export function RolePoolsPanel({
                 className="icon-button"
                 aria-label={t('关闭角色配置')}
                 disabled={busy}
-                onClick={() => setRole(null)}
+                onClick={() => {
+                  setRole(null);
+                  setModelEditor(null);
+                  setApiEditor(undefined);
+                }}
               >
                 <Icon name="close" size={16} />
               </button>

@@ -29,16 +29,20 @@ export function renderContext(material: ContextMaterial, history: ContextHistory
     inputVersion: input.inputVersion,
     contractVersion: input.contractVersion,
     rootAuthority: input.root,
-    ...(input.personalMemory ? { personalMemory: {
-      ...input.personalMemory,
-      usage: GLOBAL_MEMORY_USAGE,
-    } } : {}),
+    ...(input.personalMemory
+      ? {
+          personalMemory: {
+            ...input.personalMemory,
+            usage: GLOBAL_MEMORY_USAGE,
+          },
+        }
+      : {}),
     ...(input.sessionGoal ? { sessionGoal: input.sessionGoal } : {}),
     ...(input.taskPlan ? { taskPlan: input.taskPlan } : {}),
     ...(input.deliveryProgress ? { deliveryProgress: input.deliveryProgress } : {}),
-    ...(input.requestedRead ? {requestedRead:input.requestedRead} : {}),
+    ...(input.requestedRead ? { requestedRead: input.requestedRead } : {}),
     projectInstructions,
-    ...(material.agentMd ? { agentMd:material.agentMd } : {}),
+    ...(material.agentMd ? { agentMd: material.agentMd } : {}),
     ...(input.skillCatalog ? { skillCatalog: input.skillCatalog } : {}),
     ...(input.skills ? { skills: input.skills } : {}),
     ...reasoningPayload(material),

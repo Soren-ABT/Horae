@@ -9,7 +9,10 @@ import {
 } from '../apps/desktop/src/renderer/research-read-controller.js';
 import { useSearchPaletteController } from '../apps/desktop/src/renderer/search-palette-controller.js';
 import { taskReadIdentity } from '../apps/desktop/src/renderer/task-read-identity.js';
-import { useSearchPaletteInteraction } from '../apps/desktop/src/renderer/search-palette-interaction.js';
+import {
+  searchOrigin,
+  useSearchPaletteInteraction,
+} from '../apps/desktop/src/renderer/search-palette-interaction.js';
 import { useChangesPanelController } from '../apps/desktop/src/renderer/features/workbench/changes-panel-controller.js';
 import { useWorkspaceDockState } from '../apps/desktop/src/renderer/workspace-dock-state.js';
 import { useAttachmentDraft } from '../apps/desktop/src/renderer/attachments-ui.js';
@@ -570,12 +573,14 @@ it.each(['escape', 'row'] as const)(
     browser({});
     const order: string[] = [],
       listeners = new Map<string, (event: unknown) => void>();
-    const previous = {
+    const previous = Object.assign(new HTMLElement(), {
       isConnected: true,
       matches: () => false,
       closest: () => null,
+      getClientRects: () => [{}],
       focus: () => order.push('focus'),
-    };
+    });
+    vi.stubGlobal('getComputedStyle', () => ({ visibility: 'visible' }));
     const row = { dataset: { searchResult: 'one' }, focus: vi.fn(), scrollIntoView: vi.fn() };
     const panel = { contains: () => true, querySelectorAll: () => [row] };
     vi.stubGlobal('document', {
@@ -589,7 +594,7 @@ it.each(['escape', 'row'] as const)(
     const props = {
       panel: { current: panel },
       input: { current: { focus: vi.fn() } },
-      previousFocus: { current: previous },
+      previousFocus: searchOrigin(),
       closed: { current: false },
       generation: { current: 0 },
       callbacks: { current: { onClose: () => order.push('close') } },

@@ -7,10 +7,10 @@
   --writing-edge: color-mix(in srgb, var(--line-strong) 78%, var(--line));
   border: 1px solid var(--writing-edge);
   background: var(--composer-surface, var(--surface));
-  box-shadow:
-    0 2px 5px rgb(0 0 0 / 3%),
-    0 9px 30px -13px rgb(0 0 0 / 12%);
-  transition: border-color var(--motion-base) var(--ease-out);
+  box-shadow: var(--shadow-composer);
+  transition:
+    border-color var(--motion-base) var(--ease-out),
+    box-shadow var(--motion-base) var(--ease-out);
 }
 .chat-composer-dock .chat-composer {
   padding: var(--space-3) 10px 10px;
@@ -25,7 +25,7 @@
 }
 .chat-composer .chat-input::placeholder,
 .side-chat-composer textarea::placeholder {
-  color: color-mix(in srgb, var(--text-secondary) 45%, var(--text-muted));
+  color: var(--text-secondary);
 }
 .chat-composer .chat-input {
   padding-inline: 6px;

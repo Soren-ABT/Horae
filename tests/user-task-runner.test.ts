@@ -464,13 +464,18 @@ describe('actor-issued user task turns through native SDK and durable control', 
   });
 
   it('preserves a stopped chat and its diagnosis when the desktop backend exits', async () => {
-    const {client,service,view} = await setup(async () => new Response(null, {status:401}), true, false, true);
-    await start(service,view);
+    const { client, service, view } = await setup(
+      async () => new Response(null, { status: 401 }),
+      true,
+      false,
+      true,
+    );
+    await start(service, view);
     await service.drain();
-    const before = await get(service,view.task.id);
+    const before = await get(service, view.task.id);
     expect(before.view.task.status).toBe('READY');
     await service.stopActive();
-    const after = await client.request<UserTaskView>('control.userTask',{taskId:view.task.id});
+    const after = await client.request<UserTaskView>('control.userTask', { taskId: view.task.id });
     expect(after.view.task).toEqual(before.view.task);
     expect(after.run).toEqual(before.run);
     expect(after.messages).toEqual(before.messages);

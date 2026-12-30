@@ -73,14 +73,20 @@ function classify(value: string, grammar: keyof typeof grammars) {
   return null;
 }
 
+/** Never split a UTF-16 pair when switching from syntax tokens to raw text. */
+export function highlightEnd(text: string) {
+  const limit = 48 * 1024;
+  if (text.length < limit) return text.length;
+  return /[\uD800-\uDBFF]/.test(text.charAt(limit - 1)) ? limit - 1 : limit;
+}
+
 export function highlightCode(text: string, language: string): ReactNode {
   const grammar = languages.get(language.toLowerCase());
   if (!grammar) return text;
   // Bound both work per frame and DOM size for generated files or pasted logs.
   const pieces: ReactNode[] = [];
   let cursor = 0;
-  const limit = 48 * 1024;
-  const end = /[\uD800-\uDBFF]/.test(text.charAt(limit - 1)) ? limit - 1 : limit;
+  const end = highlightEnd(text);
   for (const match of text.slice(0, end).matchAll(grammars[grammar])) {
     const value = match[0];
     const kind = classify(value, grammar);

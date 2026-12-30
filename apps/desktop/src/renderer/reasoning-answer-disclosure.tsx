@@ -1,7 +1,7 @@
 import { t } from './i18n.js';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { DialogueAnswer } from '../../../../packages/contracts/src/reasoning-dialogue.js';
-import { ChatContent } from './features/chat/chat-ui.js';
+import { ChatContent } from './features/chat/chat-content.js';
 import { Icon } from './icons.js';
 
 const replyLabels = {

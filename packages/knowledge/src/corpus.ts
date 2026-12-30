@@ -24,13 +24,24 @@ import {
 import { getExpectedKnowledgeCatalog } from './catalog.js';
 import {
   BLOCK_INDEX_VERSION,
+  CHUNKER_VERSION,
+  LEGACY_CHUNKER_VERSION,
   PREVIOUS_BLOCK_INDEX_VERSION,
   lexicalTokens,
   countNewlines,
   splitTextBlocks,
-  rankTextBlocks,
+  BlockRanking,
   type SearchBlockInput,
 } from './text-blocks.js';
+import { unpackBlock } from './postings.js';
+import { documentContinuation, missingIdentifiers, pageExcerpt } from './evidence-window.js';
+import {
+  buildSparseIndex,
+  grantedIndex,
+  SparseReader,
+  emptyDiagnostics,
+  type IndexDiagnostics,
+} from './sparse-index.js';
 import {
   validatePdfKnowledgeDocument,
   pdfRangeLookup,
@@ -91,10 +102,10 @@ export function createKnowledgeGeneration(
   const store = new ArtifactStore(dataDir);
   try {
     const manifest = loadProjectManifest(dataDir, source);
-    if (
-      previousGenerationHash &&
-      loadKnowledgeGeneration(dataDir, previousGenerationHash).collectionId !== collection.id
-    )
+    const previous = previousGenerationHash
+      ? loadKnowledgeGeneration(dataDir, previousGenerationHash)
+      : undefined;
+    if (previous && previous.collectionId !== collection.id)
       throw new Error('KNOWLEDGE_COLLECTION_MISMATCH');
     let omitted = 0;
     const documents: KnowledgeGeneration['documents'] = [];
@@ -131,6 +142,7 @@ export function createKnowledgeGeneration(
       sourceManifestHash: source.manifestHash,
       consistency: 'per-file-capture',
       indexVersion: BLOCK_INDEX_VERSION,
+      sparseIndex: buildSparseIndex(store, documents, previous?.sparseIndex),
       documents,
       totalBytes: documents.reduce((n, d) => n + d.size, 0),
       excludedCount: source.excludedCount + omitted,
@@ -165,11 +177,17 @@ export async function importKnowledgeCollection(
 export class KnowledgeCorpus {
   readonly generation: KnowledgeGeneration;
   private readonly metadataScannedBytes: number;
+  private readonly reader = new SparseReader();
+  private diagnostics = emptyDiagnostics();
+  get indexDiagnostics(): Readonly<IndexDiagnostics> {
+    return { ...this.diagnostics };
+  }
   constructor(
     readonly artifactsDirectory: string,
     readonly generationHash: string,
     documentIds?: string[],
     private readonly ranking: KnowledgeRanking | 'legacy' = 'standard-v1',
+    private readonly verifyAllSources = false,
   ) {
     let metadata = 0;
     this.generation = loadKnowledgeGenerationFromArtifacts(
@@ -187,6 +205,9 @@ export class KnowledgeCorpus {
       this.generation = {
         ...this.generation,
         documents,
+        ...(this.generation.sparseIndex
+          ? { sparseIndex: grantedIndex(this.generation.sparseIndex, documents) }
+          : {}),
         totalBytes: documents.reduce((sum, document) => sum + document.size, 0),
       } as KnowledgeGeneration;
     }
@@ -214,6 +235,9 @@ export class KnowledgeCorpus {
           : undefined,
     };
   }
+  get chunkerVersion() {
+    return this.generation.sparseIndex ? CHUNKER_VERSION : LEGACY_CHUNKER_VERSION;
+  }
   private get blockVersion() {
     // Shared generations carry no task mode. v1 has its own document-only scoring path.
     const version = this.generation.indexVersion;
@@ -223,58 +247,184 @@ export class KnowledgeCorpus {
         : this.ranking !== 'standard-v1' && version !== 'unicode-bm25-v1';
     return enhanced ? BLOCK_INDEX_VERSION : PREVIOUS_BLOCK_INDEX_VERSION;
   }
-  /** Embedding batches need verified block identities, not rankings or page spans. */
-  indexBlocks(query: string) {
+  validateQuery(query: string) {
     const terms = new Set(lexicalTokens(query, this.blockVersion));
     if (terms.size === 0 || terms.size > 64) throw new Error('INVALID_QUERY');
+  }
+  /** A deterministic representative for each distinct nonblank embedding input.
+   * Offsets and document aliases are rejoined only within the authorized corpus. */
+  indexBlocks(query: string) {
+    this.validateQuery(query);
+    const seen = new Set<string>();
+    const visited = new Set<string>();
     return this.generation.documents.flatMap((doc) => {
+      if (visited.has(doc.artifactHash)) return [];
+      visited.add(doc.artifactHash);
       const source = this.read(doc);
-      return splitTextBlocks(source.bytes, doc.artifactHash).map(
-        ({ blockId, artifactHash, offsetBytes, lengthBytes }) => ({
-          blockId,
-          artifactHash,
-          offsetBytes,
-          lengthBytes,
-        }),
+      return splitTextBlocks(source.bytes, doc.artifactHash, this.chunkerVersion).flatMap(
+        ({ blockId, artifactHash, contentHash, offsetBytes, lengthBytes }) => {
+          if (seen.has(contentHash)) return [];
+          const text = source.bytes.toString('utf8', offsetBytes, offsetBytes + lengthBytes);
+          if (!text.trim()) return [];
+          seen.add(contentHash);
+          return [
+            {
+              blockId,
+              artifactHash,
+              contentHash,
+              offsetBytes,
+              lengthBytes,
+              wireBytes: Buffer.byteLength(JSON.stringify(text)),
+            },
+          ];
+        },
       );
     });
   }
-  /** Statistics are computed only over this corpus's authorized documents. */
-  searchBlocks(query: string, documentsOnly = false) {
-    const indexVersion = this.blockVersion;
+  /** Add a registered generation to one library-wide scoring pass. The generation
+   * namespace keeps repeated document ids and PDF provenance separate. */
+  contributeLibrary(
+    ranking: BlockRanking,
+    mediaType?: KnowledgeGeneration['documents'][number]['mediaType'],
+  ) {
+    return this.contribute(ranking, BLOCK_INDEX_VERSION, true, this.generationHash + ':', mediaType)
+      .provenance;
+  }
+  private contribute(
+    ranking: BlockRanking,
+    indexVersion: typeof BLOCK_INDEX_VERSION | typeof PREVIOUS_BLOCK_INDEX_VERSION,
+    documentsOnly: boolean,
+    namespace = '',
+    mediaType?: KnowledgeGeneration['documents'][number]['mediaType'],
+    documentContext = false,
+  ) {
     const directory: Omit<SearchBlockInput, 'text'>[] = [];
-    const provenance = new Map<string, ReturnType<KnowledgeCorpus['read']>['provenance']>();
-    let scannedBytes = this.metadataScannedBytes;
-    function* rows(corpus: KnowledgeCorpus) {
-      for (const doc of corpus.generation.documents) {
-        const source = corpus.read(doc);
-        scannedBytes += doc.size + source.extraScannedBytes;
-        provenance.set(doc.id, source.provenance);
-        for (const block of splitTextBlocks(source.bytes, doc.artifactHash)) {
-          const entry = { ...block, documentId: doc.id, path: doc.path, title: doc.title };
-          if (!documentsOnly) directory.push(entry);
-          yield {
-            ...entry,
-            text: source.bytes.toString(
-              'utf8',
-              block.offsetBytes,
-              block.offsetBytes + block.lengthBytes,
-            ),
-          };
+    const extend = documentsOnly && (namespace !== '' || documentContext);
+    const provenance = new Map<string, ReturnType<typeof pdfRangeLookup>>();
+    this.diagnostics = emptyDiagnostics();
+    const indexed = this.reader.lookup(
+      this.generation,
+      (hash, size) => readKnowledgeArtifact(this.artifactsDirectory, hash, size),
+      ranking.terms,
+      indexVersion,
+      this.diagnostics,
+    );
+    // Keep the conservative source-byte charge stable across cache hits, fallback
+    // and independent verification. Diagnostics distinguish actual source reads.
+    let scannedBytes = this.metadataScannedBytes + this.generation.totalBytes;
+    for (const doc of this.generation.documents) {
+      if (mediaType && doc.mediaType !== mediaType) continue;
+      const meta = { documentId: namespace + doc.id, path: doc.path, title: doc.title };
+      let loaded: ReturnType<KnowledgeCorpus['read']> | undefined;
+      const read = () => {
+        if (!loaded) {
+          loaded = this.read(doc);
+          this.diagnostics.sourceBytesRead += doc.size;
+          scannedBytes += loaded.extraScannedBytes;
+          if (loaded.provenance) provenance.set(meta.documentId, loaded.provenance);
         }
+        return loaded.bytes;
+      };
+      const hit = indexed.get(doc.artifactHash);
+      if (!hit) {
+        this.diagnostics.scannedSources++;
+        const bytes = read();
+        const split = splitTextBlocks(bytes, doc.artifactHash, this.chunkerVersion);
+        for (const [i, block] of split.entries()) {
+          const entry = { ...block, ...meta };
+          if (!documentsOnly) directory.push(entry);
+          const text = bytes.toString(
+            'utf8',
+            block.offsetBytes,
+            block.offsetBytes + block.lengthBytes,
+          );
+          const continuation =
+            extend && block.lengthBytes <= 256
+              ? documentContinuation(ranking.query, block, text, bytes, (step) => split[i + step])
+              : '';
+          ranking.scan({ ...entry, text, ...(continuation ? { continuation } : {}) });
+        }
+        continue;
+      }
+      this.diagnostics.indexedSources++;
+      if (this.verifyAllSources || (!namespace && doc.mediaType === 'application/pdf')) read();
+      const { source, matches } = hit;
+      const current = indexVersion === BLOCK_INDEX_VERSION;
+      ranking.include(
+        source.blocks.length,
+        current ? source.length : source.oldLength,
+        meta.documentId,
+      );
+      for (let i = 0; i < source.blocks.length; i++) {
+        const tf = matches.get(source.first + i);
+        if (!tf && documentsOnly) continue;
+        const entry = { ...unpackBlock(source, i), ...meta };
+        if (!documentsOnly) directory.push(entry);
+        if (!tf) continue;
+        const bytes = read().subarray(entry.offsetBytes, entry.offsetBytes + entry.lengthBytes);
+        if (bytes.length !== entry.lengthBytes || sha(bytes) !== entry.contentHash)
+          throw Error('SPARSE_INDEX_BLOCK_MISMATCH');
+        const text = bytes.toString('utf8');
+        const continuation =
+          extend && bytes.length <= 256
+            ? documentContinuation(ranking.query, entry, text, read(), (step) =>
+                i + step < source.blocks.length ? unpackBlock(source, i + step) : undefined,
+              )
+            : '';
+        ranking.match(
+          { ...entry, text, ...(continuation ? { continuation } : {}) },
+          tf,
+          source.blocks[i]![current ? 11 : 10],
+        );
       }
     }
-    const hits = rankTextBlocks(rows(this), query, indexVersion, documentsOnly, {
-      retainResearchTerms: this.ranking === 'research-v1' || this.ranking === 'research-v2',
-      naturalQueries: this.ranking === 'research-v2',
-    }).map((h) => ({
-      ...h,
-      ...(provenance.get(h.documentId)?.(h.excerptOffsetBytes, h.excerptBytes) ?? {}),
-    }));
+    this.diagnostics.candidateBlocks = ranking.candidateCount;
+    return { directory, provenance, scannedBytes };
+  }
+  /** Statistics are computed only over this corpus's authorized documents. */
+  searchBlocks(query: string, documentsOnly = false, maxHits = Infinity, offset = 0) {
+    const { ranked, render, ...result } = this.prepareSearch(query, documentsOnly);
+    return {
+      ...result,
+      hits: ranked.slice(offset, offset + maxHits).map(render),
+      totalMatches: ranked.length,
+    };
+  }
+  /** Keep candidate text local to this request. Render evidence only after
+   * ranking, fusion, deduplication and the requested page have been selected. */
+  prepareSearch(query: string, documentsOnly = false, documentContext = false) {
+    const indexVersion = this.blockVersion;
+    const ranking = new BlockRanking(query, indexVersion, {
+      retainResearchTerms: this.ranking.startsWith('research-'),
+      naturalQueries: this.ranking === 'research-v2' || this.ranking === 'research-v3',
+      fields: this.ranking === 'standard-v2' || this.ranking === 'research-v3',
+      legacyOffsets:
+        !this.generation.sparseIndex &&
+        this.ranking !== 'standard-v2' &&
+        this.ranking !== 'research-v3',
+    });
+    const { directory, provenance, scannedBytes } = this.contribute(
+      ranking,
+      indexVersion,
+      documentsOnly,
+      '',
+      undefined,
+      documentContext && (this.ranking === 'standard-v2' || this.ranking === 'research-v3'),
+    );
+    const { ranked, render } = ranking.ranked(documentsOnly);
+    const trimPage = this.ranking === 'standard-v2' || this.ranking === 'research-v3';
     return {
       indexVersion,
       scannedBytes,
-      hits,
+      ranked,
+      render(match: (typeof ranked)[number]) {
+        const raw = render(match);
+        const h = trimPage ? pageExcerpt(raw, provenance.get(raw.documentId), query) : raw;
+        return {
+          ...h,
+          ...(provenance.get(h.documentId)?.(h.excerptOffsetBytes, h.excerptBytes) ?? {}),
+        };
+      },
       blocks: directory.map((block) => ({
         ...block,
         ...(provenance.get(block.documentId)?.(block.offsetBytes, block.lengthBytes) ?? {}),
@@ -373,15 +523,23 @@ export class KnowledgeCorpus {
     if (!terms.length || terms.length > 64)
       return error('INVALID_QUERY', 'Use one to 64 searchable words or CJK bigrams.');
     if (g.indexVersion !== 'unicode-bm25-v1') {
-      const result = this.searchBlocks(call.arguments.query, true);
-      const hits = result.hits;
-      if (call.arguments.cursor > hits.length)
+      const result = this.prepareSearch(call.arguments.query, true, true);
+      const totalMatches = result.ranked.length;
+      const hits = result.ranked
+        .slice(call.arguments.cursor, call.arguments.cursor + call.arguments.limit)
+        .map(result.render);
+      if (call.arguments.cursor > totalMatches)
         return error(
           'INVALID_CURSOR',
           'Search cursor is outside the current query results.',
           result.scannedBytes,
         );
       const selected: typeof hits = [];
+      const constraints = (excerpt: string) => {
+        if (this.ranking !== 'standard-v2' && this.ranking !== 'research-v3') return {};
+        const unmatchedIdentifiers = missingIdentifiers(call.arguments.query, excerpt);
+        return unmatchedIdentifiers.length ? { unmatchedIdentifiers } : {};
+      };
       let next = call.arguments.cursor;
       const pdf = (h: (typeof hits)[number]) =>
         'origin' in h
@@ -394,8 +552,8 @@ export class KnowledgeCorpus {
       const render = () => ({
         ...base,
         scannedBytes: result.scannedBytes,
-        truncated: next < hits.length,
-        nextCursor: next < hits.length ? next : null,
+        truncated: next < totalMatches,
+        nextCursor: next < totalMatches ? next : null,
         sourceRefs: selected.map((h) => ({
           documentId: h.documentId,
           path: h.path,
@@ -409,7 +567,7 @@ export class KnowledgeCorpus {
         payload: {
           kind: 'search' as const,
           query: call.arguments.query,
-          totalMatches: hits.length,
+          totalMatches,
           hits: selected.map((h) => ({
             documentId: h.documentId,
             path: h.path,
@@ -417,21 +575,23 @@ export class KnowledgeCorpus {
             artifactHash: h.artifactHash,
             score: h.score,
             excerpt: h.excerpt,
+            ...constraints(h.excerpt),
             startLine: h.excerptStartLine,
             endLine: h.excerptEndLine,
             ...pdf(h),
           })),
         },
       });
-      while (next < hits.length && selected.length < call.arguments.limit) {
-        selected.push(hits[next++]!);
+      while (selected.length < hits.length) {
+        selected.push(hits[selected.length]!);
+        next++;
         if (Buffer.byteLength(canonicalJson(render())) > KNOWLEDGE_LIMITS.resultBytes) {
           selected.pop();
           next--;
           break;
         }
       }
-      if (next === call.arguments.cursor && next < hits.length)
+      if (next === call.arguments.cursor && next < totalMatches)
         throw new Error('KNOWLEDGE_RESULT_LIMIT');
       return KnowledgeToolResultSchema.parse(render());
     }
@@ -561,6 +721,7 @@ export function validateKnowledgeResult(
     binding.generationHash,
     binding.documentIds,
     ranking,
+    true,
   );
   if (corpus.generation.collectionId !== binding.collectionId)
     throw new Error('KNOWLEDGE_COLLECTION_MISMATCH');

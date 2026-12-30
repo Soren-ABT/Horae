@@ -5,7 +5,13 @@ import {
   selectDeliveredCandidate,
   startFixtureReasoning,
 } from './helpers/model-lifecycle.js';
-import { test, expect, _electron as electron, type ElectronApplication } from '@playwright/test';
+import {
+  test,
+  expect,
+  _electron as electron,
+  type ElectronApplication,
+  type Page,
+} from '@playwright/test';
 import { createRequire } from 'node:module';
 import { createServer, type Server } from 'node:http';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -21,6 +27,78 @@ import { NativePipeServer, protectSecret } from '../../dist/packages/host/src/in
 const require = createRequire(import.meta.url);
 // Resource setup has no manual pricing fields; runtime cost disclosure is intentional.
 const forbidden = /费率|计价|金额|microUSD|美元|USD/;
+
+/** Only timing, stage names and status codes. Never record payloads, URLs or credentials. */
+function replayTimeline() {
+  const start = performance.now();
+  let tick = start;
+  const events: Array<[number, string]> = [];
+  const record = (stage: string) => {
+    events.push([Math.round(performance.now() - start), stage]);
+    if (events.length > 100) events.shift();
+  };
+  const heartbeat = setInterval(() => {
+    const now = performance.now();
+    if (now - tick > 500) record('event loop gap ms ' + Math.round(now - tick));
+    tick = now;
+  }, 100).unref();
+  const failure = (error: unknown) => {
+    if (!(error instanceof Error)) return 'unknown';
+    const code = (error.cause as { code?: string } | null)?.code ?? error.message;
+    return /^[A-Z_0-9]{2,50}$/.test(code) ? code : error.name;
+  };
+  return {
+    record,
+    failure,
+    report: () => console.error('Resource replay ms', JSON.stringify(events)),
+    stop: () => clearInterval(heartbeat),
+  };
+}
+
+function delayedProbe() {
+  return { release: Promise.withResolvers<void>(), received: false, cancelled: false };
+}
+
+async function checkProbeLifecycle(page: Page, delay: () => ReturnType<typeof delayedProbe>) {
+  const rows = page.locator('.resource-member');
+  const flash = rows.filter({ has: page.getByText('持续执行', { exact: true }) });
+  const trigger = flash.getByRole('button', { name: '测试 持续执行', exact: true });
+  const cancelled = delay();
+  try {
+    await trigger.click();
+    await expect.poll(() => cancelled.received).toBe(true);
+    await flash.getByRole('button', { name: '取消测试 持续执行', exact: true }).click();
+    await expect(flash.getByRole('status')).toHaveText('已取消');
+    await expect.poll(() => cancelled.cancelled).toBe(true);
+    // Retry while the old mock response is still pending on the server.
+    await trigger.click();
+    await expect(flash.getByRole('status')).toHaveText('已连通');
+  } finally {
+    cancelled.release.resolve();
+  }
+  const edited = delay();
+  try {
+    await trigger.click();
+    await expect.poll(() => edited.received).toBe(true);
+    await flash.getByRole('button', { name: /^编辑模型 / }).click();
+    const form = page.getByRole('form', { name: '模型配置' });
+    await expect(form).toBeVisible();
+    await expect.poll(() => edited.cancelled).toBe(true);
+    await form.getByLabel('显示名称', { exact: true }).fill('持续执行（更新）');
+    await form.getByRole('button', { name: '保存模型', exact: true }).click();
+    const other = rows.filter({ has: page.getByText('任务指挥', { exact: true }) });
+    await other.getByRole('button', { name: '测试 任务指挥', exact: true }).click();
+    await expect(other.getByRole('status')).toHaveText('已连通');
+  } finally {
+    edited.release.resolve();
+  }
+  const updated = rows.filter({ has: page.getByText('持续执行（更新）', { exact: true }) });
+  await expect(
+    updated.getByRole('button', { name: '测试 持续执行（更新）', exact: true }),
+  ).toBeVisible();
+  await expect(updated.getByRole('status')).toHaveCount(0);
+}
+
 function response(model: string, value: unknown) {
   const content = typeof value === 'string' ? value : JSON.stringify(value);
   const events = [
@@ -122,6 +200,8 @@ test('role pools reuse one API across models and launch Single and Ultra through
   const seats: string[] = [];
   const reportOffers: Array<{ scope: string; workUnitId: string }> = [];
   let inspectedWorker = false;
+  const timeline = replayTimeline();
+  let heldProbe: ReturnType<typeof delayedProbe> | undefined;
   const capture = async (name: string) => {
     const page = await application!.firstWindow();
     await page.evaluate(async () => {
@@ -301,6 +381,11 @@ test('role pools reuse one API across models and launch Single and Ultra through
       });
     };
     modelServer = createServer((request, reply) => {
+      timeline.record('mock received');
+      reply.once('finish', () => timeline.record('mock sent ' + reply.statusCode));
+      reply.once('close', () => {
+        if (!reply.writableFinished) timeline.record('mock stream closed early');
+      });
       void (async () => {
         const chunks: Buffer[] = [];
         for await (const chunk of request) chunks.push(Buffer.from(chunk));
@@ -318,9 +403,19 @@ test('role pools reuse one API across models and launch Single and Ultra through
           headers,
           body: Buffer.concat(chunks).toString('utf8'),
         });
+        const held = heldProbe;
+        if (held && !held.received) {
+          held.received = true;
+          reply.once('close', () => {
+            held.cancelled = !reply.writableFinished;
+          });
+          await held.release.promise;
+          if (reply.destroyed) return;
+        }
         reply.writeHead(response.status, Object.fromEntries(response.headers));
         reply.end(await response.text());
       })().catch((error) => {
+        timeline.record('mock exception ' + timeline.failure(error));
         reply.statusCode = 500;
         reply.end(String(error));
       });
@@ -333,10 +428,22 @@ test('role pools reuse one API across models and launch Single and Ultra through
         const target = new URL(String(url));
         const headers = new Headers(init?.headers);
         headers.set('x-horae-test-target', target.href);
-        return fetch(`http://127.0.0.1:${modelPort}${target.pathname}${target.search}`, {
-          ...init,
-          headers,
-        });
+        const seq = requests.length + 1;
+        timeline.record('fetch ' + seq);
+        try {
+          const result = await fetch(
+            `http://127.0.0.1:${modelPort}${target.pathname}${target.search}`,
+            {
+              ...init,
+              headers,
+            },
+          );
+          timeline.record('headers ' + seq + ' ' + result.status);
+          return result;
+        } catch (error) {
+          timeline.record('fetch failed ' + seq + ' ' + timeline.failure(error));
+          throw error;
+        }
       },
     });
     const identity = {
@@ -353,7 +460,18 @@ test('role pools reuse one API across models and launch Single and Ultra through
         return true;
       }
       if (!method.startsWith('desktop.')) throw new Error('UNKNOWN_DESKTOP_METHOD');
-      return service!.handle(method, params, mutationId);
+      const now = performance.now();
+      const watch = /testModelEntry|startUserReasoning/.test(method);
+      if (watch) timeline.record('pipe ' + method);
+      try {
+        return await service!.handle(method, params, mutationId);
+      } catch (error) {
+        timeline.record('pipe failed ' + method + ' ' + timeline.failure(error));
+        throw error;
+      } finally {
+        const elapsed = Math.round(performance.now() - now);
+        if (watch || elapsed > 500) timeline.record('pipe done ' + method + ' ' + elapsed);
+      }
     });
     const pipeName = `horae-${identity.dataDirHash.slice(0, 24)}-${identity.instanceId}`;
     server = await NativePipeServer.open({
@@ -453,6 +571,10 @@ test('role pools reuse one API across models and launch Single and Ultra through
     await page.locator('[data-resource-role="LARGE_EXECUTOR"]').click();
     await page.getByRole('button', { name: '添加 API', exact: true }).click();
     const apiForm = page.getByRole('form', { name: 'API 连接配置' });
+    await apiForm.getByLabel('名称', { exact: true }).press('Escape');
+    const addApi = page.getByRole('button', { name: '添加 API', exact: true });
+    await expect(addApi).toBeFocused();
+    await addApi.click();
     await apiForm.getByRole('button', { name: 'DeepSeek', exact: true }).click();
     await apiForm.getByLabel('API Key', { exact: true }).fill('OFFLINE-SHARED-KEY');
     await apiForm.getByRole('button', { name: '保存连接', exact: true }).click();
@@ -516,8 +638,12 @@ test('role pools reuse one API across models and launch Single and Ultra through
     await expect(apiForm.getByLabel('API 地址', { exact: true })).toHaveAttribute('readonly', '');
     await expect(apiForm.getByLabel('API Key', { exact: true })).toHaveValue('');
     await apiForm.getByRole('button', { name: '取消', exact: true }).click();
-    await page.getByRole('button', { name: '测试 持续执行', exact: true }).click();
-    await expect(page.getByRole('status')).toContainText('已连通');
+    const flashRow = page
+      .locator('.resource-member')
+      .filter({ has: page.getByText('持续执行', { exact: true }) });
+    timeline.record('click probe');
+    await flashRow.getByRole('button', { name: '测试 持续执行', exact: true }).click();
+    await expect(flashRow.getByRole('status')).toHaveText('已连通');
     expect(requests).toHaveLength(1);
     expect(requests[0]).toMatchObject({
       url: 'https://api.deepseek.com/anthropic/v1/messages',
@@ -530,6 +656,14 @@ test('role pools reuse one API across models and launch Single and Ultra through
       },
     });
     await capture('shared-api-models');
+    await checkProbeLifecycle(page, () => (heldProbe = delayedProbe()));
+    expect(requests.map(({ body }) => body.model)).toEqual([
+      'deepseek-flash',
+      'deepseek-flash',
+      'deepseek-flash',
+      'deepseek-flash',
+      'deepseek-v4-pro',
+    ]);
     const stageModels = await page.evaluate(
       async ({ proId }) => {
         let resources = await window.horae.listModelResources();
@@ -770,7 +904,9 @@ test('role pools reuse one API across models and launch Single and Ultra through
       runPolicy: { maxSteps: 8 },
       execution,
     });
+    timeline.record('root reasoning started');
     await service.drain();
+    timeline.record('root reasoning drained');
     const rootReport = await page.evaluate((key) => window.horae.getUserReasoning(key), {
       taskId: singleTaskId,
       workUnitId: rootUnit.unit.workUnitId,
@@ -981,6 +1117,8 @@ test('role pools reuse one API across models and launch Single and Ultra through
     await expect(page.locator('body')).not.toContainText(forbidden);
     await capture('single-again');
   } catch (error) {
+    timeline.record('test failure');
+    timeline.report();
     if (application) {
       await capture('failure').catch(() => {});
       console.error(
@@ -990,6 +1128,7 @@ test('role pools reuse one API across models and launch Single and Ultra through
     }
     throw error;
   } finally {
+    timeline.stop();
     if (application) {
       const closed = application.waitForEvent('close');
       await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close());

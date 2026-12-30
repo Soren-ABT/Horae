@@ -1,6 +1,6 @@
 import { t } from './i18n.js';
 import { useEffect, useId, useRef } from 'react';
-import { isFrontReader } from './reader-layer.js';
+import { panelOwnsEscape } from './reader-layer.js';
 import { DocumentReader } from './document-reader.js';
 import { usePanelResize, PanelResizeHandle } from './panel-resize.js';
 import type { StoredEvent, TaskView } from '../shared/types.js';
@@ -292,12 +292,7 @@ export function ArtifactDialog({
   useEffect(() => {
     const element = dialog.current;
     const escape = (event: KeyboardEvent) => {
-      if (
-        event.key === 'Escape' &&
-        !event.defaultPrevented &&
-        !document.querySelector('[data-search-palette-open]') &&
-        isFrontReader(element)
-      ) {
+      if (panelOwnsEscape(event, element)) {
         event.preventDefault();
         event.stopPropagation();
         onClose();

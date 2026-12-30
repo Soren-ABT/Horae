@@ -92,73 +92,78 @@ async function backupFixture() {
   return { writer, directory, evidence };
 }
 
-describe('historical implementation provenance and upgrade', () => {
-  it('rebuilds captured schema1, upgrades without authority rewrites and repeats safely', async () => {
-    const legacy = await loadSchema1(temporary());
-    const directory = temporary();
-    const old = new legacy.Store(directory);
-    stores.push(old);
-    const evidence = seedLegacy(old, new legacy.ArtifactStore(directory));
-    expect(old.db.pragma('user_version', { simple: true })).toBe(1);
-    const before = authoritative(old);
-    const backup = join(temporary(), 'pre-upgrade');
-    await old.backup(backup);
-    old.close();
-    const upgraded = current(directory);
-    expect(upgraded.db.pragma('user_version', { simple: true })).toBe(7);
-    expect(authoritative(upgraded)).toEqual(before);
-    expect(new ArtifactStore(directory).read(evidence.hash).toString()).toContain('schema1');
-    expect(
-      upgraded.db.prepare('SELECT total FROM desktop_conversation_totals WHERE archived=0').get(),
-    ).toEqual({ total: 1 });
-    upgraded.close();
-    expect(authoritative(current(directory))).toEqual(before);
-    expect(() => new legacy.Store(directory)).toThrow('UNSUPPORTED_SCHEMA: 7');
+describe.skipIf(process.env.HORAE_TEST_INPUTS === 'checkout')(
+  'historical implementation provenance and upgrade',
+  () => {
+    it('rebuilds captured schema1, upgrades without authority rewrites and repeats safely', async () => {
+      const legacy = await loadSchema1(temporary());
+      const directory = temporary();
+      const old = new legacy.Store(directory);
+      stores.push(old);
+      const evidence = seedLegacy(old, new legacy.ArtifactStore(directory));
+      expect(old.db.pragma('user_version', { simple: true })).toBe(1);
+      const before = authoritative(old);
+      const backup = join(temporary(), 'pre-upgrade');
+      await old.backup(backup);
+      old.close();
+      const upgraded = current(directory);
+      expect(upgraded.db.pragma('user_version', { simple: true })).toBe(7);
+      expect(authoritative(upgraded)).toEqual(before);
+      expect(new ArtifactStore(directory).read(evidence.hash).toString()).toContain('schema1');
+      expect(
+        upgraded.db.prepare('SELECT total FROM desktop_conversation_totals WHERE archived=0').get(),
+      ).toEqual({ total: 1 });
+      upgraded.close();
+      expect(authoritative(current(directory))).toEqual(before);
+      expect(() => new legacy.Store(directory)).toThrow('UNSUPPORTED_SCHEMA: 7');
 
-    // A downgrade uses the untouched pre-upgrade copy and its old implementation.
-    const rollback = join(temporary(), 'legacy-data');
-    cpSync(backup, rollback, { recursive: true });
-    const rolledBack = new legacy.Store(rollback);
-    stores.push(rolledBack);
-    expect(authoritative(rolledBack)).toEqual(before);
-    expect(new legacy.ArtifactStore(rollback).read(evidence.hash).toString()).toContain('schema1');
+      // A downgrade uses the untouched pre-upgrade copy and its old implementation.
+      const rollback = join(temporary(), 'legacy-data');
+      cpSync(backup, rollback, { recursive: true });
+      const rolledBack = new legacy.Store(rollback);
+      stores.push(rolledBack);
+      expect(authoritative(rolledBack)).toEqual(before);
+      expect(new legacy.ArtifactStore(rollback).read(evidence.hash).toString()).toContain(
+        'schema1',
+      );
 
-    const restored = join(temporary(), 'current-data');
-    expect(restoreBackup(backup, restored).schemaVersion).toBe(7);
-    const live = current(restored);
-    expect(authoritative(live)).toEqual(before);
-    live.transaction(() => {
-      live.putRecord('fixture', 'continued', { previous: 'historical-command' });
-      live.putReceipt('continued-command', 'next-hash', { ok: true });
-      live.appendEvent({ taskId: 'historical-task', type: 'CONTINUED', payload: {} });
+      const restored = join(temporary(), 'current-data');
+      expect(restoreBackup(backup, restored).schemaVersion).toBe(7);
+      const live = current(restored);
+      expect(authoritative(live)).toEqual(before);
+      live.transaction(() => {
+        live.putRecord('fixture', 'continued', { previous: 'historical-command' });
+        live.putReceipt('continued-command', 'next-hash', { ok: true });
+        live.appendEvent({ taskId: 'historical-task', type: 'CONTINUED', payload: {} });
+      });
+      expect(live.getReceipt('historical-command')?.hash).toBe('original-command-hash');
+      expect(live.events('historical-task')).toHaveLength(2);
+      expect(verifyBackup(backup).schemaVersion).toBe(1);
     });
-    expect(live.getReceipt('historical-command')?.hash).toBe('original-command-hash');
-    expect(live.events('historical-task')).toHaveLength(2);
-    expect(verifyBackup(backup).schemaVersion).toBe(1);
-  });
 
-  it('rolls back a real schema1 migration interruption and retries the same data', async () => {
-    const legacy = await loadSchema1(temporary());
-    const directory = temporary();
-    const old = new legacy.Store(directory);
-    stores.push(old);
-    seedLegacy(old, new legacy.ArtifactStore(directory));
-    const before = authoritative(old);
-    old.db.exec(`CREATE TRIGGER fixture_interrupt BEFORE INSERT ON metadata
+    it('rolls back a real schema1 migration interruption and retries the same data', async () => {
+      const legacy = await loadSchema1(temporary());
+      const directory = temporary();
+      const old = new legacy.Store(directory);
+      stores.push(old);
+      seedLegacy(old, new legacy.ArtifactStore(directory));
+      const before = authoritative(old);
+      old.db.exec(`CREATE TRIGGER fixture_interrupt BEFORE INSERT ON metadata
       WHEN NEW.key='desktop-read-model-version' BEGIN SELECT RAISE(ABORT,'fixture migration interruption'); END;`);
-    old.close();
-    expect(() => openStore(directory)).toThrow('fixture migration interruption');
-    const raw = new Database(join(directory, 'horae.db'));
-    expect(raw.pragma('user_version', { simple: true })).toBe(1);
-    expect(authoritative({ db: raw })).toEqual(before);
-    expect(
-      raw.prepare("SELECT name FROM sqlite_master WHERE name='desktop_conversations'").get(),
-    ).toBeUndefined();
-    raw.exec('DROP TRIGGER fixture_interrupt');
-    raw.close();
-    expect(authoritative(current(directory))).toEqual(before);
-  });
-});
+      old.close();
+      expect(() => openStore(directory)).toThrow('fixture migration interruption');
+      const raw = new Database(join(directory, 'horae.db'));
+      expect(raw.pragma('user_version', { simple: true })).toBe(1);
+      expect(authoritative({ db: raw })).toEqual(before);
+      expect(
+        raw.prepare("SELECT name FROM sqlite_master WHERE name='desktop_conversations'").get(),
+      ).toBeUndefined();
+      raw.exec('DROP TRIGGER fixture_interrupt');
+      raw.close();
+      expect(authoritative(current(directory))).toEqual(before);
+    });
+  },
+);
 
 describe('verified offline restore', () => {
   it('requires fresh authorization for companion devices, gateways and named locations on a restored profile', async () => {

@@ -111,9 +111,14 @@ export function requireRetryableScheduledRun(
   const run = readScheduledRun(store, runId);
   if (
     run?.scheduleId !== scheduleId ||
-    (missed ? run.status !== 'MISSED' : run.status !== 'BLOCKED' || !needsScheduledInput(run.errorCode))
+    (missed
+      ? run.status !== 'MISSED'
+      : run.status !== 'BLOCKED' || !needsScheduledInput(run.errorCode))
   )
-    throw new HoraeError('SCHEDULED_RETRY_INVALID', 'Choose a retryable occurrence from this schedule');
+    throw new HoraeError(
+      'SCHEDULED_RETRY_INVALID',
+      'Choose a retryable occurrence from this schedule',
+    );
 }
 
 export function listScheduledRuns(store: Store, scheduleId: string): ScheduledRun[] {

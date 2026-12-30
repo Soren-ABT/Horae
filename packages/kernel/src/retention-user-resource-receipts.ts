@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AttachmentPreparationSchema } from '../../contracts/src/attachments.js';
+import { KnowledgeSummarySchema } from '../../contracts/src/knowledge.js';
 import { KnowledgePdfImportSchema } from '../../contracts/src/pdf-api.js';
 import { ConnectionRecordSchema } from '../../contracts/src/connections.js';
 import {
@@ -91,6 +92,8 @@ export function resourceReceiptValueRetentionPolicy(raw: unknown): UserRetention
   }
   if (!raw || typeof raw !== 'object') return undefined;
   const value = raw as Record<string, unknown>;
+  if ('generationHash' in value && KnowledgeSummarySchema.safeParse(raw).success)
+    return knowledgeSummaryRetention(raw);
   if ('view' in value && 'snapshot' in value) {
     const result = z
       .strictObject({

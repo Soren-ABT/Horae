@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -73,8 +73,12 @@ test.runIf(process.platform === 'win32' && !!executable)(
         info: await window.horae.appInfo(),
         updates: await window.horae.desktopUpdate({ action: 'status' }),
       }));
-      expect(info.info.version).toBe('0.0.2');
-      expect(info.updates).toMatchObject({ state: 'UNAVAILABLE', runningVersion: '0.0.2' });
+      const { version } = JSON.parse(
+        await readFile(new URL('../apps/desktop/package.json', import.meta.url), 'utf8'),
+      );
+      expect(version).toEqual(expect.any(String));
+      expect(info.info.version).toBe(version);
+      expect(info.updates).toMatchObject({ state: 'UNAVAILABLE', runningVersion: version });
       const resources = join(dirname(executable!), 'resources');
       controller = await createDesktopController({
         dataDir,

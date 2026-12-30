@@ -6,9 +6,11 @@ import {
 } from '../../../../../../packages/contracts/src/pdf-api.js';
 import { type KnowledgeReaderProps, failureText } from './knowledge-reader-types.js';
 import { useReaderPages } from './reader-pages.js';
+import type { LibraryMatch } from './library-match.js';
 export type RegisteredTextBodyProps = KnowledgeReaderProps & {
   pageIndex?: number;
   startBytes?: number;
+  match?: LibraryMatch;
   onPdfPage?: (pageIndex: number) => void;
 };
 export function useRegisteredTextBodyController({
@@ -18,6 +20,7 @@ export function useRegisteredTextBodyController({
   scope,
   pageIndex,
   startBytes = 0,
+  match,
   onPdfPage,
 }: RegisteredTextBodyProps) {
   const [offsets, setOffsets] = useState([startBytes]);
@@ -79,6 +82,7 @@ export function useRegisteredTextBodyController({
     pageIndex,
     onPdfPage,
     offsets,
+    match,
     setOffsets,
     offsetBytes,
     error,

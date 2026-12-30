@@ -2,13 +2,55 @@ import { canonicalJson, HoraeError } from '../../contracts/src/index.js';
 import { resourceRoleIssue } from '../../contracts/src/resource-eligibility.js';
 import {
   ultraPinKeys,
+  type FrozenResourceCandidate,
+  type FrozenRolePool,
   type ResourcePreferences,
   type ResourceRole,
+  type RolePool,
   type TaskResourceSnapshot,
 } from '../../contracts/src/model-resources.js';
 import type { ArtifactStore, Store } from '../../storage/src/index.js';
 import type { ModelResourceAuthority } from './model-resources.js';
 import { resourceCatalogRevision } from './resource-catalog-read.js';
+
+/** A fixed embedding recipient may receive whole documents. Resolve it before
+ * filtering for availability, including when reading older multi-member snapshots. */
+export function routeMembers<T extends { modelEntryId: string }>(
+  pool: Pick<RolePool, 'role' | 'strategy' | 'defaultModelEntryId'> & {
+    enabled?: boolean;
+    members: T[];
+  },
+): T[] {
+  if (pool.role !== 'EMBEDDING') return pool.members;
+  if (pool.enabled === false) return [];
+  if (pool.strategy === 'RANDOM') return pool.members;
+  if (!pool.defaultModelEntryId) return pool.members.length === 1 ? pool.members : [];
+  return pool.members.filter((member) => member.modelEntryId === pool.defaultModelEntryId);
+}
+
+export function currentEmbedding(
+  resources: ModelResourceAuthority,
+  candidate: FrozenResourceCandidate,
+) {
+  return (
+    resources.available(candidate) &&
+    routeMembers(resources.pool('EMBEDDING')).some(
+      (member) => member.modelEntryId === candidate.modelEntryId,
+    )
+  );
+}
+
+export function authorizedMembers(
+  resources: ModelResourceAuthority,
+  pool: FrozenRolePool,
+  direct?: string,
+) {
+  const live = new Set(routeMembers(resources.pool(pool.role)).map((m) => m.modelEntryId));
+  return routeMembers(pool).filter(
+    (c) => resources.available(c) && (c.modelEntryId === direct || live.has(c.modelEntryId)),
+  );
+}
+
 export function freezeTaskPool(
   resources: ModelResourceAuthority,
   role: ResourceRole,
@@ -25,7 +67,7 @@ export function freezeTaskPool(
   const members = (
     chosen && role === preferences.executorPool
       ? [...p.members, { modelEntryId: chosen, parameters: undefined }]
-      : p.members
+      : routeMembers(p)
   ).filter((member) => {
     if (pin && member.modelEntryId !== pin) return false;
     const m = resources.model(member.modelEntryId);

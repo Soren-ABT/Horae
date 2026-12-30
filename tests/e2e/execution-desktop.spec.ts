@@ -405,6 +405,22 @@ test('offline protocol fixture: recoverable run requests and model log pages rem
       const command = output.locator('.command-line code');
       const log = output.getByRole('region', { name: '命令输出' });
       await expect(command).toHaveText('node answer.js');
+      // A disclosure can still be moving even when its text is readable.
+      // Compare the same resting geometry before and after scrolling the log.
+      await command.evaluate(async (node) => {
+        const settling: Promise<Animation>[] = [];
+        for (let element: Element | null = node; element; element = element.parentElement) {
+          for (const animation of element.getAnimations()) {
+            if (
+              animation.playState === 'running' &&
+              Number.isFinite(animation.effect?.getComputedTiming().endTime)
+            ) {
+              settling.push(animation.finished);
+            }
+          }
+        }
+        await Promise.allSettled(settling);
+      });
       const beforeScroll = await command.boundingBox();
       expect(
         await log.evaluate((node) => {

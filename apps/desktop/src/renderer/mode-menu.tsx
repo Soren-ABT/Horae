@@ -1,5 +1,6 @@
 import { t } from './i18n.js';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
+import { usePopupMenu } from './ui/popup-menu.js';
 import type { Mode } from '../shared/types.js';
 import { modes, modePresentation } from './presentation.js';
 
@@ -7,110 +8,64 @@ export function ModeMenu({
   mode,
   onChange,
   className = '',
+  fromTask = false,
+  locked = false,
 }: {
   mode: Mode;
   onChange: (mode: Mode) => void;
   className?: string;
+  fromTask?: boolean;
+  locked?: boolean;
 }) {
   const id = useId();
-  const root = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const options = useRef<Array<HTMLButtonElement | null>>([]);
   const [open, setOpen] = useState(false);
-  const [active, setActive] = useState(0);
-  const [above, setAbove] = useState(false);
+  const popup = usePopupMenu(open, () => setOpen(false));
   const selected = modePresentation(mode);
-  const show = () => {
-    const rect = trigger.current?.getBoundingClientRect();
-    setAbove(!!rect && window.innerHeight - rect.bottom < 290 && rect.top > 290);
-    setActive(
-      Math.max(
-        0,
-        modes.findIndex((item) => item.id === mode),
-      ),
-    );
-    setOpen(true);
-  };
-  const close = (restoreFocus = false) => {
-    setOpen(false);
-    if (restoreFocus) trigger.current?.focus();
-  };
+  const current = t('当前模式：{name}', { name: t(selected.title) });
   useEffect(() => {
-    if (open) options.current[active]?.focus();
-  }, [open, active]);
-  useEffect(() => {
-    if (!open) return;
-    const outside = (event: PointerEvent) => {
-      if (event.target instanceof Node && !root.current?.contains(event.target)) setOpen(false);
-    };
-    document.addEventListener('pointerdown', outside);
-    return () => document.removeEventListener('pointerdown', outside);
-  }, [open]);
+    if (locked) setOpen(false);
+  }, [locked]);
   return (
-    <div
-      className={`mode-menu-root ${className}`}
-      ref={root}
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
-      }}
-    >
+    <div className={`mode-menu-root ${className}`} ref={popup.root}>
       <button
         type="button"
         className="mode-menu-trigger"
-        ref={trigger}
+        ref={popup.trigger}
         aria-label={t('工作模式')}
-        title={t('当前模式：{name}', { name: t(selected.title) })}
+        disabled={locked}
+        aria-description={locked ? t('原提交核对完成前无法更改工作模式') : current}
+        title={locked ? t('原提交核对完成前无法更改工作模式') : current}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
-        onClick={() => (open ? close() : show())}
-        onKeyDown={(event) => {
-          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-            event.preventDefault();
-            show();
-          } else if (event.key === 'Escape') close();
-        }}
+        onClick={() => setOpen(!open)}
+        onKeyDown={(event) => popup.onTriggerKeyDown(event, () => setOpen(true))}
       >
         <span>{t(selected.title)}</span>
       </button>
       {open && (
         <div
           id={id}
-          className={`mode-menu-panel${above ? ' mode-menu-above' : ''}`}
+          className="mode-menu-panel"
           role="menu"
           aria-label={t('工作模式')}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape') {
-              event.preventDefault();
-              event.stopPropagation();
-              close(true);
-            } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-              event.preventDefault();
-              setActive(
-                (index) =>
-                  (index + (event.key === 'ArrowDown' ? 1 : -1) + modes.length) % modes.length,
-              );
-            } else if (event.key === 'Home' || event.key === 'End') {
-              event.preventDefault();
-              setActive(event.key === 'Home' ? 0 : modes.length - 1);
-            } else if (event.key === 'Tab') close(true);
-          }}
+          onKeyDown={popup.onMenuKeyDown}
         >
-          {modes.map((item, index) => (
+          {fromTask && (
+            <p className="mode-menu-note">{t('选择其他模式会打开新聊天，当前任务保持不变。')}</p>
+          )}
+          {modes.map((item) => (
             <button
               key={item.id}
               type="button"
               role="menuitemradio"
               aria-checked={item.id === mode}
               className="mode-menu-option"
-              tabIndex={index === active ? 0 : -1}
-              ref={(element) => {
-                options.current[index] = element;
-              }}
-              onFocus={() => setActive(index)}
+              tabIndex={-1}
               onClick={() => {
+                if (locked) return;
                 onChange(item.id);
-                close(true);
+                popup.dismiss();
               }}
             >
               <span className="mode-menu-option-copy">

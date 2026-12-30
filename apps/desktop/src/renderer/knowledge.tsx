@@ -7,7 +7,7 @@ import type {
 } from '../../../../packages/contracts/src/user-knowledge.js';
 import type { UserTaskView } from '../../../../packages/contracts/src/user-task.js';
 import { projectBytes } from './project.js';
-import { KnowledgeDocumentPreview } from './features/library/knowledge-library.js';
+import { KnowledgeDocumentPreview } from './features/library/knowledge-document-preview.js';
 import { PdfImportControl, type KnowledgeReaderScope } from './features/library/pdf-reader.js';
 
 type Perform = (label: string, job: () => Promise<unknown>) => Promise<void>;

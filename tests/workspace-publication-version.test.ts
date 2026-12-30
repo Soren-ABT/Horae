@@ -40,34 +40,39 @@ async function oldApplication(): Promise<CompatibilityApplication> {
   return { ...storage, ...kernel } as CompatibilityApplication;
 }
 
-it('upgrades a real schema6 application with original receipts and UNKNOWN identity intact', async () => {
-  const directory = temporary(),
-    old = await oldApplication();
-  const original = createCompatibilityApplicationData(old, directory);
-  expect(original.store.db.pragma('user_version', { simple: true })).toBe(6);
-  original.releaseOwner();
-  const before = compatibilityAuthority(original.store),
-    pending = original.pending;
-  original.close();
-  const current = new Store(directory);
-  cleanup.push(() => current.close());
-  expect(current.db.pragma('user_version', { simple: true })).toBe(7);
-  expect(compatibilityAuthority(current)).toEqual(before);
-  const artifacts = new ArtifactStore(directory);
-  cleanup.push(() => artifacts.close());
-  const id = randomUUID(),
-    epoch = current.claimOwner(id, Date.now(), 60000);
-  const engine = new Engine(current, artifacts, { id, epoch });
-  engine.recoverUserRuns();
-  expect(engine.view(pending.taskId).budget.unknown).toBe(10);
-  expect(
-    current.getRecord<{ status: string }>('operation', pending.issued.execution!.operationId)
-      ?.status,
-  ).toBe('UNKNOWN');
-  expect(() => new old.Store(directory)).toThrow('UNSUPPORTED_SCHEMA: 7');
-});
+const archiveTest = it.skipIf(process.env.HORAE_TEST_INPUTS === 'checkout');
 
-it('fences a still-open schema6 writer after schema7 is published', async () => {
+archiveTest(
+  'upgrades a real schema6 application with original receipts and UNKNOWN identity intact',
+  async () => {
+    const directory = temporary(),
+      old = await oldApplication();
+    const original = createCompatibilityApplicationData(old, directory);
+    expect(original.store.db.pragma('user_version', { simple: true })).toBe(6);
+    original.releaseOwner();
+    const before = compatibilityAuthority(original.store),
+      pending = original.pending;
+    original.close();
+    const current = new Store(directory);
+    cleanup.push(() => current.close());
+    expect(current.db.pragma('user_version', { simple: true })).toBe(7);
+    expect(compatibilityAuthority(current)).toEqual(before);
+    const artifacts = new ArtifactStore(directory);
+    cleanup.push(() => artifacts.close());
+    const id = randomUUID(),
+      epoch = current.claimOwner(id, Date.now(), 60000);
+    const engine = new Engine(current, artifacts, { id, epoch });
+    engine.recoverUserRuns();
+    expect(engine.view(pending.taskId).budget.unknown).toBe(10);
+    expect(
+      current.getRecord<{ status: string }>('operation', pending.issued.execution!.operationId)
+        ?.status,
+    ).toBe('UNKNOWN');
+    expect(() => new old.Store(directory)).toThrow('UNSUPPORTED_SCHEMA: 7');
+  },
+);
+
+archiveTest('fences a still-open schema6 writer after schema7 is published', async () => {
   const directory = temporary(),
     old = await oldApplication();
   const previous = new old.Store(directory);
@@ -81,22 +86,25 @@ it('fences a still-open schema6 writer after schema7 is published', async () => 
   expect(current.getRecord('fixture', 'old-writer')).toBeUndefined();
 });
 
-it('restores a real schema6 backup as schema7 without replaying its released model', async () => {
-  const directory = temporary(),
-    old = await oldApplication(),
-    source = join(directory, 'source');
-  const original = createCompatibilityApplicationData(old, source);
-  original.releaseOwner();
-  const before = compatibilityAuthority(original.store),
-    backup = join(directory, 'backup');
-  await original.store.backup(backup);
-  original.close();
-  const restored = join(directory, 'restored');
-  expect(restoreBackup(backup, restored).schemaVersion).toBe(7);
-  const current = new Store(restored);
-  cleanup.push(() => current.close());
-  expect(compatibilityAuthority(current)).toEqual(before);
-});
+archiveTest(
+  'restores a real schema6 backup as schema7 without replaying its released model',
+  async () => {
+    const directory = temporary(),
+      old = await oldApplication(),
+      source = join(directory, 'source');
+    const original = createCompatibilityApplicationData(old, source);
+    original.releaseOwner();
+    const before = compatibilityAuthority(original.store),
+      backup = join(directory, 'backup');
+    await original.store.backup(backup);
+    original.close();
+    const restored = join(directory, 'restored');
+    expect(restoreBackup(backup, restored).schemaVersion).toBe(7);
+    const current = new Store(restored);
+    cleanup.push(() => current.close());
+    expect(compatibilityAuthority(current)).toEqual(before);
+  },
+);
 
 it('blocks backup and offline collection before either can omit a pending project intent', async () => {
   const directory = temporary(),

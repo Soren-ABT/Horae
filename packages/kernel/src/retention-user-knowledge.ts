@@ -222,6 +222,9 @@ export function userKnowledgeArtifactRetention(
     const value = KnowledgeGenerationSchema.parse(raw);
     return combineRetention(
       retentionResult([
+        ...(value.sparseIndex?.segments.map((segment, index) =>
+          retentionEdge(segment.hash, 'opaque', `sparseIndex.segments[${index}].hash`),
+        ) ?? []),
         ...(value.previousGenerationHash
           ? [
               retentionEdge(

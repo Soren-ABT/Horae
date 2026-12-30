@@ -4,15 +4,9 @@ import {
 } from './registered-knowledge-text-controller.js';
 import { RegisteredTextBodyView } from './registered-knowledge-text-view.js';
 
-import { type KnowledgeReaderProps, readerIdentity } from './knowledge-reader-types.js';
+import { readerIdentity } from './knowledge-reader-types.js';
 
-export function RegisteredKnowledgeText(
-  props: KnowledgeReaderProps & {
-    pageIndex?: number;
-    startBytes?: number;
-    onPdfPage?: (pageIndex: number) => void;
-  },
-) {
+export function RegisteredKnowledgeText(props: RegisteredTextBodyProps) {
   return (
     <RegisteredTextBody
       key={JSON.stringify([readerIdentity(props), props.pageIndex, props.startBytes])}

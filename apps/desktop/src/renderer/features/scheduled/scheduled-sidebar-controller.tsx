@@ -1,6 +1,7 @@
 import type { ScheduledRowAction } from './scheduled-task-row.js';
 import { useScheduledLedger } from './scheduled-ledger.js';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { visibleElement } from '../../ui/focus-surface.js';
 import type {
   ScheduledFailure,
   ScheduledTaskView,
@@ -27,6 +28,26 @@ export function useScheduledSidebarController() {
     done: true,
   });
   const { tasks, failures, error, setError, load, isCurrent } = useScheduledLedger(trash);
+  // A manual run can settle before its updated row reaches the sidebar. Start from
+  // an authoritative snapshot once, then keep that revision frozen while editing.
+  const editRequest = useRef(0);
+  const editTask = async (id: string) => {
+    const ticket = ++editRequest.current;
+    const origin = document.activeElement;
+    const current = () =>
+      ticket === editRequest.current &&
+      isCurrent() &&
+      origin === document.activeElement &&
+      visibleElement(origin);
+    try {
+      const task = await window.horae.scheduledTask({ id });
+      if (!current()) return;
+      if (task.state === 'DELETED') return void load();
+      setDialog({ task });
+    } catch (failure) {
+      if (current()) setError(messageOf(failure));
+    }
+  };
   const searchText = searchOpen ? query.trim().toLocaleLowerCase() : '';
   const hasStatusFilter = Object.values(statusFilter).includes(false);
   const visible = useMemo(
@@ -94,6 +115,7 @@ export function useScheduledSidebarController() {
     });
   return {
     controlTask,
+    editTask,
     trash,
     setTrash,
     query,

@@ -11,7 +11,14 @@ export class ContextInspectionAuthority {
     private store: Store,
     private artifacts: ArtifactStore,
   ) {}
-  inspect(task: Task, scopeId: string | null, operationId: string, offset: number, limit: number, agentMd?: AgentMdRead) {
+  inspect(
+    task: Task,
+    scopeId: string | null,
+    operationId: string,
+    offset: number,
+    limit: number,
+    agentMd?: AgentMdRead,
+  ) {
     const view = this.store.getRecord<RuntimeContextView>('runtime-context-view', operationId);
     const runtime = new RuntimeAuthority(this.store, this.artifacts).binding(task.id);
     const turn =
@@ -34,8 +41,10 @@ export class ContextInspectionAuthority {
       throw new HoraeError('CONTEXT_VIEW_STALE', 'Inspect the current issued consumer request');
     if (agentMd) {
       const issued = JSON.parse(this.artifacts.read(view.contextArtifactHash).toString('utf8'));
-      const manifest = AgentMdManifestSchema.optional().parse(issued.manifest?.instructions?.agentMd);
-      return inspectAgentMd(this.artifacts,manifest,agentMd,offset,limit);
+      const manifest = AgentMdManifestSchema.optional().parse(
+        issued.manifest?.instructions?.agentMd,
+      );
+      return inspectAgentMd(this.artifacts, manifest, agentMd, offset, limit);
     }
     const sources = view.sources.slice(offset, offset + limit).map((source) => ({
       id: source.id,

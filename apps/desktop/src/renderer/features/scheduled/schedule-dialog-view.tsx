@@ -1,5 +1,5 @@
 import { locale, t } from '../../i18n.js';
-import { createElement } from 'react';
+import { createElement, useLayoutEffect, useRef } from 'react';
 import {
   TIME_OPTIONS,
   WEEKDAYS,
@@ -10,6 +10,7 @@ import {
 } from './schedule-draft.js';
 import type { useScheduleDialogController } from './schedule-dialog-controller.js';
 import { useDialogFocus } from '../../ui/focus-surface.js';
+import { DialogLayer } from '../../ui/dialog-layer.js';
 import { Icon } from '../../icons.js';
 export type ScheduleDialogViewProps = ReturnType<typeof useScheduleDialogController>;
 const timeZones = Intl.supportedValuesOf('timeZone');
@@ -35,8 +36,17 @@ export function ScheduleDialogView({
     if (!saving) onClose();
   };
   const panel = useDialogFocus(true, dismiss);
+  const advancedSection = useRef<HTMLDivElement>(null);
+  const wasAdvanced = useRef(advanced);
+  useLayoutEffect(() => {
+    if (advanced && !wasAdvanced.current) {
+      const position = { block: 'nearest', container: 'nearest' } as const;
+      advancedSection.current?.scrollIntoView(position);
+    }
+    wasAdvanced.current = advanced;
+  }, [advanced]);
   return (
-    <div className="scheduled-dialog-backdrop" role="presentation" onMouseDown={dismiss}>
+    <DialogLayer className="scheduled-dialog-backdrop" onDismiss={dismiss}>
       <div
         ref={panel}
         tabIndex={-1}
@@ -44,7 +54,6 @@ export function ScheduleDialogView({
         role="dialog"
         aria-modal="true"
         aria-label={task ? t('编辑定时任务') : t('设置定时任务')}
-        onMouseDown={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
           if (event.key === 'Escape' && event.currentTarget.querySelector('select:open')) {
             event.stopPropagation();
@@ -82,49 +91,51 @@ export function ScheduleDialogView({
             onChange={(event) => patch({ instruction: event.target.value })}
           />
           <ScheduleDialogScheduledRowsMore {...{ draft, timeZone, patch }} />
-          <button
-            className="scheduled-advanced-toggle"
-            aria-expanded={advanced}
-            onClick={() => setAdvanced((value) => !value)}
-          >
-            {t('高级')}
-            <Icon name="chevron" size={12} />
-          </button>
-          {advanced && draft.runOnDevice && (
-            <div className="scheduled-rows">
-              <label className="scheduled-row">
-                <span>{t('网页搜索')}</span>
-                <select
-                  value={draft.webSearch}
-                  onChange={(event) =>
-                    patch({ webSearch: event.target.value as Draft['webSearch'] })
-                  }
-                >
-                  <option value="public">{t('公共搜索（默认）')}</option>
-                  <option value="deepseek">{t('DeepSeek 账号（按次计费）')}</option>
-                  <option value="brave">{t('自有 Brave Search')}</option>
-                  <option value="off">{locale() === 'en-US' ? 'Off' : t('关闭')}</option>
-                </select>
-              </label>
-              {draft.webSearch === 'brave' && searchSettings?.configured === false && (
-                <label className="scheduled-row scheduled-search-key">
-                  <span>{t('自有 Brave Search 密钥')}</span>
-                  <input
-                    type="password"
-                    autoComplete="off"
-                    spellCheck={false}
-                    maxLength={16_384}
-                    value={searchKey}
-                    onChange={(event) => setSearchKey(event.target.value)}
-                  />
+          <div ref={advancedSection}>
+            <button
+              className="scheduled-advanced-toggle"
+              aria-expanded={advanced}
+              onClick={() => setAdvanced((value) => !value)}
+            >
+              {t('高级')}
+              <Icon name="chevron" size={12} />
+            </button>
+            {advanced && draft.runOnDevice && (
+              <div className="scheduled-rows">
+                <label className="scheduled-row">
+                  <span>{t('网页搜索')}</span>
+                  <select
+                    value={draft.webSearch}
+                    onChange={(event) =>
+                      patch({ webSearch: event.target.value as Draft['webSearch'] })
+                    }
+                  >
+                    <option value="public">{t('公共搜索（默认）')}</option>
+                    <option value="deepseek">{t('DeepSeek 账号（按次计费）')}</option>
+                    <option value="brave">{t('自有 Brave Search')}</option>
+                    <option value="off">{locale() === 'en-US' ? 'Off' : t('关闭')}</option>
+                  </select>
                 </label>
-              )}
-              {draft.webSearch === 'brave' && searchSettings?.configured && (
-                <p className="scheduled-search-description">{t('已接入 Brave Search')}</p>
-              )}
-            </div>
-          )}
-          <ScheduleDialogScheduledRows {...{ draft, models, advanced, patch }} />
+                {draft.webSearch === 'brave' && searchSettings?.configured === false && (
+                  <label className="scheduled-row scheduled-search-key">
+                    <span>{t('自有 Brave Search 密钥')}</span>
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      spellCheck={false}
+                      maxLength={16_384}
+                      value={searchKey}
+                      onChange={(event) => setSearchKey(event.target.value)}
+                    />
+                  </label>
+                )}
+                {draft.webSearch === 'brave' && searchSettings?.configured && (
+                  <p className="scheduled-search-description">{t('已接入 Brave Search')}</p>
+                )}
+              </div>
+            )}
+            <ScheduleDialogScheduledRows {...{ draft, models, advanced, patch }} />
+          </div>
         </div>
         {error && (
           <p role="alert" className="scheduled-dialog-error">
@@ -144,7 +155,7 @@ export function ScheduleDialogView({
           </button>
         </div>
       </div>
-    </div>
+    </DialogLayer>
   );
 }
 

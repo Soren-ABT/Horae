@@ -38,7 +38,7 @@ import {
   terminal,
   type ContextPreparation,
 } from './context-management-state.js';
-import { ContextManagementReads } from './context-management-reads.js';
+import type { ContextManagementReads } from './context-management-reads.js';
 import { agentMdPacket, taskAgentMd, projectedAgentMdManifest } from './agent-md-context.js';
 import { agentMdHash } from './agent-md-parser.js';
 import { managerJobGuides } from './context-manager-instructions.js';
@@ -167,7 +167,7 @@ export class ContextManagementDispatch {
         return this.issueAuxiliary(job, prepare);
       }
       const before = job.reads.length;
-      this.reader.read(task, job, pending);
+      this.reader.read(task, job, pending, pendingReads.length === 1);
       new ContextResearchAuthority(this.store, this.artifacts).searched(job, pending, before);
       pendingReads.shift();
       job.state = 'MODEL_READY';
@@ -180,6 +180,15 @@ export class ContextManagementDispatch {
           pendingReads[0]?.kind === 'MEMORY_QUERY') &&
         pendingReads[0].mode === 'HYBRID'
       ) {
+        if (pendingReads[0].kind === 'KNOWLEDGE_SEARCH') {
+          if (job.auxiliary)
+            new ContextRetrievalAuthority(this.store, this.artifacts).interrupted(
+              job.auxiliary,
+              'FALLBACK',
+              job.feedback,
+            );
+          job.feedback = 'KNOWLEDGE_LEXICAL_FALLBACK:' + job.feedback;
+        }
         pendingReads[0].mode = 'LEXICAL';
         job.auxiliary = undefined;
         this.state.put(job);
@@ -196,94 +205,23 @@ export class ContextManagementDispatch {
   ): ContextNextResult {
     const limits = this.state.limits(job);
     try {
-      const files = JSON.parse(
-        this.artifacts.read(job.instructionsArtifactHash).toString('utf8'),
-      ) as Array<{ name: string; content: string }>;
-      const context = JSON.parse(
-        this.artifacts.read(job.contextArtifactHash).toString('utf8'),
-      ) as CompiledContext;
-      const { packet } = contextParts(context);
-      const agentMd = taskAgentMd(this.store,this.artifacts,task.id,{
-        role:'context',mode:task.mode,tools:[],paths:[],
-        question:packet.userSupplements?.at(-1) ?? packet.messages?.filter((m:{role:string})=>m.role==='user').at(-1)?.text ?? packet.rootAuthority?.goal ?? '',
-      },job.consumer.runId);
-      const directory: ContextBlock[] = [];
-      for (const block of [...job.blocks].sort((a, b) => Number(b.required) - Number(a.required))) {
-        if (directory.length >= limits.maxCandidateCount) break;
-        if (Buffer.byteLength(canonicalJson([...directory, block])) > limits.maxCandidateBytes)
-          break;
-        directory.push(block);
-      }
-      const payload = {
-        version: 1,
-        agentMd:agentMdPacket(agentMd),
-        jobId: job.id,
-        snapshotHash: job.snapshotHash,
-        consumer: job.consumer,
-        rootAuthority: packet.rootAuthority ?? null,
-        userMessages: (packet.messages ?? []).filter((x: any) => x.role === 'user'),
-        userSupplements: packet.userSupplements ?? [],
-        local: packet.local ?? null,
-        frontier: packet.untrustedFrontierProposal ?? packet.frontier ?? null,
-        candidates: directory,
-        totalCandidates: job.blocks.length,
-        knowledgeBindings: job.knowledgeBindings,
-        loadedSources: job.reads,
-        feedback: job.feedback,
-        sequentialReading: new ReadingPlanAuthority(this.store, this.artifacts).packet(job),
-        evidenceGaps: new ContextResearchAuthority(this.store, this.artifacts).gaps(job),
-        readingProgress: new ContextReadingAuthority(this.store).progress(
-          task.id,
-          job.consumer.runId,
-          job.consumer.scopeId,
-          task.authorizationVersion,
-        ),
-        memoryLearning: job.maintenance ?? null,
-        budget: {
-          modelCallsRemaining: limits.maxModelCalls - job.calls,
-          readCallsRemaining: limits.maxReadCalls - job.readCalls,
-          readBytesRemaining: limits.maxReadBytes - job.readBytes,
-        },
-        responseSchema: JSON.parse(
-          JSON.stringify(
-            z.toJSONSchema(ManagerReplySchema, { io: 'input', unrepresentable: 'any' }),
-          ),
-        ),
-      };
-      const guides=managerJobGuides(files,{
-        retrieval:!!(job.knowledgeBindings.length || job.reads.length || payload.sequentialReading.length || payload.evidenceGaps.length),
-        memory:!!(job.maintenance || job.blocks.some(b=>['memory','project-memory','memory-case'].includes(b.kind))),
-        compaction:!!(context.manifest?.omittedMessageIds?.length || context.manifest?.omittedToolRequestIds?.length ||
-          Buffer.byteLength(context.prompt) >= job.executionMaxBytes * 0.75),
-        maintenance:!!job.maintenance,
-      });
-      const prompt =
-        guides.map((f) => `# ${f.name}\n${f.content}`).join('\n\n') +
-        (() => {
-          const policy = new HarnessPolicyAuthority(this.store, this.artifacts).get(
-            job.policyHash,
-          ).manifest;
-          const learning = learningPolicy(policy);
-          return learning
-            ? '\n' +
-                this.artifacts.read(learning.memoryLearning.instructionBundleHash).toString('utf8')
-            : '';
-        })() +
-        '\nBEGIN_CONTEXT_PACKET\n' +
-        canonicalJson(payload) +
-        '\nEND_CONTEXT_PACKET';
-      const maxOutputTokens = Math.min(4096, job.slot.maxOutputTokens);
-      if (
-        estimateModelInput({ prompt, maxOutputTokens }).inputTokens + maxOutputTokens >
-        job.slot.priceProfile.inputTokenCeiling
-      )
-        throw new HoraeError(
-          'CONTEXT_MANAGER_CAPACITY',
-          'Management inputs exceed the selected model capacity',
-        );
+      const { payload, prompt, guides, agentMd, maxOutputTokens } = new ContextManagerPacket(
+        this.store,
+        this.artifacts,
+      ).project(task, job, limits);
       const contextArtifactHash = this.artifacts.put(
-        canonicalJson({ prompt, packet: payload, manifest: {agentMd:projectedAgentMdManifest(agentMd,payload.agentMd),
-          managerGuides:guides.map(f=>({name:f.name,hash:agentMdHash(f.content),bytes:Buffer.byteLength(f.content)}))} }),
+        canonicalJson({
+          prompt,
+          packet: payload,
+          manifest: {
+            agentMd: projectedAgentMdManifest(agentMd, payload.agentMd),
+            managerGuides: guides.map((f) => ({
+              name: f.name,
+              hash: agentMdHash(f.content),
+              bytes: Buffer.byteLength(f.content),
+            })),
+          },
+        }),
       ).hash;
       const turnKey = `context-${job.id.slice(8)}-${job.calls + 1}`;
       const operationId = modelTurnOperationId(task, turnKey);
@@ -347,5 +285,126 @@ export class ContextManagementDispatch {
     job.state = 'MODEL_RUNNING';
     this.state.put(job);
     return { job, execution };
+  }
+}
+
+/** The optional search context must fit exactly the packet that dispatch would issue. */
+export class ContextManagerPacket {
+  constructor(
+    private store: Store,
+    private artifacts: ArtifactStore,
+  ) {}
+  private managerInputs(task: Task, job: ContextJob) {
+    const files = JSON.parse(
+      this.artifacts.read(job.instructionsArtifactHash).toString('utf8'),
+    ) as Array<{ name: string; content: string }>;
+    const context = JSON.parse(
+      this.artifacts.read(job.contextArtifactHash).toString('utf8'),
+    ) as CompiledContext;
+    const { packet } = contextParts(context);
+    const agentMd = taskAgentMd(
+      this.store,
+      this.artifacts,
+      task.id,
+      {
+        role: 'context',
+        mode: task.mode,
+        tools: [],
+        paths: [],
+        question:
+          packet.userSupplements?.at(-1) ??
+          packet.messages?.filter((m: { role: string }) => m.role === 'user').at(-1)?.text ??
+          packet.rootAuthority?.goal ??
+          '',
+      },
+      job.consumer.runId,
+    );
+    return { files, context, packet, agentMd };
+  }
+  project(task: Task, job: ContextJob, limits: ReturnType<ContextManagementState['limits']>) {
+    const { files, context, packet, agentMd } = this.managerInputs(task, job);
+    const directory: ContextBlock[] = [];
+    for (const block of [...job.blocks].sort((a, b) => Number(b.required) - Number(a.required))) {
+      if (directory.length >= limits.maxCandidateCount) break;
+      if (Buffer.byteLength(canonicalJson([...directory, block])) > limits.maxCandidateBytes) break;
+      directory.push(block);
+    }
+    const payload = {
+      version: 1,
+      agentMd: agentMdPacket(agentMd),
+      jobId: job.id,
+      snapshotHash: job.snapshotHash,
+      consumer: job.consumer,
+      rootAuthority: packet.rootAuthority ?? null,
+      userMessages: (packet.messages ?? []).filter((x: any) => x.role === 'user'),
+      userSupplements: packet.userSupplements ?? [],
+      local: packet.local ?? null,
+      frontier: packet.untrustedFrontierProposal ?? packet.frontier ?? null,
+      candidates: directory,
+      totalCandidates: job.blocks.length,
+      knowledgeBindings: job.knowledgeBindings,
+      loadedSources: job.reads,
+      feedback: job.feedback,
+      sequentialReading: new ReadingPlanAuthority(this.store, this.artifacts).packet(job),
+      evidenceGaps: new ContextResearchAuthority(this.store, this.artifacts).gaps(job),
+      readingProgress: new ContextReadingAuthority(this.store).progress(
+        task.id,
+        job.consumer.runId,
+        job.consumer.scopeId,
+        task.authorizationVersion,
+      ),
+      memoryLearning: job.maintenance ?? null,
+      budget: {
+        modelCallsRemaining: limits.maxModelCalls - job.calls,
+        readCallsRemaining: limits.maxReadCalls - job.readCalls,
+        readBytesRemaining: limits.maxReadBytes - job.readBytes,
+      },
+      responseSchema: JSON.parse(
+        JSON.stringify(z.toJSONSchema(ManagerReplySchema, { io: 'input', unrepresentable: 'any' })),
+      ),
+    };
+    const guides = managerJobGuides(files, {
+      retrieval: !!(
+        job.knowledgeBindings.length ||
+        job.reads.length ||
+        payload.sequentialReading.length ||
+        payload.evidenceGaps.length
+      ),
+      memory: !!(
+        job.maintenance ||
+        job.blocks.some((b) => ['memory', 'project-memory', 'memory-case'].includes(b.kind))
+      ),
+      compaction: !!(
+        context.manifest?.omittedMessageIds?.length ||
+        context.manifest?.omittedToolRequestIds?.length ||
+        Buffer.byteLength(context.prompt) >= job.executionMaxBytes * 0.75
+      ),
+      maintenance: !!job.maintenance,
+    });
+    const prompt =
+      guides.map((f) => `# ${f.name}\n${f.content}`).join('\n\n') +
+      (() => {
+        const policy = new HarnessPolicyAuthority(this.store, this.artifacts).get(
+          job.policyHash,
+        ).manifest;
+        const learning = learningPolicy(policy);
+        return learning
+          ? '\n' +
+              this.artifacts.read(learning.memoryLearning.instructionBundleHash).toString('utf8')
+          : '';
+      })() +
+      '\nBEGIN_CONTEXT_PACKET\n' +
+      canonicalJson(payload) +
+      '\nEND_CONTEXT_PACKET';
+    const maxOutputTokens = Math.min(4096, job.slot.maxOutputTokens);
+    if (
+      estimateModelInput({ prompt, maxOutputTokens }).inputTokens + maxOutputTokens >
+      job.slot.priceProfile.inputTokenCeiling
+    )
+      throw new HoraeError(
+        'CONTEXT_MANAGER_CAPACITY',
+        'Management inputs exceed the selected model capacity',
+      );
+    return { payload, prompt, guides, agentMd, maxOutputTokens };
   }
 }

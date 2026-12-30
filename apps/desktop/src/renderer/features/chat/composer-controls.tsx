@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import type { ConnectionSummary } from '../../../shared/types.js';
 import { LearnMoreButton } from '../../design/learn-more-button.js';
 import { Icon, type IconName } from '../../icons.js';
-import { navigateMenu } from '../../ui/menu-navigation.js';
+import { menuOwnsKey, navigateMenu } from '../../ui/menu-navigation.js';
 import type { RunPresetVersion } from '../../../../../../packages/contracts/src/navigation.js';
 import type {
   ModelResourceCatalog,
@@ -20,6 +20,8 @@ import { TaskModelPicker, type ActiveTaskPicker } from './task-model-picker.js';
 import { settingsIcons, settingsLabels, type SettingsSection } from '../../settings-registry.js';
 
 export interface ComposerEntry {
+  /** A local editor shortcut. The action is never sent to a model. */
+  command?: string;
   label: string;
   description: string;
   icon: IconName;
@@ -106,6 +108,7 @@ export function ComposerControls({
     document.addEventListener('pointerdown', outside);
     const menu = root.current?.querySelector('[role="menu"]');
     (
+      menu?.querySelector<HTMLButtonElement>('.permission-menu-header button:enabled') ??
       menu?.querySelector<HTMLInputElement>('input[type="search"]') ??
       menu?.querySelector<HTMLButtonElement>('button[aria-checked="true"]:not(:disabled)') ??
       menu?.querySelector<HTMLButtonElement>('button:not(:disabled)')
@@ -114,7 +117,7 @@ export function ComposerControls({
   }, [open]);
   const close = () => {
     setOpen(null);
-    trigger.current?.focus();
+    trigger.current?.focus({ preventScroll: true });
   };
   const act = (action: () => void) => {
     close();
@@ -131,14 +134,16 @@ export function ComposerControls({
       className={`composer-option-trigger has-tip composer-option-${menu}${open === menu ? ' is-open' : ''}`}
       ref={menu === 'model' ? modelTriggerRef : menu === 'mode' ? modeTriggerRef : undefined}
       data-permission={menu === 'approval' ? permissionPreset : undefined}
+      name={'composer-' + menu}
       aria-label={label}
       aria-description={hint !== label ? hint : undefined}
       aria-haspopup="menu"
       aria-expanded={open === menu}
       aria-controls={open === menu ? id : undefined}
       onKeyDown={(event) => {
-        if (event.key === 'ArrowDown') {
+        if (menuOwnsKey(event) && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
           event.preventDefault();
+          event.stopPropagation();
           trigger.current = event.currentTarget;
           setOpen(menu);
         }
@@ -221,11 +226,11 @@ export function ComposerControls({
             open === 'add' ? t('添加') : open === 'approval' ? t('权限与审批') : t('模型与协作模式')
           }
           onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) return;
+            if (!menuOwnsKey(event)) return;
             if (event.key === 'Escape') {
               event.preventDefault();
               event.stopPropagation();
-              close();
+              if (!event.repeat) close();
             } else if (!(event.target instanceof HTMLInputElement) || event.key === 'ArrowDown')
               navigateMenu(event);
           }}
@@ -503,6 +508,7 @@ function ComposerAdditions({
           <Icon name={entry.icon} />
           <strong>{entry.label}</strong>
           <small>{entry.description}</small>
+          {entry.command && <kbd aria-hidden="true">/{entry.command}</kbd>}
         </button>
       ))}
     </>

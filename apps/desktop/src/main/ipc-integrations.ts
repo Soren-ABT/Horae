@@ -5,6 +5,10 @@ export function integrationHandlers(
   window: BrowserWindow,
   { integrations }: Pick<DesktopController, 'integrations'>,
 ): MainHandlers<
+  | 'skillProfile'
+  | 'skillCatalog'
+  | 'activateSkill'
+  | 'deactivateSkill'
   | 'paperCards'
   | 'checkPaper'
   | 'paperCardHeaders'
@@ -23,6 +27,10 @@ export function integrationHandlers(
   | 'changeMcpGrant'
 > {
   return {
+    skillProfile: () => integrations.skillProfile(),
+    skillCatalog: (call) => integrations.skillCatalog(call.args),
+    activateSkill: (call) => integrations.activateSkill(call.args),
+    deactivateSkill: (call) => integrations.deactivateSkill(call.args),
     agentMd: (call) => integrations.agentMd(call.args),
     globalMemory: (call) => integrations.globalMemory(call.args),
     contextSummary: (call) => integrations.contextSummary(call.args),

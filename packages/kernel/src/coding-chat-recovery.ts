@@ -3,6 +3,7 @@ import { WorkspaceToolCallSchema } from '../../contracts/src/workspace.js';
 import type { ChatPair } from './coding-chat-batch.js';
 import { record, type Row } from './coding-chat-packets.js';
 import { completeFilePayload } from './coding-checkpoint.js';
+import { validEditRejection } from './coding-chat-rejections.js';
 
 // A fact about the skipped batch, not a current allowance. Old receipts
 // stay byte-identical after the host's one-turn recovery notice expires.
@@ -25,9 +26,11 @@ export function validRecoveryFacts(
   rows: readonly Row[],
   calls: readonly Row[],
   outputs: readonly string[],
+  messages: readonly Row[] = [],
 ) {
   try {
     const facts: unknown[] = outputs.map((text) => JSON.parse(text));
+    if (!validEditRejection(facts, calls, outputs, messages)) return false;
     // Detect an incomplete fact even if both markers were removed or their
     // member names were JSON-escaped. File payloads cannot supply facts.
     if (

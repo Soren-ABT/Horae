@@ -97,7 +97,7 @@
 .attachment-picker-overlay {
   position: fixed;
   inset: 0;
-  z-index: 110;
+  z-index: var(--z-picker);
   background: var(--keyboard-wash);
   display: grid;
   place-items: center;

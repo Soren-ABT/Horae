@@ -1,8 +1,81 @@
 import { expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
-import { codingCheckpoint } from '../packages/kernel/src/coding-checkpoint.js';
+import { chatCheckpoint, codingCheckpoint } from '../packages/kernel/src/coding-checkpoint.js';
 import { nativePacketText } from '../packages/kernel/src/native-reply-instructions.js';
 import { historicalProtocolProjection } from '../packages/kernel/src/native-agent-md-history.js';
+
+it('keeps every evidence field and limits the shorter chat reminder to exact host guidance', () => {
+  const pre = {
+    format: 'workspace-progress-v1',
+    authority: 'guidance-only',
+    next: 'Respect read-only requests. For requested changes, keep each tool call small. Write code directly in edits. Use the latest revision for each dependent file and check their shared contract.',
+  };
+  const before = structuredClone(pre);
+  expect(chatCheckpoint(pre)).toEqual({
+    authority: 'guidance-only',
+    next: expect.stringMatching(
+      /read-only.*requested changes.*small.*one purpose sentence.*code in edits.*latest revision.*shared contracts/,
+    ),
+  });
+  expect(pre).toEqual(before);
+  const full = {
+    ...pre,
+    next: 'Read-back confirms contents only. Run permitted tests or trace a concrete example through two operations on shared state, including boundaries, failure and retry. Fix confirmed defects without unchanged rereads. Label static review. Claim a pass only with matching test evidence for this revision.',
+    matchingWholeFiles: 1,
+    changedFilesInLatestEdit: 1,
+    repeatedReads: 0,
+  };
+  const index = 0;
+  for (const row of [
+    full,
+    {
+      ...full,
+      next: `Read-back confirms contents only. Run permitted tests or trace a concrete example from projectToolObservations[${index}] (snapshot) across files. Combine boundary cases, failure and retry. Avoid unchanged rereads. Label static review. Report passes only for tested revisions.`,
+    },
+  ]) {
+    const { format, ...fields } = row;
+    const next =
+      row === full
+        ? 'Read-back confirms contents only. Run permitted tests or privately trace two operations sharing state through boundaries, failure and retry. Fix confirmed defects. Reuse unchanged reads. Label static review. Claim passes only for tested revisions.'
+        : `Read-back confirms contents only. Run permitted tests or trace projectToolObservations[${index}] (snapshot) across files, boundaries, failure and retry. Reuse unchanged reads. Label static review. Claim passes only for tested revisions.`;
+    expect(chatCheckpoint(row)).toEqual({ ...fields, next });
+    expect(next.length).toBeLessThan(row.next.length);
+    expect(next).toMatch(
+      /Run permitted tests.*trace.*boundaries, failure and retry.*unchanged reads.*static review.*tested revisions/,
+    );
+    expect(row.format).toBe(format);
+    for (const diff of [
+      { authority: 'action' },
+      { format: 'workspace-progress-v2' },
+      { reviews: [] },
+      { diagnostics: [] },
+      { next: row.next + ' ' },
+      ...(row === full
+        ? []
+        : [
+            { next: row.next.replace('(snapshot)', '(workspace)') },
+            { next: row.next.replace('[0]', '[00]') },
+          ]),
+      { matchingWholeFiles: 0 },
+      { changedFilesInLatestEdit: 2 },
+      { matchingWholeFiles: 2, changedFilesInLatestEdit: 2 },
+      { repeatedReads: 1 },
+      { deletedFilesExcluded: 1 },
+    ]) {
+      const variant = { ...row, ...diff };
+      expect(chatCheckpoint(variant)).toBe(variant);
+    }
+  }
+  for (const diff of [
+    { next: pre.next + ' ' },
+    { other: true },
+    { authority: 'unknown' },
+    { format: undefined },
+  ]) {
+    const variant = { ...pre, ...diff };
+    expect(chatCheckpoint(variant)).toBe(variant);
+  }
+});
 
 const task = { id: 'job', inputVersion: 3, contractVersion: 4, authorizationVersion: 5 };
 const workspaceAccess = {
@@ -347,12 +420,57 @@ it('reviews current companion files separately from edit coverage, with bounded,
     'absolute ends',
   );
   expect(
-    chatReview(applied(advance), consumerRead, { ...supplierRead, currentVersion: false })?.next ?? '',
+    chatReview(applied(advance), consumerRead, { ...supplierRead, currentVersion: false })?.next ??
+      '',
   ).not.toContain('absolute ends');
   expect(
-    chatReview(applied(advance), consumerRead, supplierRead, { ...supplierRead, requestId: 'repeat' })
-      ?.next ?? '',
+    chatReview(applied(advance), consumerRead, supplierRead, {
+      ...supplierRead,
+      requestId: 'repeat',
+    })?.next ?? '',
   ).not.toContain('absolute ends');
+
+  // The first edited-file read and the last dependency read must not be
+  // displaced by an identical recall. Keep indices tied to the fresh rows.
+  for (const original of [supplierRead, consumerRead]) {
+    for (const [recalled, recalledToolRequestIds] of [
+      [true, []],
+      [true, ['old']],
+      [false, ['old']],
+    ] as const) {
+      const copy = { ...original, requestId: 'old', recalled };
+      for (const rows of [
+        [copy, consumerRead, supplierRead],
+        [consumerRead, supplierRead, copy],
+      ]) {
+        const projectToolObservations = [applied(advance), ...rows];
+        const point = codingCheckpoint(
+          { ...packet, projectToolObservations, recalledToolRequestIds },
+          true,
+        );
+        const i = projectToolObservations.indexOf(supplierRead);
+        const caller = projectToolObservations.indexOf(consumerRead);
+        expect(point).toMatchObject({
+          next: sumNotice!.next,
+          skippedUpdate: { continueLine: 7, writeLine: 9 },
+          reviews: [
+            { i, caller, callLine: 6, failureLine: 8 },
+            { i: caller, writeLine: 9, nextIterationRisk: 8 },
+            { i, writeLine: 22, failureRisk: 23 },
+          ],
+        });
+      }
+    }
+  }
+  const shadow = { ...supplierRead, requestId: 'old', recalled: true };
+  for (const rows of [
+    [consumerRead, shadow],
+    [consumerRead, { ...supplierRead, currentVersion: false }, shadow],
+    [consumerRead, { ...supplierRead, content: supplierRead.content + ' ' }, shadow],
+    [consumerRead, { ...supplierRead, requestId: 'old' }, shadow],
+    [consumerRead, supplierRead, { ...page('columns.mjs', 'other', 'old'), recalled: true }],
+  ])
+    expect(chatReview(applied(advance), ...rows)?.next ?? '').not.toContain('absolute ends');
 
   // A syntax or constant error in a directly imported file survives splitting
   // edits. Its position is an observation index, never a latest-change index.
@@ -593,6 +711,16 @@ it('only gives the multi-file size hint for distinct, intact snapshot reads', ()
   });
   expect(guide(first, first)).toBeUndefined();
   expect(guide(first, { ...again, recalled: true })).toBeUndefined();
+  for (const id of [first.requestId, again.requestId])
+    expect(
+      codingCheckpoint({
+        ...packet,
+        projectSnapshotAccess,
+        projectToolObservations: [first, again],
+        recalledToolRequestIds: [id],
+      }),
+    ).toBeUndefined();
+  expect(guide(first, { ...again, contentReference: 'unresolved' })).toBeUndefined();
   expect(guide(first, { ...again, manifestHash: 'e'.repeat(64) })).toBeUndefined();
   expect(guide(first, edit, again)).toBeUndefined();
   expect(guide(edit, first, again)).not.toHaveProperty('matchingWholeFiles');

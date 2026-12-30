@@ -1,5 +1,4 @@
 import { createContext, useContext, useId, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
 import type { SessionGoal } from '../../../../../../packages/contracts/src/session-goal.js';
 import type { UserTaskView } from '../../../../../../packages/contracts/src/user-task.js';
 import { Dialog } from '../../design/primitives.js';
@@ -370,43 +369,41 @@ export function SessionGoalComposer({
         <GoalStrip key={goal.id} {...{ goal, awaitingApproval, busy, show, act }} />
       )}
       {children}
-      {open &&
-        createPortal(
-          <Dialog open title={t('持续目标')} onClose={dismiss}>
-            {error && (
-              <div className="session-goal-error" role="alert">
-                {error}{' '}
-                <button
-                  type="button"
-                  className="text-button"
-                  disabled={busy}
-                  onClick={() => void read()}
-                >
-                  {t('重新读取')}
-                </button>
-              </div>
-            )}
-            {goal === undefined && !error && <p>{t('正在读取…')}</p>}
-            {goal !== undefined &&
-              (editing !== undefined || !goal ? (
-                <GoalEditor
-                  taskId={taskId}
-                  base={editing ?? null}
-                  current={goal}
-                  busy={busy || closed || !!error}
-                  submit={submit}
-                  back={() => (goal ? setEditing(undefined) : dismiss())}
-                />
-              ) : (
-                <GoalDetails
-                  {...{ task, goal, awaitingApproval, closed, act }}
-                  busy={busy || !!error}
-                  edit={() => setEditing(goal)}
-                />
-              ))}
-          </Dialog>,
-          document.body,
-        )}
+      {open && (
+        <Dialog open title={t('持续目标')} onClose={dismiss}>
+          {error && (
+            <div className="session-goal-error" role="alert">
+              {error}{' '}
+              <button
+                type="button"
+                className="text-button"
+                disabled={busy}
+                onClick={() => void read()}
+              >
+                {t('重新读取')}
+              </button>
+            </div>
+          )}
+          {goal === undefined && !error && <p>{t('正在读取…')}</p>}
+          {goal !== undefined &&
+            (editing !== undefined || !goal ? (
+              <GoalEditor
+                taskId={taskId}
+                base={editing ?? null}
+                current={goal}
+                busy={busy || closed || !!error}
+                submit={submit}
+                back={() => (goal ? setEditing(undefined) : dismiss())}
+              />
+            ) : (
+              <GoalDetails
+                {...{ task, goal, awaitingApproval, closed, act }}
+                busy={busy || !!error}
+                edit={() => setEditing(goal)}
+              />
+            ))}
+        </Dialog>
+      )}
     </GoalMenu.Provider>
   );
 }

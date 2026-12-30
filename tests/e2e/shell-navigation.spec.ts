@@ -272,10 +272,16 @@ test('desktop shell persists Codex navigation, project roots, resource roles and
     ).toBeVisible();
     await capture(page, 'legacy-draft-r0');
     await addContext.click();
-    await expect(page.getByRole('menu', { name: '添加', exact: true })).not.toContainText(
-      '深入推理',
-    );
-    await page.keyboard.press('Escape');
+    // A legacy mode does not opt the user into an independent solve. It remains
+    // a deliberate per-message choice, just as for any other new chat.
+    await expect(page.locator('.reasoning-draft-chip')).toHaveCount(0);
+    const solve = page.getByRole('menuitem', { name: '深入推理', exact: true });
+    await expect(solve).toBeEnabled();
+    await solve.click();
+    await expect(page.locator('.reasoning-draft-chip')).toBeVisible();
+    await page.getByRole('button', { name: '改为普通消息', exact: true }).click();
+    await expect(page.locator('.reasoning-draft-chip')).toHaveCount(0);
+    await expect(goal).toHaveValue('研究长任务的约束保持，同时保留这份草稿。');
     await sidebarMode.click();
     await expect(modeMenu.getByRole('menuitemradio')).toHaveCount(3);
     await modeMenu.getByRole('menuitemradio', { name: /Metis/ }).click();
@@ -426,7 +432,7 @@ test('desktop shell persists Codex navigation, project roots, resource roles and
     await expect(projectDialog.locator('.project-root-row')).toHaveCount(1);
     await projectDialog.getByRole('button', { name: '保存', exact: true }).click();
     await expect(
-      page.getByRole('heading', { name: '我们应该在长科研项目中做些什么？', exact: true }),
+      page.getByRole('heading', { name: '想在长科研项目中探索什么问题？', exact: true }),
     ).toBeVisible();
     await page.getByRole('button', { name: '编辑当前项目', exact: true }).click();
     const editProject = page.getByRole('dialog', { name: '编辑项目', exact: true });
@@ -442,7 +448,7 @@ test('desktop shell persists Codex navigation, project roots, resource roles and
     expect((await page.evaluate(() => window.horae.readDesktop({}))).total).toBe(0);
     await page.reload();
     await expect(
-      page.getByRole('heading', { name: '我们应该在长科研项目 · 已整理中做些什么？', exact: true }),
+      page.getByRole('heading', { name: '想在长科研项目 · 已整理中探索什么问题？', exact: true }),
     ).toBeVisible();
     await expect(goal).toHaveValue('研究长任务的约束保持，同时保留这份草稿。');
     await page.getByRole('button', { name: '打开资料空间', exact: true }).click();

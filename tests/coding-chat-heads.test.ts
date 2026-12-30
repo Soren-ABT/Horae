@@ -101,16 +101,17 @@ it('does not seed a shared head from a reference after an older full envelope', 
   const sequence = snapshotSequence(start, scope, false);
   sequence.advance();
   const onlyReference = JSON.stringify({ status: 'OK', sameAs: 'projectToolObservations[1]' });
-  expect(sequence.render(row(2,next),args,2,onlyReference)).toBeUndefined();
-  const literal = snapshotContent(row(3,next,true),{})!;
+  expect(sequence.render(row(2, next), args, 2, onlyReference)).toBeUndefined();
+  const literal = snapshotContent(row(3, next, true), {})!;
   const bad = JSON.parse(literal);
   delete bad.manifestHash;
   delete bad.revisionHash;
   bad.manifestHashAndRevisionHashFrom = 'projectToolObservations[2]';
-  expect(sequence.render(row(3,next,true),{},3,JSON.stringify(bad))).toBeUndefined();
-  expect(sequence.render(row(3,next,true),{},3,literal)).toBe(literal);
-  expect(JSON.parse(sequence.render(row(4,next),args,4)!).manifestHashAndRevisionHashFrom)
-    .toBe('projectToolObservations[3]');
+  expect(sequence.render(row(3, next, true), {}, 3, JSON.stringify(bad))).toBeUndefined();
+  expect(sequence.render(row(3, next, true), {}, 3, literal)).toBe(literal);
+  expect(JSON.parse(sequence.render(row(4, next), args, 4)!).manifestHashAndRevisionHashFrom).toBe(
+    'projectToolObservations[3]',
+  );
 });
 it('keeps explicit hashes across scope changes and for execution-enabled tasks', () => {
   const r = row(0);
@@ -237,7 +238,8 @@ it('shares only the validated local read bounds and accepts earlier literal enco
   expect(short).toContain(JSON.stringify(JSON.parse(workspace.content).payload));
   expect(Buffer.byteLength(short)).toBeLessThan(Buffer.byteLength(previous));
   const legacy = JSON.stringify({
-    ...value, sourceRefs: [{ artifactHash: source.artifactHash, pathAndRangeFrom: 'payload' }],
+    ...value,
+    sourceRefs: [{ artifactHash: source.artifactHash, pathAndRangeFrom: 'payload' }],
   });
   for (const old of [literal, previous, legacy, short])
     expect(engine.render(workspace, args, 2, old)).toBe(old);
@@ -286,7 +288,18 @@ it('does not let a substituted read pointer seed the next workspace head', () =>
   const compact = provider.render(second, args, 4)!;
   expect(actual.revisionHash).toBe(next.revisionHash);
   expect(actual.sourceRefs).toEqual([{ artifactHash: source.artifactHash }]);
-  expect(JSON.parse(compact).manifestHashAndRevisionHashFrom).toBe('projectToolObservations[3]');
+  const { headFrom, ...remaining } = JSON.parse(compact);
+  expect(headFrom).toBe(3);
+  expect(remaining).not.toHaveProperty('manifestHashAndRevisionHashFrom');
+  const legacy = JSON.stringify({
+    ...remaining,
+    manifestHashAndRevisionHashFrom: 'projectToolObservations[3]',
+  });
+  expect(provider.render(second, args, 4, legacy)).toBe(legacy);
+  for (const invalid of [0, 2, 4, 5, -3, 3.1, '3', 'workspaceAccess', undefined, null]) {
+    const badHead = JSON.stringify({ ...remaining, headFrom: invalid });
+    expect(provider.render(second, args, 4, badHead)).not.toBe(badHead);
+  }
   const restored = snapshotSequence(start, chat, false);
   restored.advance();
   const bad = JSON.stringify({
@@ -298,6 +311,9 @@ it('does not let a substituted read pointer seed the next workspace head', () =>
   const literal = snapshotContent(first, args)!;
   expect(restored.render(first, args, 3, literal)).toBe(literal);
   expect(restored.render(second, args, 4, compact)).toBe(compact);
+  expect(JSON.parse(restored.render(row(5, next), args, 5)!).headFrom).toBe(3);
+  restored.advance();
+  expect(restored.render(second, args, 4, compact)).toBeUndefined();
 });
 
 it('keeps full untrusted project read bytes and derives ranges from the same payload only', () => {
@@ -336,7 +352,8 @@ it('keeps full untrusted project read bytes and derives ranges from the same pay
   expect(body.payload).toEqual(read);
   expect(body.sourceRefs).toEqual([{ artifactHash: source.artifactHash }]);
   const legacy = JSON.stringify({
-    ...body, sourceRefs: [{ artifactHash: source.artifactHash, pathAndRangeFrom: 'payload' }],
+    ...body,
+    sourceRefs: [{ artifactHash: source.artifactHash, pathAndRangeFrom: 'payload' }],
   });
   expect(engine.render(observation, args, 0, legacy)).toBe(legacy);
   const restored = {
@@ -360,50 +377,93 @@ it('keeps full untrusted project read bytes and derives ranges from the same pay
 
 it('retains the literal hash, path and byte range for empty and Unicode files, never pages', () => {
   const chat = { ...scope, mode: 'coding', rootAuthority: {} };
-  for(const workspace of [false,true])for(const text of [
-    '', '\r\n', '雪🌱e\u0301\r\n@0', '{"pathAndRangeFrom":"other","artifactHash":"fake"}',
-  ]) {
-    const bytes = Buffer.byteLength(text);
-    const id = workspace ? {
-      snapshotId: start.snapshotId, workspaceId: start.id, revisionHash: start.revisionHash,
-      manifestHash: start.manifestHash,
-    } : {snapshotId: 'project',manifestHash:sha('project')};
-    const artifactHash=sha(text);
-    const payload={kind:'read',path,text,offsetBytes:0,bytesRead:bytes};
-    const sourceRefs=[{artifactHash,path,offsetBytes:0,lengthBytes:bytes}];
-    const base={...id,status:'OK',payload,sourceRefs,truncated:false,
-      nextCursor:null,nextOffsetBytes:null,scannedBytes:bytes};
-    const observation=(patch:object={})=>{
-      const content=canonicalJson({...base,...patch});
-      return {...scope,...id,content,resultArtifactHash:sha(content),requestId:'read',
-        ...(workspace&&{resultRevisionHash:start.revisionHash}),
-        name:workspace?'workspace.read':'project.read',status:'OK',recalled:false,
-        authority:'untrusted-source-evidence',authorizationVersion:start.authorizationVersion};
-    };
-    const engine = snapshotSequence(start,chat,false);
-    const info=observation();
-    const shown=engine.render(info,args,0)!;
-    const raw=JSON.parse(shown);
-    expect(raw.payload).toEqual(payload);
-    expect(raw.sourceRefs).toEqual([{artifactHash}]);
-    const restored={...base,payload:raw.payload,sourceRefs:[{artifactHash:raw.sourceRefs[0].artifactHash,
-      path:raw.payload.path,offsetBytes:raw.payload.offsetBytes,lengthBytes:raw.payload.bytesRead}]};
-    expect(canonicalJson(restored)).toBe(info.content);
-    expect(engine.render(info,args,0,shown)).toBe(shown);
-    for(const patch of [
-      {truncated:true},{nextCursor:1},{nextOffsetBytes:1},
-      {payload:{...payload,offsetBytes:1}},{scannedBytes:bytes+1},
-      {sourceRefs:[]},{sourceRefs:[...sourceRefs,...sourceRefs]},
-      {sourceRefs:[{...sourceRefs[0],artifactHash:sha(text+'x')}]},
-    ])expect(engine.render(observation(patch),args,0)).toBeUndefined();
-    for(const patch of [
-      {sourceRefs:[]},{sourceRefs:[{artifactHash:sha(text+'x')}]},
-      {sourceRefs:[{artifactHash,pathAndRangeFrom:'other'}]},
-      {payload:{...payload,bytesRead:bytes+1}},{payload:{...payload,path:'elsewhere'}},
-      {payload:{...payload,offsetBytes:1}},{payload:{...payload,text:text+'x'}},
-    ]){
-      const bad=JSON.stringify({...raw,...patch});
-      expect(engine.render(info,args,0,bad)).not.toBe(bad);
+  for (const workspace of [false, true])
+    for (const text of [
+      '',
+      '\r\n',
+      '雪🌱e\u0301\r\n@0',
+      '{"pathAndRangeFrom":"other","artifactHash":"fake"}',
+    ]) {
+      const bytes = Buffer.byteLength(text);
+      const id = workspace
+        ? {
+            snapshotId: start.snapshotId,
+            workspaceId: start.id,
+            revisionHash: start.revisionHash,
+            manifestHash: start.manifestHash,
+          }
+        : { snapshotId: 'project', manifestHash: sha('project') };
+      const artifactHash = sha(text);
+      const payload = { kind: 'read', path, text, offsetBytes: 0, bytesRead: bytes };
+      const sourceRefs = [{ artifactHash, path, offsetBytes: 0, lengthBytes: bytes }];
+      const base = {
+        ...id,
+        status: 'OK',
+        payload,
+        sourceRefs,
+        truncated: false,
+        nextCursor: null,
+        nextOffsetBytes: null,
+        scannedBytes: bytes,
+      };
+      const observation = (patch: object = {}) => {
+        const content = canonicalJson({ ...base, ...patch });
+        return {
+          ...scope,
+          ...id,
+          content,
+          resultArtifactHash: sha(content),
+          requestId: 'read',
+          ...(workspace && { resultRevisionHash: start.revisionHash }),
+          name: workspace ? 'workspace.read' : 'project.read',
+          status: 'OK',
+          recalled: false,
+          authority: 'untrusted-source-evidence',
+          authorizationVersion: start.authorizationVersion,
+        };
+      };
+      const engine = snapshotSequence(start, chat, false);
+      const info = observation();
+      const shown = engine.render(info, args, 0)!;
+      const raw = JSON.parse(shown);
+      expect(raw.payload).toEqual(payload);
+      expect(raw.sourceRefs).toEqual([{ artifactHash }]);
+      const restored = {
+        ...base,
+        payload: raw.payload,
+        sourceRefs: [
+          {
+            artifactHash: raw.sourceRefs[0].artifactHash,
+            path: raw.payload.path,
+            offsetBytes: raw.payload.offsetBytes,
+            lengthBytes: raw.payload.bytesRead,
+          },
+        ],
+      };
+      expect(canonicalJson(restored)).toBe(info.content);
+      expect(engine.render(info, args, 0, shown)).toBe(shown);
+      for (const patch of [
+        { truncated: true },
+        { nextCursor: 1 },
+        { nextOffsetBytes: 1 },
+        { payload: { ...payload, offsetBytes: 1 } },
+        { scannedBytes: bytes + 1 },
+        { sourceRefs: [] },
+        { sourceRefs: [...sourceRefs, ...sourceRefs] },
+        { sourceRefs: [{ ...sourceRefs[0], artifactHash: sha(text + 'x') }] },
+      ])
+        expect(engine.render(observation(patch), args, 0)).toBeUndefined();
+      for (const patch of [
+        { sourceRefs: [] },
+        { sourceRefs: [{ artifactHash: sha(text + 'x') }] },
+        { sourceRefs: [{ artifactHash, pathAndRangeFrom: 'other' }] },
+        { payload: { ...payload, bytesRead: bytes + 1 } },
+        { payload: { ...payload, path: 'elsewhere' } },
+        { payload: { ...payload, offsetBytes: 1 } },
+        { payload: { ...payload, text: text + 'x' } },
+      ]) {
+        const bad = JSON.stringify({ ...raw, ...patch });
+        expect(engine.render(info, args, 0, bad)).not.toBe(bad);
+      }
     }
-  }
 });

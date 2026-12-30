@@ -14,7 +14,9 @@ import {
   PDF_TEXT_SEPARATOR,
   type ParsedPdfDocument,
 } from '../packages/contracts/src/pdf.js';
-import { ArtifactStore } from '../packages/storage/src/index.js';
+import { ArtifactStore, openStore } from '../packages/storage/src/index.js';
+import { KnowledgeAuthority } from '../packages/kernel/src/knowledge-state.js';
+import { getExpectedKnowledgeCatalog } from '../packages/knowledge/src/catalog.js';
 import { KnowledgeCorpus, loadKnowledgeGeneration } from '../packages/knowledge/src/corpus.js';
 import {
   createPdfKnowledgeGeneration,
@@ -78,6 +80,25 @@ const read = (documentId: string, offsetBytes = 0, maxBytes = 4096) =>
     arguments: { documentId, offsetBytes, maxBytes },
   });
 describe('PDF knowledge derivation and physical-page evidence', () => {
+  it('resolves a library content match to a physical page and exact original byte range', () => {
+    const f = fixture(),
+      { summary } = f.publish(),
+      store = openStore(f.root);
+    try {
+      const authority = new KnowledgeAuthority(store, f.artifacts);
+      authority.register({ summary, catalog: getExpectedKnowledgeCatalog() });
+      const query = { scope: 'content', query: 'needle' };
+      expect(authority.library({ ...query, mediaType: 'text/plain' }).total).toBe(0);
+      const [row] = authority.library({ ...query, mediaType: 'application/pdf' }).items;
+      expect(row!.match).toMatchObject({ pageIndex: 1, excerpt: 'second physical page needle' });
+      const { offsetBytes, bytesRead, excerpt } = row!.match!;
+      expect(
+        f.artifacts.read(row!.artifactHash).toString('utf8', offsetBytes, offsetBytes + bytesRead),
+      ).toBe(excerpt);
+    } finally {
+      store.close();
+    }
+  });
   it('publishes one logical PDF, immutable page texts and a separate input manifest', () => {
     const f = fixture(),
       result = f.publish(),
@@ -146,6 +167,34 @@ describe('PDF knowledge derivation and physical-page evidence', () => {
     expect(cross.pdfSpans.map((p) => p.pageIndex)).toEqual([0, 1]);
     expect(cross.pdfSpans.reduce((sum, p) => sum + p.endBytes - p.startBytes, 0)).toBe(2);
     expect(cross.includesSyntheticSeparator).toBe(true);
+  });
+  it('clips indexed quotes to source page bytes without joining another page across missing text', () => {
+    const f = fixture(),
+      text = 'PAGE_STOP EVT-149';
+    const published = f.publish(f.parsed([text, '', 'PAGE_START do not attach']));
+    const corpus = new KnowledgeCorpus(
+      f.artifacts.directory,
+      published.summary.generationHash,
+      undefined,
+      'research-v3',
+    );
+    const result = corpus.execute({
+      name: 'knowledge.search',
+      arguments: { query: 'EVT-149', cursor: 0, limit: 2 },
+    });
+    expect(result.payload).toMatchObject({
+      kind: 'search',
+      hits: [{ excerpt: text, includesSyntheticSeparator: false }],
+    });
+    expect(result.sourceRefs[0]).toMatchObject({
+      offsetBytes: 0,
+      bytesRead: Buffer.byteLength(text),
+      pdfSpans: [{ pageIndex: 0 }],
+    });
+    expect(corpus.searchBlocks('EVT-149').hits[0]).toMatchObject({
+      excerpt: text,
+      includesSyntheticSeparator: false,
+    });
   });
   it('search returns actor-derived page spans on the actual matched excerpt', () => {
     const f = fixture(),

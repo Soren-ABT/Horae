@@ -95,6 +95,13 @@ async function initializeDesktop() {
     titleBarOverlay: chrome,
     show: false,
     webPreferences: {
+      // A hidden Windows window can deliver rAF only once a second. Opt into the
+      // offscreen compositor for isolated timing tests, never for packaged builds.
+      ...(!app.isPackaged &&
+      process.env.HORAE_E2E === '1' &&
+      process.env.HORAE_E2E_OFFSCREEN === '1'
+        ? { offscreen: true, backgroundThrottling: false }
+        : {}),
       preload: resolve(here, '../preload/index.cjs'),
       nodeIntegration: false,
       contextIsolation: true,

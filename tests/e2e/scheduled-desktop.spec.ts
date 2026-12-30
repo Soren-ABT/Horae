@@ -527,9 +527,24 @@ test('native scheduled controls show missed runs accurately and preserve manual 
     };
     await menu('编辑');
     const edit = page.getByRole('dialog', { name: '编辑定时任务', exact: true });
-    await edit
-      .getByRole('textbox', { name: '任务说明', exact: true })
-      .fill(title + '：保存修订后的说明。');
+    const instruction = edit.getByRole('textbox', { name: '任务说明', exact: true });
+    const otherEdit = '其他窗口已保存的说明。';
+    const myDraft = '本窗口仍在编辑的草稿。';
+    await instruction.fill(myDraft);
+    await service.handle('desktop.scheduledTaskUpdate', {
+      id: created.id,
+      expectedRevision: created.revision,
+      instruction: otherEdit,
+    });
+    await edit.getByRole('button', { name: '保存', exact: true }).click();
+    await expect(edit.getByRole('alert')).toContainText('定时任务已更新');
+    await expect(instruction).toHaveValue(myDraft);
+    expect((await readSchedule(created.id)).instruction).toBe(otherEdit);
+    await page.keyboard.press('Escape');
+    await expect(row.getByRole('button', { name: title + ' 菜单', exact: true })).toBeFocused();
+    await menu('编辑');
+    await expect(instruction).toHaveValue(otherEdit);
+    await instruction.fill(title + '：保存修订后的说明。');
     await edit.getByRole('combobox', { name: /^重复/ }).selectOption('weekdays');
     await edit.getByRole('button', { name: '保存', exact: true }).click();
     await expect(edit).toHaveCount(0);

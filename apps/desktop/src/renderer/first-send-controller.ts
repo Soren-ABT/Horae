@@ -19,6 +19,7 @@ export interface FirstSendContext {
   resources: ModelResourceCatalog | null;
   resourcesReady: boolean;
   project: NavigationProject | null;
+  projectId: string | null;
   attachmentsReady: boolean;
   selections: AttachmentSelection[];
 }
@@ -83,6 +84,8 @@ function refusalMessage(result: Refusal): string {
 }
 function createInput(context: FirstSendContext, uuid: () => string): ResourceInput | null {
   const { draft, resources, project } = context;
+  // Wait for the selected project or an explicit decision to send without it.
+  if (project?.deletedAt || context.projectId !== (project?.id ?? null)) return null;
   const goal = draft.rootGoal.trim() || (context.selections.length ? attachmentOnlyGoal : '');
   if (!goal || !resources || !context.resourcesReady || !context.attachmentsReady) return null;
   return copy({
@@ -123,7 +126,8 @@ export function completeFirstSendDraft(
       JSON.stringify(input.hardConstraints?.map((item) => item.text) ?? []) ||
     newWorkMode(draft.mode) !== newWorkMode(input.mode ?? draft.mode) ||
     !!draft.pauseGlobalMemory !== ('desktopMemory' in input && input.desktopMemory === 'PAUSE') ||
-    JSON.stringify(draft.initialReasoning) !== JSON.stringify('initialReasoning' in input ? input.initialReasoning : undefined)
+    JSON.stringify(draft.initialReasoning) !==
+      JSON.stringify('initialReasoning' in input ? input.initialReasoning : undefined)
   )
     return '';
   const { pauseGlobalMemory: _pause, initialReasoning: _reasoning, ...defaults } = draft;
@@ -312,8 +316,12 @@ export class FirstSendController {
       const { pauseGlobalMemory: _pause, initialReasoning: _reasoning, ...defaults } = draft;
       const recovered = {
         ...defaults,
-        ...('initialReasoning' in input && input.initialReasoning ? { initialReasoning: input.initialReasoning } : {}),
-        ...('desktopMemory' in input && input.desktopMemory === 'PAUSE' ? {pauseGlobalMemory:true} : {}),
+        ...('initialReasoning' in input && input.initialReasoning
+          ? { initialReasoning: input.initialReasoning }
+          : {}),
+        ...('desktopMemory' in input && input.desktopMemory === 'PAUSE'
+          ? { pauseGlobalMemory: true }
+          : {}),
         mode: newWorkMode(input.mode ?? preset?.mode ?? draft.mode),
         rootGoal: input.goal,
         hardConstraints: input.hardConstraints?.map((item) => item.text) ?? [],

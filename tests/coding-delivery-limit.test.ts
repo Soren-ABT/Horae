@@ -64,41 +64,65 @@ it('shares edit guidance only across the complete adjacent host lines', () => {
   const i = lines.indexOf(step(4096, 0));
   assert.ok(i >= 0);
   const group = lines.slice(i, i + 3);
-  for (const [count, limit] of [1194,900,400,160].entries()) {
-    const original=build(count);
-    const copy=original.slice();
-    const out=codingDelivery(original).map(codingToolLine);
-    assert.deepEqual(original,copy);
+  for (const [count, limit] of [1194, 900, 400, 160].entries()) {
+    const original = build(count);
+    const copy = original.slice();
+    const out = codingDelivery(original).map(codingToolLine);
+    assert.deepEqual(original, copy);
     assert.ok(out.join('\n').length < original.map(codingToolLine).join('\n').length);
-    const sentence='Aim for at most '+limit+
+    const sentence =
+      'Aim for at most ' +
+      limit +
       ' new characters per edit including code. Leave room for quoting and the complete tool envelope.';
     assert.ok(out[i]!.endsWith(sentence));
-    for (const term of ['independently useful','append with content','latest file hash',
-      'unique preceding anchor','latest OK receipt','first unfinished section',
-      'Reinspect after interruption or revision change','workspace.edit','read-only and chat-only',
-      'Examples grant no edits','preserve originals','fresh relative paths',
-      'workspaceAccess.revisionHash','nextRevisionHash','afterHash',
-      'Verify final paths and contents','Approval covers one revision','CONFLICT','LIMIT_EXCEEDED',
-      'source hashes, versions and ranges','nextCursor/nextOffsetBytes','negative claims',
-      'cannot retract disclosures','purpose and target','host obtains approval',
-      'denials and expiry without retry or bypass','Continue permitted work'])
-      assert.ok(out.join('\n').includes(term),term);
+    for (const term of [
+      'independently useful',
+      'append with content',
+      'latest file hash',
+      'unique preceding anchor',
+      'latest OK receipt',
+      'first unfinished section',
+      'Reinspect after interruption or revision change',
+      'workspace.edit',
+      'read-only and chat-only',
+      'Examples grant no edits',
+      'preserve originals',
+      'fresh relative paths',
+      'workspaceAccess.revisionHash',
+      'nextRevisionHash',
+      'afterHash',
+      'Verify final paths and contents',
+      'Approval covers one revision',
+      'CONFLICT',
+      'LIMIT_EXCEEDED',
+      'source hashes, versions and ranges',
+      'nextCursor/nextOffsetBytes',
+      'negative claims',
+      'cannot retract disclosures',
+      'purpose and target',
+      'host obtains approval',
+      'denials and expiry without retry or bypass',
+      'Continue permitted work',
+    ])
+      assert.ok(out.join('\n').includes(term), term);
   }
-  for (const [k,line] of group.entries()) {
+  for (const [k, line] of group.entries()) {
     for (const changed of [
-      group.with(k, line+' Extra local rule.'),
-      group.filter((_,j)=>j!==k),
-      [...group,line],
-      [line,...group],
-    ]) assert.deepEqual(codingDelivery(changed),changed);
+      group.with(k, line + ' Extra local rule.'),
+      group.filter((_, j) => j !== k),
+      [...group, line],
+      [line, ...group],
+    ])
+      assert.deepEqual(codingDelivery(changed), changed);
   }
   for (const changed of [
     [group[0]!, 'Preserve this.', ...group.slice(1)],
-    [...group.slice(0,2), 'Preserve this.',group[2]!],
-    group.with(0, group[0]!.replace('1194','99.9')),
-    group.with(0, group[0]!.replace('1194','2201')),
-    group.with(0, group[0]!.replace('1194','79')),
-    group.with(0, group[0]!.replace('1194','01194')),
-    group.with(0, group[0]!.replace('use append','never append')),
-  ]) assert.deepEqual(codingDelivery(changed),changed);
+    [...group.slice(0, 2), 'Preserve this.', group[2]!],
+    group.with(0, group[0]!.replace('1194', '99.9')),
+    group.with(0, group[0]!.replace('1194', '2201')),
+    group.with(0, group[0]!.replace('1194', '79')),
+    group.with(0, group[0]!.replace('1194', '01194')),
+    group.with(0, group[0]!.replace('use append', 'never append')),
+  ])
+    assert.deepEqual(codingDelivery(changed), changed);
 });

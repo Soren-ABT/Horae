@@ -116,7 +116,7 @@ function manifestRetention(raw: unknown) {
   );
 }
 function packetRetention(raw: unknown): UserRetentionResult {
-  const value = closedObject(raw, packetFields+' agentMd', 'cluster-context-packet');
+  const value = closedObject(raw, packetFields + ' agentMd', 'cluster-context-packet');
   for (const field of requiredPacketFields.split(' '))
     if (!(field in value)) throw new Error('MISSING_CLUSTER_CONTEXT_FIELD:' + field);
   z.strictObject({

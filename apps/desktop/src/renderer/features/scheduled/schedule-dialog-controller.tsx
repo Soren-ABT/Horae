@@ -164,7 +164,14 @@ export function useScheduleDialogController({
       onSaved();
       onClose();
     } catch (failure) {
-      if (alive.current) setError(messageOf(failure));
+      const detail = messageOf(failure);
+      if (alive.current) {
+        setError(
+          task && /SCHEDULED_CONFLICT|Scheduled task revision changed/.test(detail)
+            ? t('定时任务已更新。请先复制要保留的内容，再关闭并重新打开任务。')
+            : detail,
+        );
+      }
     } finally {
       pending.current = false;
       if (alive.current) setSaving(false);

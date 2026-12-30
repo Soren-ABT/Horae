@@ -5,7 +5,10 @@ import type { Identity } from '../endpoint-types.js';
 import { manageExtensions } from '../extension-management.js';
 import { SkillCommandSchema } from '../../../contracts/src/skills.js';
 import { AgentMdCommandSchema } from '../../../contracts/src/agent-md.js';
-import { ContextSummaryQuery, GlobalMemoryCommandSchema } from '../../../contracts/src/global-memory.js';
+import {
+  ContextSummaryQuery,
+  GlobalMemoryCommandSchema,
+} from '../../../contracts/src/global-memory.js';
 import { ExperienceReviewQuerySchema } from '../../../contracts/src/reviews.js';
 import {
   PaperCardsQuery,
@@ -47,7 +50,8 @@ export const NetworkEndpoints = {
     ports.client.request('memory.global', GlobalMemoryCommandSchema.parse(raw)),
   'desktop.contextSummary': (ports: NetworkPorts, raw: unknown) =>
     ports.client.request('context.summary', ContextSummaryQuery.parse(raw)),
-  'desktop.agentMd': (ports: NetworkPorts, raw: unknown) => ports.client.request('agentmd.manage',AgentMdCommandSchema.parse(raw)),
+  'desktop.agentMd': (ports: NetworkPorts, raw: unknown) =>
+    ports.client.request('agentmd.manage', AgentMdCommandSchema.parse(raw)),
   'desktop.paperCards': (ports: NetworkPorts, raw: unknown) =>
     ports.client.request('papers.cards', PaperCardsQuery.parse(raw)),
   'desktop.paperCardHeaders': (ports: NetworkPorts, raw: unknown) =>

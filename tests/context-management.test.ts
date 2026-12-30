@@ -2479,6 +2479,121 @@ describe('event context manager integration', () => {
       );
     },
   );
+  it('preflights paid batches, resumes only accepted rows and reuses one scoped query vector', () => {
+    const e = setup('SINGLE', true, true);
+    const chunks = Array.from({ length: 11 }, (_, i) => 'torque ' + i + '\n');
+    const text = chunks.join('\n');
+    const lib = bindText(e, [
+      { path: 'a.txt', text },
+      { path: 'alias.txt', text },
+      { path: 'b.txt', text: chunks[0]! + '\nunique tail\n' },
+    ]);
+    const job = e.nextManager(lib.next().contextJobId!).job,
+      binding = job.knowledgeBindings[0]!;
+    const search = {
+      kind: 'KNOWLEDGE_SEARCH' as const,
+      mode: 'HYBRID' as const,
+      collectionId: 'papers',
+      purpose: 'Verify pressure',
+      query: 'torque',
+      limit: 3,
+    };
+    const get = () => new ContextRetrievalAuthority(e.store, e.artifacts);
+    const task = e.task();
+    expect(() =>
+      get().prepare(
+        { ...task, budgetUnit: 'modelCalls', budgetLimit: task.spent + 3 },
+        job,
+        binding,
+        search,
+      ),
+    ).toThrow(/call budget/);
+    expect(e.store.listRecords('context-semantic-index')).toHaveLength(0);
+    const first = get().prepare(task, job, binding, search)!;
+    expect(first.request.embedding!.input).toEqual(chunks.slice(0, 8));
+    expect(get().prepare(task, job, binding, search)!.id).toBe(first.id);
+    const corrupted = structuredClone(first);
+    corrupted.request.embedding!.input[0] = 'foreign text';
+    const vectors = first.request.embedding!.input.map(() => [1, 0]);
+    expect(() => get().accept(job, corrupted, 'unissued', { vectors })).toThrow(/differs/);
+    expect(e.store.listRecords('context-semantic-vector')).toHaveLength(0);
+    get().accept(job, first, 'part-one', { vectors });
+    get().accept(job, first, 'part-one', { vectors });
+    const second = get().prepare(task, job, binding, search)!;
+    expect(second.request.embedding!.input).toEqual([...chunks.slice(8), 'unique tail\n']);
+    expect(() => get().accept(job, first, 'stale-copy', { vectors })).toThrow(/differs/);
+    get().accept(job, second, 'part-two', {
+      vectors: second.request.embedding!.input.map(() => [0, 1]),
+    });
+    const query = get().prepare(task, job, binding, search)!;
+    expect(query.kind).toBe('EMBED_QUERY');
+    expect(() => get().prepare(task, job, binding, { ...search, query: '!!!' })).toThrow(
+      /searchable terms/,
+    );
+    get().accept(job, query, 'query', { vectors: [[0.6, 0.8]] });
+    const [cached] = e.store.listRecords<{ result: unknown }>('context-hybrid-result');
+    expect(Object.keys(cached!.result as object).sort()).toEqual(['queryVectorHash', 'version']);
+    expect(e.store.listRecords('context-semantic-vector')).toHaveLength(12);
+    const projected = get().result(job, binding, search, 3);
+    expect(projected.hits).toHaveLength(3);
+    expect(projected.totalMatches).toBeGreaterThan(3);
+    expect(projected.hits).toEqual(get().result(job, binding, search).hits.slice(0, 3));
+    expect(get().prepare(task, job, binding, search)).toBeNull();
+    expect(get().prepare(task, job, binding, { ...search, query: 'unique' })!.kind).toBe(
+      'EMBED_QUERY',
+    );
+    get().result(job, binding, { ...search, mode: 'LEXICAL' });
+    expect(e.store.listRecords('context-lexical-result')).toHaveLength(0);
+  });
+  it.each(['MISSING', 'BAD_VECTOR', 'FAILED'] as const)(
+    'returns original evidence with an explicit lexical fallback after %s',
+    (condition) => {
+      const e = setup('SINGLE', true, condition !== 'MISSING');
+      const lib = bindText(e, [{ path: 'evidence.txt', text: 'torque at 37 Nm is documented.' }]);
+      const first = e.nextManager(lib.next().contextJobId!);
+      settle(e, first.execution!, {
+        version: 1,
+        jobId: first.job.id,
+        snapshotHash: first.job.snapshotHash,
+        action: 'READ',
+        reads: [
+          {
+            kind: 'KNOWLEDGE_SEARCH',
+            mode: 'HYBRID',
+            collectionId: 'papers',
+            query: 'torque',
+            limit: 1,
+            purpose: 'Read a verified measurement',
+          },
+        ],
+      });
+      if (condition !== 'MISSING') {
+        const aux = readyManager(e, first.job.id).execution!;
+        expect(aux.request.embedding!.input).toHaveLength(1);
+        if (condition === 'BAD_VECTOR') settle(e, aux, { vectors: [[0, 0]] });
+        else {
+          const op = e.store.getRecord<any>('operation', aux.operationId);
+          e.store.putRecord('operation', op.id, { ...op, status: 'FAILED' });
+        }
+      }
+      const next = readyManager(e, first.job.id);
+      const code = {
+        MISSING: 'EMBEDDING_MODEL_REQUIRED',
+        BAD_VECTOR: 'EMBEDDING_VECTOR_INVALID',
+        FAILED: 'MODEL_FAILED',
+      }[condition];
+      expect(next.execution!.request.embedding).toBeUndefined();
+      expect(next.execution!.request.prompt).toContain('37 Nm');
+      expect(next.execution!.request.prompt).toContain(code);
+      expect(next.execution!.request.prompt).toContain('fallbackReason');
+      expect(e.store.listRecords('context-hybrid-result')).toHaveLength(0);
+      expect(e.store.listRecords('context-semantic-vector')).toHaveLength(0);
+      if (condition !== 'MISSING')
+        expect(e.store.listRecords('context-semantic-index')).toMatchObject([
+          { status: 'FAILED', cursor: 0 },
+        ]);
+    },
+  );
   it('isolates semantic indexes by document grant, reuses valid results, and preserves them after a failed rebuild', () => {
     const e = setup('SINGLE', true, true);
     const library = bindText(e, [

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { alternatePaths } from './coding-module-paths.js';
 import { moduleLinks } from './coding-module-links.js';
-import { codingReview, reviewExtension } from './coding-diagnostics.js';
+import { codingReview, observeModule, reviewExtension } from './coding-diagnostics.js';
 import { objectMembers } from './coding-object-members.js';
 import { stateLinks } from './coding-state-links.js';
 
@@ -10,6 +10,51 @@ const record = (value: unknown): value is RecordValue =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 const digest = (value: unknown): value is string =>
   typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+
+const beforeFirstEdit =
+  'Respect read-only requests. For requested changes, keep each tool call small. Write code directly in edits. Use the latest revision for each dependent file and check their shared contract.';
+const completeRead =
+  'Read-back confirms contents only. Run permitted tests or trace a concrete example through two operations on shared state, including boundaries, failure and retry. Fix confirmed defects without unchanged rereads. Label static review. Claim a pass only with matching test evidence for this revision.';
+const snapshotExample = (index: number) =>
+  `Read-back confirms contents only. Run permitted tests or trace a concrete example from projectToolObservations[${index}] (snapshot) across files. Combine boundary cases, failure and retry. Avoid unchanged rereads. Label static review. Report passes only for tested revisions.`;
+
+// The version stays on the stored checkpoint. Omit it from the model copy
+// only for these two exact, advisory-only shapes. Reviews, partial results,
+// repeated reads and multi-file checkpoints retain their complete metadata.
+export function chatCheckpoint(value: unknown) {
+  if (
+    !record(value) ||
+    value.format !== 'workspace-progress-v1' ||
+    value.authority !== 'guidance-only' ||
+    typeof value.next !== 'string'
+  )
+    return value;
+  const { format: _, ...fields } = value;
+  if (Object.keys(fields).length === 2 && value.next === beforeFirstEdit)
+    return {
+      ...fields,
+      next: 'Respect read-only. For requested changes use small calls, one purpose sentence and code in edits. Pin dependent files to latest revision. Check shared contracts.',
+    };
+  if (
+    Object.keys(fields).length !== 5 ||
+    value.changedFilesInLatestEdit !== 1 ||
+    value.matchingWholeFiles !== 1 ||
+    value.repeatedReads !== 0
+  )
+    return value;
+  if (value.next === completeRead)
+    return {
+      ...fields,
+      next: 'Read-back confirms contents only. Run permitted tests or privately trace two operations sharing state through boundaries, failure and retry. Fix confirmed defects. Reuse unchanged reads. Label static review. Claim passes only for tested revisions.',
+    };
+  const match = /projectToolObservations\[(\d{1,6})\]/.exec(value.next);
+  if (!match || value.next !== snapshotExample(Number(match[1]))) return value;
+  const index = match[1];
+  return {
+    ...fields,
+    next: `Read-back confirms contents only. Run permitted tests or trace projectToolObservations[${index}] (snapshot) across files, boundaries, failure and retry. Reuse unchanged reads. Label static review. Claim passes only for tested revisions.`,
+  };
+}
 
 // A complete read at offset zero covers the entire immutable source.
 // Preserve compact rows without source metadata. When present, both
@@ -134,15 +179,38 @@ function* reviewOrder(
   for (const path of paths.slice(0, 4 - files.length)) yield others.get(path)!;
 }
 
-function inspection(
-  edit: RecordValue,
-  reads: FileRead[],
+// Keep the four full review slots. A short local ESM graph can also use
+// the remaining files for binding resolution, within one normal file's
+// byte budget. Never widen the edit coverage or replace a prior finding.
+function smallModuleSet(reads: FileRead[]) {
+  const files = reads.filter(({ row }) => row.name === 'workspace.read');
+  if (
+    files.length <= 4 ||
+    files.length > 8 ||
+    files.some(({ path, row }) => !path.endsWith('.mjs') || row.recalled !== false) ||
+    new Set(files.map((f) => f.path)).size !== files.length ||
+    files.reduce((n, f) => n + Buffer.byteLength(f.text), 0) > 32768
+  )
+    return;
+  return files;
+}
+
+function additionalLinks(
+  modules: ReturnType<typeof moduleLinks>,
+  extra: Set<FileRead>,
   observations: unknown[],
-  ws: RecordValue,
-  repeated: boolean,
-  recalled: unknown,
-  codingChat: boolean,
 ) {
+  if (!extra.size) return;
+  for (const { row, path, text } of extra)
+    observeModule(
+      path,
+      text,
+      modules.file(observations.indexOf(row), path, () => {}),
+    );
+  return modules.missing();
+}
+
+function verifiedChanges(edit: RecordValue) {
   const change = verifiedPayload(edit);
   if (
     change?.kind !== 'edit' ||
@@ -165,7 +233,21 @@ function inspection(
     changed.set(entry.path, entry.afterHash);
   }
   const readable = changed.size - deleted;
-  if (!readable) return;
+  if (readable) return { changed, deleted, readable };
+}
+
+function inspection(
+  edit: RecordValue,
+  reads: FileRead[],
+  observations: unknown[],
+  ws: RecordValue,
+  repeated: boolean,
+  recalled: unknown,
+  codingChat: boolean,
+) {
+  const change = verifiedChanges(edit);
+  if (!change) return;
+  const { changed, deleted, readable } = change;
   const checked = new Set<string>();
   const diagnostics = [];
   const candidates = new Map<string, FileRead>();
@@ -197,15 +279,19 @@ function inspection(
   let members: ({ i: number } & NonNullable<ReturnType<typeof objectMembers>>) | undefined;
   let dependency;
   const checkMembers = codingChat && !deleted && !repeated && files.length > 0;
+  const bundle = !deleted && !repeated ? smallModuleSet(reads) : undefined;
   const fresh =
     checked.size === readable && (checkMembers || files.length + other.size > 1)
-      ? linkable([...files, ...other.values()], reads, observations, ws, recalled, edit)
+      ? linkable(bundle ?? [...files, ...other.values()], reads, observations, ws, recalled, edit)
       : undefined;
   const selection = fresh && fresh.paths.size > 1 ? fresh : undefined;
+  const extra = new Set(bundle?.length === selection?.paths.size ? bundle : undefined);
   const direct = ws.writeScope === 'PROJECT_DIRECTORY';
   const modules = selection && moduleLinks(selection.paths, changed, selection.visible, direct);
   const links = modules && stateLinks(modules.eligible, direct);
-  for (const { row, path, text } of reviewOrder(files, other, modules?.sites)) {
+  for (const file of reviewOrder(files, other, modules?.sites)) {
+    extra.delete(file);
+    const { row, path, text } = file;
     const i = observations.indexOf(row);
     const watch = selection?.paths.has(path) && links?.file(i, path, changed.has(path));
     const observe = watch && modules ? modules.file(i, path, watch) : undefined;
@@ -253,7 +339,13 @@ function inspection(
   // Keep existing review signals. A single, deterministic import site
   // replaces only the generic guidance about checking complete read-backs.
   if (dependency && !reviews.length) reviews.push(dependency);
-  const missingExport = !diagnostics.length && !reviews.length && !deleted && modules?.missing();
+  // Indirect star checks may only replace generic guidance.
+  const missingExport =
+    !diagnostics.length &&
+    !reviews.length &&
+    !deleted &&
+    modules &&
+    (modules.missing(!members) ?? (!members && additionalLinks(modules, extra, observations)));
   if (missingExport) reviews.push(missingExport);
   if (members && !diagnostics.length && !reviews.length) reviews.push(members);
   return {
@@ -265,7 +357,8 @@ function inspection(
     ...(!repeated &&
       linked?.skippedUpdate && {
         skippedUpdate: linked.skippedUpdate,
-        ...(codingChat && linked.sumLine &&
+        ...(codingChat &&
+          linked.sumLine &&
           reviews
             .slice(0, 3)
             .some(
@@ -277,14 +370,22 @@ function inspection(
 
 // Count currently visible duplicate results independently of edit coverage.
 // A reread of a dependency can loop even when the latest edit touched another file.
-function repetitions(reads: FileRead[]) {
+function summarizeReads(reads: FileRead[], recalled: unknown) {
+  const ids = Array.isArray(recalled) ? new Set(recalled) : undefined;
+  const copies = new Set<FileRead>();
   const seen = new Map<string, number>();
   const requests = new Set<string>();
   let repeatedReads = 0,
     repeatedResults = 0;
-  for (const { row } of reads) {
+  for (const read of reads) {
+    const { row } = read;
+    if (row.recalled === true || ids?.has(row.requestId)) {
+      copies.add(read);
+      continue;
+    }
     if (
-      row.recalled === true ||
+      (row.recalled !== undefined && row.recalled !== false) ||
+      'contentReference' in row ||
       typeof row.requestId !== 'string' ||
       !row.requestId ||
       requests.has(row.requestId) ||
@@ -297,7 +398,13 @@ function repetitions(reads: FileRead[]) {
     if (count === 1) repeatedResults++;
     seen.set(row.resultArtifactHash, count + 1);
   }
-  return { repeatedReads, repeatedResults };
+  // An identical recall can otherwise displace the first edited-file read
+  // or the last dependency read. Keep the original indices, lone recalls,
+  // and conflicting bytes so they still prevent an ambiguous link.
+  const reviewReads = copies.size
+    ? reads.filter((read) => !copies.has(read) || !seen.has(String(read.row.resultArtifactHash)))
+    : reads;
+  return { reviewReads, repeats: { repeatedReads, repeatedResults } };
 }
 
 function bound(row: RecordValue, packet: RecordValue, ws: RecordValue) {
@@ -391,6 +498,13 @@ function exampleIndex(packet: RecordValue, rows: unknown[], reads: FileRead[], w
   }
 }
 
+function exportReview(kind: string) {
+  if (kind === 'circular-export')
+    return 'Static review. Check the circular export from projectToolObservations[caller] to [i] at this line and column. Trace the name to a local declaration.';
+  if (kind === 'conflicting-star-exports')
+    return 'Static review. The binding at this line and column in projectToolObservations[caller] has conflicting star exports in [i]. Check both declarations and choose the intended binding. Reuse reads.';
+}
+
 /** A transient, model-facing summary. No file bytes, paths, or free-form tool text
  * become instructions. This does not establish acceptance, delivery, or a new grant. */
 export function codingCheckpoint(packet: RecordValue, codingChat = false) {
@@ -418,12 +532,12 @@ export function codingCheckpoint(packet: RecordValue, codingChat = false) {
   const boundary = observations.findLastIndex((r) => record(r) && r.name === 'workspace.edit');
   const edit = observations[boundary];
   const reads = verifiedWholeFiles(packet, observations.slice(boundary + 1), ws);
-  const repeats = repetitions(reads);
+  const { reviewReads, repeats } = summarizeReads(reads, packet.recalledToolRequestIds);
   const coverage =
     record(edit) && bound(edit, packet, ws)
       ? inspection(
           edit,
-          reads,
+          reviewReads,
           observations,
           ws,
           !!repeats.repeatedReads,
@@ -466,6 +580,8 @@ export function codingCheckpoint(packet: RecordValue, codingChat = false) {
       };
     if (endSum)
       return { ...reviewed, next: 'Trace skips, rollback and retry. Adding absolute ends?' };
+    const next = 'kind' in first && exportReview(first.kind);
+    if (next) return { ...reviewed, next };
     if (coverage.skippedUpdate)
       return { ...reviewed, next: 'Trace caller skips, rollback and retry.' };
     return {
@@ -506,7 +622,7 @@ export function codingCheckpoint(packet: RecordValue, codingChat = false) {
     if (paths.size < 2) return;
     return {
       ...summary,
-      next: 'Respect read-only requests. For requested changes, keep each tool call small. Write code directly in edits. Use the latest revision for each dependent file and check their shared contract.',
+      next: beforeFirstEdit,
     };
   }
   if (!coverage?.matchingWholeFiles) return;
@@ -520,7 +636,7 @@ export function codingCheckpoint(packet: RecordValue, codingChat = false) {
         ...summary,
         ...coverage,
         repeatedReads: 0,
-        next: `Read-back confirms contents only. Run permitted tests or trace a concrete example from projectToolObservations[${index}] (snapshot) across files. Combine boundary cases, failure and retry. Avoid unchanged rereads. Label static review. Report passes only for tested revisions.`,
+        next: snapshotExample(index),
       };
   }
   return {
@@ -532,7 +648,7 @@ export function codingCheckpoint(packet: RecordValue, codingChat = false) {
       coverage.matchingWholeFiles === coverage.changedFilesInLatestEdit
         ? 'All remaining files in this edit match complete reads. Deleted files are excluded. Verify deletions and behavior separately. Static review does not establish test results.'
         : coverage.matchingWholeFiles === coverage.changedFilesInLatestEdit
-          ? 'Read-back confirms contents only. Run permitted tests or trace a concrete example through two operations on shared state, including boundaries, failure and retry. Fix confirmed defects without unchanged rereads. Label static review. Claim a pass only with matching test evidence for this revision.'
+          ? completeRead
           : 'Only some files in the latest edit have a complete matching read. Check missing evidence as needed. File contents alone cannot establish correctness.',
   };
 }

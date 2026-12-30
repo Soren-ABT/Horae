@@ -62,6 +62,7 @@ export const AppearanceSettingsSchema = z.object({
   uiScale: z.number().min(0.8).max(1.5).default(1),
   codeSize: z.number().int().min(11).max(20).default(13),
   motion: z.enum(['system', 'reduced', 'full']).default('system'),
+  welcomeLayout: z.enum(['docked', 'centered']).default('docked'),
 });
 
 const NotificationChannelsSchema = z.object({

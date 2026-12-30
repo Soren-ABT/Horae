@@ -4,18 +4,38 @@ import './streaming-markdown.css';
 
 // Batch short paragraphs so one long answer does not create thousands of processors.
 const minimumBatch = 1024;
+type Previous = { text: string; batches: string[] };
+
+/** One memo per reply. An append can still change the final block, or add a
+ * definition that resolves an earlier link. A replacement (including a corrected
+ * saved answer or an abandoned React render) always computes its own boundaries. */
+export function createMarkdownBatcher() {
+  let previous: Previous | undefined;
+  return (text: string) => {
+    if (previous?.text === text) return previous.batches;
+    const batches = markdownBatches(text, previous);
+    previous = { text, batches };
+    return batches;
+  };
+}
 
 /** A growing reply can reuse completed groups of top-level blocks. Blank lines inside
  * fences, loose lists and indented continuations are not independent boundaries.
  * Keep document-wide definitions together and leave ambiguous suffixes to remark. */
-export function markdownBatches(text: string): string[] {
-  if (text.length < minimumBatch || /\]:|\[\^|\r(?!\n)/.test(text)) return [text];
-  const batches: string[] = [];
-  let start = 0;
+export function markdownBatches(text: string, previous?: Previous): string[] {
+  if (text.length < minimumBatch) return [text];
+  const prefix =
+    previous && previous.batches.length > 1 && text.startsWith(previous.text) ? previous : null;
+  let start = prefix ? prefix.text.length - prefix.batches.at(-1)!.length : 0;
+  // A cut is always after a blank line, so these patterns cannot straddle it.
+  if (/\]:|\[\^|\r(?!\n)/.test(text.slice(start))) return [text];
+  const batches = prefix ? prefix.batches.slice(0, -1) : [];
   let fence = '';
   let blank = false;
   let hasBlock = false;
-  for (const match of text.matchAll(/[^\n]*(?:\n|$)/g)) {
+  const lines = /[^\n]*(?:\n|$)/g;
+  lines.lastIndex = start;
+  for (const match of text.matchAll(lines)) {
     const line = match[0];
     if (fence) {
       const close = /^ {0,3}(`+|~+|\$+)[ \t]*\r?\n?$/.exec(line)?.[1];
@@ -30,7 +50,9 @@ export function markdownBatches(text: string): string[] {
       batches.push(text.slice(start, match.index));
       start = match.index;
     }
-    if (line.includes('<') || /^\s+(`{3,}|~{3,}|\${2,})/.test(line)) break;
+    // '< 0.5' and '<=' cannot open HTML. Keep batching comparison-heavy
+    // reports while leaving tags, comments and processing instructions intact.
+    if (/<[a-zA-Z!?/]/.test(line) || /^\s+(`{3,}|~{3,}|\${2,})/.test(line)) break;
     blank = false;
     hasBlock = true;
     const marker = /^(`{3,}|~{3,}|\${2,})/.exec(line)?.[1];
@@ -66,20 +88,30 @@ function showLabel(
   source: string,
   link: NonNullable<ReturnType<typeof pendingLink>>,
 ) {
-  const index = node.children.findLastIndex(
-    (child) =>
-      child.type === 'text' &&
-      child.position !== undefined &&
-      child.position.start.offset! <= link.start &&
-      child.position.end.offset! >= link.end,
-  );
+  const line = source.lastIndexOf('\n', link.start) + 1;
+  const index = node.children.findLastIndex((child, i) => {
+    if (child.type !== 'text') return false;
+    if (child.position)
+      return child.position.start.offset! <= link.start && child.position.end.offset! >= link.end;
+    // remark-breaks can leave a br, a synthetic newline, then an unpositioned
+    // text node. Accept it only when the original final line is an exact match.
+    const br = node.children[i - 2];
+    const separator = node.children[i - 1];
+    return (
+      line > 0 &&
+      br?.type === 'element' &&
+      br.tagName === 'br' &&
+      separator?.type === 'text' &&
+      separator.value === '\n' &&
+      line + child.value.length >= link.end
+    );
+  });
   const child = node.children[index];
-  if (
-    child?.type !== 'text' ||
-    child.value !== source.slice(child.position?.start.offset, child.position?.end.offset)
-  )
-    return false;
-  const prefix = source.slice(child.position?.start.offset, link.start);
+  if (child?.type !== 'text') return false;
+  const start = child.position?.start.offset ?? line;
+  const end = child.position?.end.offset ?? node.children[index + 1]?.position?.start.offset;
+  if (child.value !== source.slice(start, end)) return false;
+  const prefix = source.slice(start, link.start);
   // A link-like string inside unfinished inline code is source text.
   if (prefix.includes('`')) return false;
   node.children.splice(index);

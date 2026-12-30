@@ -4,6 +4,7 @@ import type { UserTaskView } from '../../../../../../packages/contracts/src/user
 import { useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
 import { Icon, type IconName } from '../../icons.js';
 import { AttachmentPreview } from '../../attachment-preview.js';
+import { viewportOffset } from '../../scroll-geometry.js';
 import { KnowledgeDocuments } from '../../knowledge.js';
 import { ProjectSnapshotCard, taskProjectCapabilities } from '../../project.js';
 
@@ -70,6 +71,74 @@ export function sourceItems(task: UserTaskView) {
   return rows;
 }
 
+type SourcePosition = { id: string; top: number };
+
+function rowFor(list: HTMLElement | null, id: string | null) {
+  return Array.from(list?.querySelectorAll('button') ?? []).find(
+    (button) => button.dataset.source === id && !button.disabled,
+  );
+}
+
+function restoreSourceRow(row: HTMLButtonElement, top: number) {
+  const view = row.closest<HTMLElement>('.side-sources-scroll');
+  if (!view?.clientHeight) return;
+  const room = Math.max(0, view.clientHeight - row.offsetHeight);
+  // A direct source request may have opened a row outside the old viewport.
+  const desired = top < 0 || top > room ? room / 2 : top;
+  view.scrollTop += viewportOffset(view, row.getBoundingClientRect().top) - desired;
+  const doc = row.ownerDocument;
+  if (!doc.activeElement || doc.activeElement === doc.body) row.focus({ preventScroll: true });
+}
+
+function useSourceNavigation(
+  sources: Source[],
+  request: SourceRequest | null,
+  workspaceActive: boolean,
+  onFiles: () => void,
+) {
+  const [selection, setSelection] = useState<
+    (SourcePosition & { trigger: HTMLButtonElement }) | null
+  >(null);
+  const pending = useRef<SourcePosition | 'detail' | undefined>(undefined);
+  const back = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const selected = request
+    ? undefined
+    : sources.find((row) => row.id === selection?.id && row.active);
+  function choose(source: Source, trigger: HTMLButtonElement) {
+    if (source.id === 'project' && workspaceActive) return onFiles();
+    const view = trigger.closest<HTMLElement>('.side-sources-scroll');
+    const top = view ? viewportOffset(view, trigger.getBoundingClientRect().top) : 0;
+    pending.current = source.attachment ? undefined : 'detail';
+    setSelection({ id: source.id, trigger, top });
+  }
+  useLayoutEffect(() => {
+    if (!request) return;
+    pending.current = undefined;
+    const source = sources.find((row) => row.id === request.id && row.active);
+    const trigger = rowFor(list.current, request.id);
+    if (source && trigger) choose(source, trigger);
+    else setSelection(null);
+    request.consume();
+  }, [request]);
+  useLayoutEffect(() => {
+    if (request || !pending.current) return;
+    // Consume once. Restoring a hidden tab must leave another editor focused.
+    const action = pending.current;
+    pending.current = undefined;
+    if (action === 'detail') return back.current?.focus({ preventScroll: true });
+    const row = rowFor(list.current, action.id);
+    if (row) restoreSourceRow(row, action.top);
+  }, [request, selection]);
+  const close = () => {
+    // The attachment preview is a portal and restores its own live trigger.
+    if (selection && !selected?.attachment)
+      pending.current = { id: selection.id, top: selection.top };
+    setSelection(null);
+  };
+  return { back, list, selection, selected, choose, close };
+}
+
 export function SourcesPanel({
   task,
   onAdd,
@@ -82,43 +151,16 @@ export function SourcesPanel({
   request: SourceRequest | null;
 }) {
   const sources = sourceItems(task);
-  const [selection, setSelection] = useState<{ id: string; trigger: HTMLButtonElement } | null>(
-    null,
+  const { back, list, selection, selected, choose, close } = useSourceNavigation(
+    sources,
+    request,
+    task.workspace?.state === 'ACTIVE',
+    onFiles,
   );
-  const back = useRef<HTMLButtonElement>(null);
-  const list = useRef<HTMLDivElement>(null);
-  const selected = request
-    ? undefined
-    : sources.find((row) => row.id === selection?.id && row.active);
   const scope = {
     kind: 'TASK' as const,
     taskId: task.view.task.id,
     expectedAuthorizationVersion: task.view.task.authorizationVersion,
-  };
-  function choose(source: Source, trigger: HTMLButtonElement) {
-    if (source.id === 'project' && task.workspace?.state === 'ACTIVE') return onFiles();
-    setSelection({ id: source.id, trigger });
-  }
-  useLayoutEffect(() => {
-    if (!request) return;
-    const source = sources.find((row) => row.id === request.id && row.active);
-    const trigger = Array.from(list.current?.querySelectorAll('button') ?? []).find(
-      (button) => button.dataset.source === request.id,
-    );
-    if (source && trigger) choose(source, trigger);
-    else setSelection(null);
-    request.consume();
-  }, [request]);
-  useLayoutEffect(() => {
-    if (selected && !selected.attachment) back.current?.focus();
-  }, [selected?.id]);
-  const close = () => {
-    setSelection(null);
-    requestAnimationFrame(() =>
-      Array.from(list.current?.querySelectorAll('button') ?? [])
-        .find((button) => button.dataset.source === selection?.id)
-        ?.focus({ preventScroll: true }),
-    );
   };
   if (selected && !selected.attachment)
     return (

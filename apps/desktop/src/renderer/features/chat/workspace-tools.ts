@@ -44,7 +44,13 @@ export const taskTools = [
   { id: 'run', icon: toolIcons.run, title: '运行记录', keywords: '日志 历史 执行' },
   { id: 'subagents', icon: toolIcons.subagents, title: '子智能体', keywords: '子代理 委派' },
   { id: 'sources', icon: toolIcons.sources, title: '来源', keywords: '引用 附件 资料' },
-  { id: 'changes', icon: toolIcons.changes, title: '查看本次变更', keywords: '差异 对比 撤销' },
+  {
+    id: 'changes',
+    icon: toolIcons.changes,
+    title: '查看本次变更',
+    shortcut: 'Ctrl+Shift+G',
+    keywords: '差异 对比 撤销',
+  },
 ] as const satisfies readonly Tool<string>[];
 
 const advancedTools = [
@@ -72,17 +78,56 @@ const researchTools = {
   ],
 };
 
+const codingTools = {
+  mainTools,
+  taskTools: [
+    ...taskTools.filter(({ id }) => id === 'changes'),
+    ...taskTools.filter(({ id }) => id !== 'changes'),
+  ],
+};
+
 export function preferredTools(mode: Mode) {
-  return mode === 'research' ? researchTools : { mainTools, taskTools };
+  if (mode === 'research') return researchTools;
+  if (mode === 'coding') return codingTools;
+  return { mainTools, taskTools };
 }
 
-const sections: { name: string; tools: readonly Tool<ToolId>[] }[] = [
-  { name: '工作区', tools: mainTools },
-  { name: '当前任务', tools: taskTools },
-  { name: '管理与协作', tools: advancedTools },
-];
+const byId = new Map<ToolId, Tool<ToolId>>(
+  [...mainTools, ...taskTools, ...advancedTools].map((tool) => [tool.id, tool]),
+);
+const common = ['explorer', 'terminal', 'sidechat', 'context', 'new'] as const;
+const quick = {
+  coding: ['explorer', 'terminal', 'changes', 'sidechat', 'context', 'new'],
+  research: ['documents', 'latex', 'sources', 'evidence', ...common],
+  general: ['sidechat', 'documents', 'explorer', 'terminal', 'context', 'new'],
+} as const satisfies Record<string, readonly ToolId[]>;
 
-export function findWorkspaceTools(query: string) {
+export function quickWorkspaceTools(mode: Mode) {
+  const ids = mode === 'coding' || mode === 'research' ? quick[mode] : quick.general;
+  return ids.map((id) => {
+    if (id === 'new')
+      return {
+        id: 'launcher' as const,
+        icon: toolIcons.launcher,
+        title: '新标签页',
+        shortcut: 'Ctrl+Shift+B',
+      };
+    const { title, icon, shortcut } = byId.get(id)!;
+    return { id, title, icon, shortcut };
+  });
+}
+
+export function findWorkspaceTools(query: string, mode: Mode = 'general') {
+  const preferred = preferredTools(mode);
+  const sections: { name: string; tools: readonly Tool<ToolId>[] }[] = [
+    { name: '工作区', tools: preferred.mainTools },
+    { name: '当前任务', tools: preferred.taskTools },
+    {
+      name: '管理与协作',
+      tools:
+        mode === 'research' ? advancedTools.filter(({ id }) => id !== 'evidence') : advancedTools,
+    },
+  ];
   const words = query.trim().toLowerCase().split(/\s+/);
   return sections
     .map(({ name, tools }) => ({

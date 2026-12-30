@@ -85,12 +85,36 @@ type Session = {
   element: HTMLElement;
   startX: number;
   startWidth: number;
+  zoom: number;
   originalPreference: number | null;
   candidate: number;
   changed: boolean;
   escape: (event: KeyboardEvent) => void;
 };
 let activeSession: object | null = null;
+
+/** Pointer coordinates are viewport pixels. Panel limits and saved widths are layout pixels. */
+export function draggedPanelWidth(
+  startWidth: number,
+  viewportDelta: number,
+  zoom: number,
+  edge: Options['edge'],
+) {
+  const direction = edge === 'end' ? 1 : -1;
+  return startWidth + (direction * viewportDelta) / zoom;
+}
+
+function fixedPanelInset(panel: HTMLElement, container: HTMLElement, paddingRight: number) {
+  const style = getComputedStyle(panel);
+  const inset = parseFloat(style.right);
+  if (style.position !== 'fixed' || !Number.isFinite(inset)) return 0;
+  const right =
+    container.getBoundingClientRect().left +
+    (container.clientLeft + container.clientWidth - paddingRight) * (container.currentCSSZoom || 1);
+  const gap =
+    (container.ownerDocument.documentElement.clientWidth - right) / (panel.currentCSSZoom || 1);
+  return Math.max(0, inset - gap);
+}
 
 function readPreferredWidth({ storageKey, min, max }: Options) {
   try {
@@ -164,26 +188,10 @@ export function usePanelResize(options: Options) {
     if (!panel || !container) return;
     const measure = () => {
       const style = getComputedStyle(container);
-      const panelStyle = getComputedStyle(panel);
-      const contentRight =
-        container.getBoundingClientRect().left +
-        container.clientLeft +
-        container.clientWidth -
-        parseFloat(style.paddingRight || '0');
-      const rightInset = parseFloat(panelStyle.right);
-      setFixedInset(
-        panelStyle.position === 'fixed' && Number.isFinite(rightInset)
-          ? Math.max(0, rightInset - (document.documentElement.clientWidth - contentRight))
-          : 0,
-      );
-      setParentWidth(
-        Math.max(
-          0,
-          container.clientWidth -
-            parseFloat(style.paddingLeft || '0') -
-            parseFloat(style.paddingRight || '0'),
-        ),
-      );
+      const left = parseFloat(style.paddingLeft || '0');
+      const right = parseFloat(style.paddingRight || '0');
+      setFixedInset(fixedPanelInset(panel, container, right));
+      setParentWidth(Math.max(0, container.clientWidth - left - right));
       setVisible(panel.getClientRects().length > 0);
     };
     const observer = new ResizeObserver(measure);
@@ -201,9 +209,9 @@ export function usePanelResize(options: Options) {
   const onPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
     if (event.button !== 0 || !current.current.enabled || activeSession !== null) return;
     event.preventDefault();
-    event.currentTarget.focus();
+    event.currentTarget.focus({ preventScroll: true });
     const escape = (key: KeyboardEvent) => {
-      if (key.key !== 'Escape') return;
+      if (key.key !== 'Escape' || key.isComposing || key.keyCode === 229 || key.repeat) return;
       key.preventDefault();
       key.stopPropagation();
       finish(false);
@@ -213,6 +221,7 @@ export function usePanelResize(options: Options) {
       element: event.currentTarget,
       startX: event.clientX,
       startWidth: current.current.width,
+      zoom: event.currentTarget.currentCSSZoom || 1,
       originalPreference: preference.current,
       candidate: current.current.width,
       changed: false,
@@ -233,8 +242,12 @@ export function usePanelResize(options: Options) {
   const onPointerMove = (event: ReactPointerEvent<HTMLElement>) => {
     const value = session.current;
     if (!value || event.pointerId !== value.pointerId) return;
-    const direction = config.current.edge === 'end' ? 1 : -1;
-    const raw = value.startWidth + (event.clientX - value.startX) * direction;
+    const raw = draggedPanelWidth(
+      value.startWidth,
+      event.clientX - value.startX,
+      value.zoom,
+      config.current.edge,
+    );
     const { collapseAt, onCollapse } = config.current;
     if (collapseAt !== undefined && onCollapse && raw <= collapseAt) {
       finish(false);
@@ -250,6 +263,12 @@ export function usePanelResize(options: Options) {
     if (
       !current.current.enabled ||
       session.current ||
+      event.defaultPrevented ||
+      event.metaKey ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
       !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)
     )
       return;

@@ -66,6 +66,7 @@ export interface UserResultContext {
   recovery?: import('./tool-recovery.js').ToolRecovery;
   fileCheck?: import('./file-delivery.js').FileCheck;
   verification?: import('./coding-verification.js').CodingExecutionEvidence;
+  continuedAnswer?: true;
   visibleGoal?: WorkProposal['goalProgress'];
   refusedBatch?: string | undefined;
   staleReport: boolean;

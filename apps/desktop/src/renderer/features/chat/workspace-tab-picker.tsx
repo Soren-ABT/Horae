@@ -1,9 +1,17 @@
 import { t } from '../../i18n.js';
 import { useEffect, useId, useState } from 'react';
 import { Icon, type IconName } from '../../icons.js';
+import { visibleElement } from '../../ui/focus-surface.js';
 import { usePopupMenu } from '../../ui/popup-menu.js';
 
 type Tab = { id: string; title: string; tooltip?: string; icon?: IconName };
+
+/** Match the visible tab strip to the picker without renaming a page or exposing its draft URL. */
+export function blankTabNumber(tab: Tab, index: number, count: number) {
+  if (count <= 1 || !tab.id.startsWith('page:') || tab.title !== t('新标签页')) return;
+  if (tab.tooltip && tab.tooltip !== tab.title) return;
+  return index + 1;
+}
 
 /** Both ends of the workbench use the same list, including tabs scrolled out of view. */
 export function WorkspaceTabPicker({
@@ -30,12 +38,17 @@ export function WorkspaceTabPicker({
     if (!canPick) setOpen(false);
   }, [canPick]);
   const choose = (tabId: string) => {
+    const source = menu.trigger.current;
+    const scope = source?.closest('.dock-panel, .workspace') ?? document;
     menu.dismiss();
     onSelect(tabId);
     requestAnimationFrame(() => {
-      document
-        .querySelector<HTMLElement>('.dock-panel:not([inert]) [role="tab"][aria-selected="true"]')
-        ?.focus({ preventScroll: true });
+      const current = document.activeElement;
+      if (current !== source && current !== document.body && visibleElement(current)) return;
+      const tabs = scope.querySelectorAll<HTMLElement>(
+        '.dock-tabs [role="tab"][aria-selected="true"]',
+      );
+      [...tabs].find(visibleElement)?.focus({ preventScroll: true });
     });
   };
   return (
@@ -51,10 +64,7 @@ export function WorkspaceTabPicker({
         aria-controls={showing ? id : undefined}
         onClick={() => (canPick ? setOpen(!open) : onToggle?.())}
         onKeyDown={(event) => {
-          if (canPick && event.key === 'ArrowDown') {
-            event.preventDefault();
-            setOpen(true);
-          }
+          if (canPick) menu.onTriggerKeyDown(event, () => setOpen(true));
         }}
       >
         <Icon name={onToggle ? 'panel-right' : 'chevron-down'} size={onToggle ? 18 : 15} />
@@ -66,33 +76,33 @@ export function WorkspaceTabPicker({
           aria-label={t('已打开的标签页')}
           data-task-overview-open
           className="task-overview-popover workspace-tab-picker"
-          onKeyDown={(event) => {
-            if (event.key === 'Tab') menu.dismiss();
-            else menu.onMenuKeyDown(event);
-          }}
+          onKeyDown={menu.onMenuKeyDown}
         >
-          <h2>{t('已打开的标签页')}</h2>
-          {tabs.map((item, index) => (
-            <button
-              key={item.id}
-              type="button"
-              role="menuitemradio"
-              tabIndex={-1}
-              aria-checked={item.id === activeId}
-              className="task-overview-row"
-              title={item.tooltip ?? item.title}
-              onClick={() => choose(item.id)}
-            >
-              <Icon name={item.icon ?? 'file'} size={16} />
-              <span>{item.title}</span>
-              {item.id.startsWith('page:') && item.title === t('新标签页') && (
-                <small>{index + 1}</small>
-              )}
-              <span className="workspace-tab-check" aria-hidden="true">
-                {item.id === activeId ? '✓' : ''}
-              </span>
-            </button>
-          ))}
+          <h2>
+            {t('已打开的标签页')}
+            <span aria-hidden="true">{tabs.length}</span>
+          </h2>
+          <div className="workspace-tab-list" role="presentation">
+            {tabs.map((item, index) => (
+              <button
+                key={item.id}
+                type="button"
+                role="menuitemradio"
+                tabIndex={-1}
+                aria-checked={item.id === activeId}
+                className="task-overview-row"
+                title={item.tooltip ?? item.title}
+                onClick={() => choose(item.id)}
+              >
+                <Icon name={item.icon ?? 'file'} size={16} />
+                <span>{item.title}</span>
+                {blankTabNumber(item, index, tabs.length) && <small>{index + 1}</small>}
+                <span className="workspace-tab-check" aria-hidden="true">
+                  {item.id === activeId ? '✓' : ''}
+                </span>
+              </button>
+            ))}
+          </div>
         </div>
       )}
     </div>

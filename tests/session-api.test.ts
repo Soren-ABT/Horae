@@ -3225,8 +3225,12 @@ test('calls a managed stdio MCP tool under a revision-bound session grant', asyn
   };
   try {
     const api = main.client;
-    expect((await api.mcpServers()).map(server=>[server.config.id,server.status]).sort()).toEqual([
-      ['arxiv','READY'], ['github','AUTH_REQUIRED'], ['openalex','AUTH_REQUIRED'],
+    expect(
+      (await api.mcpServers()).map((server) => [server.config.id, server.status]).sort(),
+    ).toEqual([
+      ['arxiv', 'READY'],
+      ['github', 'AUTH_REQUIRED'],
+      ['openalex', 'AUTH_REQUIRED'],
     ]);
     const saved = await api.saveMcpServer({ expectedRevision: null, config });
     expect(saved).toMatchObject({ revision: 1, status: 'UNVERIFIED', catalog: null });

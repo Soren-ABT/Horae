@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   failedTextTool,
@@ -308,6 +309,207 @@ function nativeFixture() {
 }
 
 describe('a sealed, undispatched native edit', () => {
+  it('crosses one adjacent public cutoff only when both original attempts are still valid', () => {
+    function pair() {
+      const f = nativeFixture();
+      const { prior, ctx, op, model } = f;
+      prior.runId = ctx.run.id;
+      ctx.facts.streamArtifactHash = 'second';
+      const before = { ...op, id: prior.operationId };
+      const data = new Map<string, Buffer>();
+      const binding = { connectionId: 'fixture', connectionRevision: 1 };
+      const priceProfileHash = 'a'.repeat(64);
+      const seal = (turn: { id: string; operationId: string }) => {
+        const request = structuredClone({ ...model.request, maxOutputTokens: 256 });
+        const base = {
+          taskId: ctx.task.id,
+          turnId: turn.id,
+          inputVersion: ctx.task.inputVersion,
+          contractVersion: ctx.task.contractVersion,
+          request,
+          priceProfileHash,
+        };
+        const body = Buffer.from(
+          JSON.stringify({
+            ...base,
+            version: 1,
+            kind: 'model-text-request',
+            logicalTurnId: turn.id,
+            ...binding,
+          }),
+        );
+        const requestArtifactHash = createHash('sha256').update(body).digest('hex');
+        data.set(requestArtifactHash, body);
+        const ids = { requestArtifactHash, turnKey: turn.id };
+        Object.assign(turn, ids);
+        return { ...base, ...ids, binding, operationId: turn.operationId, maxOutputTokens: 256 };
+      };
+      const execution = seal(prior);
+      const issued = seal(ctx.turn);
+      Object.assign(prior, { responseArtifactHash: 'public' });
+      ctx.artifacts = {
+        read(key) {
+          return data.get(key)!;
+        },
+      };
+      ctx.facts.billing.profileHash = priceProfileHash;
+      const result = {
+        ...ctx.facts,
+        billing: { ...ctx.facts.billing },
+        taskId: ctx.task.id,
+        operationId: before.id,
+        streamArtifactHash: 'first',
+        answerInterrupted: true as const,
+        responseArtifactHash: 'public',
+        partialResponseArtifactHash: 'public',
+      };
+      delete result.nativeWriteTruncated;
+      const store = {
+        getRecord: (kind: string, key: string) => {
+          if (key === ctx.turn.operationId) return issued;
+          if (key !== prior.operationId) return;
+          if (kind === 'operation') return before;
+          if (kind === 'model-execution') return execution;
+          if (kind === 'model-result') return result;
+        },
+      } as Inputs[0];
+      return {
+        ...f,
+        before,
+        result,
+        execution,
+        issued,
+        retry: () => planToolRecovery(store, f.host, ctx),
+      };
+    }
+    expect(pair().retry()).toBe('write');
+    const changes: Array<(p: ReturnType<typeof pair>) => void> = [
+      (p) => {
+        delete p.ctx.artifacts;
+      },
+      (p) => {
+        p.issued.request.prompt += 'changed';
+      },
+      (p) => {
+        p.issued.contractVersion++;
+      },
+      (p) => {
+        p.execution.inputVersion++;
+      },
+      (p) => {
+        p.execution.turnKey = 'other';
+      },
+      (p) => {
+        p.execution.requestArtifactHash = 'b'.repeat(64);
+      },
+      (p) => {
+        p.execution.request.prompt += 'changed';
+      },
+      (p) => {
+        Object.assign(p.execution, { consumer: { taskId: 'task', runId: 'other' } });
+      },
+      (p) => {
+        Object.assign(p.prior, { responseArtifactHash: 'other' });
+      },
+      (p) => {
+        p.result.billing.profileHash = 'c'.repeat(64);
+      },
+      (p) => {
+        p.ctx.facts.billing.profileHash = 'c'.repeat(64);
+      },
+      (p) => {
+        p.ctx.facts.streamArtifactHash = p.result.streamArtifactHash;
+      },
+      (p) => {
+        p.ctx.facts.nativeToolAbsent = true;
+      },
+      (p) => {
+        p.ctx.facts.nativeToolDiscarded = true;
+      },
+      (p) => {
+        p.ctx.facts.emptyReply = true;
+        p.ctx.run.maxSteps--;
+      },
+      (p) => {
+        p.before.ownerEpoch++;
+      },
+      (p) => {
+        p.before.authorizationVersion++;
+      },
+      (p) => {
+        p.before.status = 'SUCCEEDED';
+      },
+      (p) => {
+        p.ctx.turn.ordinal++;
+      },
+      (p) => {
+        p.prior.inputVersion++;
+      },
+      (p) => {
+        p.prior.contractVersion++;
+      },
+      (p) => {
+        p.result.taskId = 'foreign';
+      },
+      (p) => {
+        p.result.operationId = 'foreign';
+      },
+      (p) => {
+        p.result.partialResponseArtifactHash = 'different';
+      },
+      (p) => {
+        p.result.nativeCompletionHash = 'effect';
+      },
+      (p) => {
+        p.result.nativeWriteTruncated = true;
+      },
+      (p) => {
+        p.result.toolProtocolError = true;
+      },
+      (p) => {
+        p.result.contextWindowExceeded = true;
+      },
+      (p) => {
+        p.result.requestRejected = true;
+      },
+      (p) => {
+        p.result.billing = { status: 'UNKNOWN' } as ModelResultFacts['billing'];
+      },
+      (p) => {
+        p.result.streamArtifactHash = '';
+      },
+      (p) => {
+        p.execution.turnId = 'foreign';
+      },
+      (p) => {
+        p.ctx.facts.streamArtifactHash = '';
+      },
+      (p) => {
+        p.ctx.facts.answerInterrupted = true;
+      },
+      (p) => {
+        p.ctx.facts.nativeCompletionHash = 'already done';
+      },
+      (p) => {
+        p.ctx.run.maxSteps--;
+      },
+      (p) => {
+        p.ctx.task.allowedCapabilities = [];
+      },
+      (p) => {
+        p.workspace.state = 'REVOKED';
+      },
+      (p) => {
+        p.ctx.task.spent = p.ctx.task.budgetLimit;
+      },
+    ];
+    for (const change of changes) {
+      const p = pair();
+      change(p);
+      expect(p.retry(), String(change)).toBeUndefined();
+    }
+  });
+
   it('never revives a stale grant or a pending or superseded sibling turn', () => {
     for (const change of [
       (f: ReturnType<typeof fixture>) => {

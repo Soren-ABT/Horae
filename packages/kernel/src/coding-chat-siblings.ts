@@ -13,23 +13,31 @@ import { nativeToolSchemas } from './tool-registry.js';
 import { record, type Row } from './coding-chat-packets.js';
 import type { issuedCodingChat, receiptTools } from './coding-chat-receipts.js';
 
-export const siblingModes = {3:'atomic-disjoint-v1',4:'atomic-disjoint-v2'} as const;
-export type SiblingVersion=keyof typeof siblingModes;
-export function siblingVersion(mode:NativeCompletion['toolBatchMode']):SiblingVersion|undefined {
-  if(mode===siblingModes[3])return 3;
-  if(mode===siblingModes[4])return 4;
+export const siblingModes = { 3: 'atomic-disjoint-v1', 4: 'atomic-disjoint-v2' } as const;
+export type SiblingVersion = keyof typeof siblingModes;
+export function siblingVersion(
+  mode: NativeCompletion['toolBatchMode'],
+): SiblingVersion | undefined {
+  if (mode === siblingModes[3]) return 3;
+  if (mode === siblingModes[4]) return 4;
 }
 
 // Choose only for a fresh response. History always uses the recorded version.
-export function proposedSiblingVersion(calls:NativeCompletion['calls']):SiblingVersion {
-  return calls.some(c=>record(c.arguments) && Array.isArray(c.arguments.edits) &&
-    c.arguments.edits.some(e=>record(e)&&e.op==='patch'))?4:3;
+export function proposedSiblingVersion(calls: NativeCompletion['calls']): SiblingVersion {
+  return calls.some(
+    (c) =>
+      record(c.arguments) &&
+      Array.isArray(c.arguments.edits) &&
+      c.arguments.edits.some((e) => record(e) && e.op === 'patch'),
+  )
+    ? 4
+    : 3;
 }
 
 // Keep V3 limited to writes and replacements. V4 requires an explicit
 // multi-hunk or single-hunk patch. Both preserve every original edit in
 // order. Ordinary patch validation still runs on the original bytes.
-export function disjointEdits(calls: NativeCompletion['calls'], version:SiblingVersion=3) {
+export function disjointEdits(calls: NativeCompletion['calls'], version: SiblingVersion = 3) {
   if (calls.length < 2 || calls.length > 8) return;
   const edits: WorkspaceEdit[] = [];
   let expectedRevisionHash: string | undefined;
@@ -56,14 +64,15 @@ export function disjointEdits(calls: NativeCompletion['calls'], version:SiblingV
     expectedRevisionHash ??= args.expectedRevisionHash;
     if (
       args.expectedRevisionHash !== expectedRevisionHash ||
-      args.edits.some((e) => e.op !== 'write' && e.op !== 'replace' &&
-        !(version===4 && e.op==='patch')) ||
+      args.edits.some(
+        (e) => e.op !== 'write' && e.op !== 'replace' && !(version === 4 && e.op === 'patch'),
+      ) ||
       edits.length + args.edits.length > WORKSPACE_LIMITS.edits
     )
       return;
     edits.push(...args.edits);
   }
-  if (version===4 && !edits.some(e=>e.op==='patch')) return;
+  if (version === 4 && !edits.some((e) => e.op === 'patch')) return;
   // The ordinary validator enforces path uniqueness including case aliases.
   const combined = WorkspaceToolCallSchema.safeParse({
     name: 'workspace.edit',
@@ -100,7 +109,7 @@ export function canGroupSiblings(
   request: ProviderRequest,
   issued: NonNullable<ReturnType<typeof issuedCodingChat>>,
   project: typeof receiptTools,
-  version:SiblingVersion=3,
+  version: SiblingVersion = 3,
 ) {
   if (
     'callPlan' in completion ||
@@ -121,7 +130,7 @@ export function canGroupSiblings(
     !Array.isArray(p.availableToolCallSchema.oneOf)
   )
     return false;
-  const combined = disjointEdits(calls,version);
+  const combined = disjointEdits(calls, version);
   if (!combined || !observedTargets(combined.arguments, atHead, ws.revisionHash)) return false;
   const registry = nativeToolSchemas(['workspace.edit', 'workspace.read']);
   const expected = registry.find((t) => t.name === 'workspace.edit')!.parameters;
@@ -137,7 +146,8 @@ export function canGroupSiblings(
   )
     return false;
   const onWire = tools.filter((t) => t?.name === 'workspace_edit');
-  if (onWire.length !== 1 || !isDeepStrictEqual(expandedChatEdit(onWire[0].parameters), wire)) return false;
+  if (onWire.length !== 1 || !isDeepStrictEqual(expandedChatEdit(onWire[0].parameters), wire))
+    return false;
   const items = completion.items.filter((x): x is Row => record(x) && x.type === 'function_call');
   if (items.length !== calls.length || items.length !== completion.calls.length) return false;
   for (const [i, item] of items.entries()) {

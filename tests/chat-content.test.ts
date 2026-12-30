@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { ChatContent } from '../apps/desktop/src/renderer/features/chat/chat-ui.js';
+import { ChatContent } from '../apps/desktop/src/renderer/features/chat/chat-content.js';
 
 const render = (text: string) => renderToStaticMarkup(createElement(ChatContent, { text }));
 describe('untrusted conversation content reading', () => {

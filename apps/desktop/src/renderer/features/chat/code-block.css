@@ -40,7 +40,6 @@
 }
 
 .code-block-language {
-  margin-inline-end: auto;
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
@@ -48,6 +47,30 @@
   color: var(--text-secondary);
   font-size: var(--chat-detail-size);
   font-weight: 500;
+}
+
+/* Only use spare space. A receipt must never move the controls or replace
+   the language name. The copy button also describes the result aloud. */
+.code-block-receipt {
+  container: code-receipt / inline-size;
+  flex: 1;
+  min-width: 0;
+  font-size: var(--chat-detail-size);
+  color: var(--text-secondary);
+  text-align: start;
+  user-select: none;
+}
+.code-block-receipt > span {
+  display: none;
+}
+@container code-receipt (min-width: 11em) {
+  .code-block-receipt > span {
+    display: block;
+    padding-inline: var(--space-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 }
 
 .code-block-copy,
@@ -61,7 +84,7 @@
   color: var(--text-secondary);
 }
 
-.code-block-head button:hover:not(:disabled) {
+.code-block-head button:hover:not(:disabled, [aria-pressed='true']) {
   background: var(--surface);
   color: var(--text);
 }
@@ -114,4 +137,17 @@
   min-width: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+@media (forced-colors: active) {
+  .code-block > pre:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .code-block-head .code-block-wrap[aria-pressed='true'] {
+    forced-color-adjust: none;
+    color: HighlightText;
+    background: Highlight;
+    outline-color: HighlightText;
+    outline-offset: -3px;
+  }
 }

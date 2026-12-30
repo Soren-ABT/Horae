@@ -1,7 +1,7 @@
+import { listenHttpFixture } from './helpers/loopback-http.js';
 import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { expect, test, vi } from 'vitest';
@@ -137,8 +137,7 @@ test('uses authenticated Streamable HTTP and checks the current catalog before a
       })
       .end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: results[message.method] }));
   });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
+  await listenHttpFixture(server);
   const config = {
     version: 1,
     id: 'remote-fixture',

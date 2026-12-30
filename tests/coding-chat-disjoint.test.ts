@@ -98,8 +98,8 @@ it('commits disjoint edits once, rolls back a bad second anchor and reuses a sti
       sameTransactionAs: 'projectToolObservations[' + (step - 1) + ']',
     });
     if (step === 5) expect(main.code).toBe('WORKSPACE_REPLACE_NOT_UNIQUE');
-    if (step === 6) expect(main).toMatchObject({updated:[path,twin],nextRevisionHash:'@5'});
-    if (step === 9) expect(main).toMatchObject({updated:[twin],nextRevisionHash:'@8'});
+    if (step === 6) expect(main).toMatchObject({ updated: [path, twin], nextRevisionHash: '@5' });
+    if (step === 9) expect(main).toMatchObject({ updated: [twin], nextRevisionHash: '@8' });
     if (step === 12) expect(main.code).toBe('WORKSPACE_NO_CHANGE');
   }
   expect(result.toolRequests[11]!.call.arguments).toMatchObject({
@@ -110,36 +110,74 @@ it('commits disjoint edits once, rolls back a bad second anchor and reuses a sti
   });
 }, 45000);
 
-it('stops the second identical atomic conflict without publishing either member', async()=>{
-  const {wires,result,saved}=await runScripted(history=>{
-    const i=history.length;
-    const now=history.at(-1)!;
-    if(i===1)return reply(i,'workspace_list',{cursor:0,limit:100});
-    if(i===2)return reply(i,'workspace_edit',{
-        expectedRevisionHash:packet(now).workspaceAccess.revisionHash,
-        edits:[{op:'create',path:twin,content:source,expectedHash:null}],
-    });
-    if(i===3||i===4)return reply(i,'workspace_read',{
-        path:i===3?path:twin,offsetBytes:0,maxBytes:16384,
-    });
-    if(i===5||i===6)return replyBatch(i,[
-      ['workspace_edit',write('@1',hash(original),final)],
-      ['workspace_edit',{expectedRevisionHash:'@1',edits:[{
-        op:'replace',path:twin,expectedHash:'@1',oldText:'absent',newText:'2;',
-      }]}],
-    ]);
-    return reply(i);
-  },'Edit both modules and verify the saved files.',10,
-    work=>expect(readFileSync(join(work,twin),'utf8')).toBe(source));
+it('stops the second identical atomic conflict without publishing either member', async () => {
+  const { wires, result, saved } = await runScripted(
+    (history) => {
+      const i = history.length;
+      const now = history.at(-1)!;
+      if (i === 1) return reply(i, 'workspace_list', { cursor: 0, limit: 100 });
+      if (i === 2)
+        return reply(i, 'workspace_edit', {
+          expectedRevisionHash: packet(now).workspaceAccess.revisionHash,
+          edits: [{ op: 'create', path: twin, content: source, expectedHash: null }],
+        });
+      if (i === 3 || i === 4)
+        return reply(i, 'workspace_read', {
+          path: i === 3 ? path : twin,
+          offsetBytes: 0,
+          maxBytes: 16384,
+        });
+      if (i === 5 || i === 6)
+        return replyBatch(i, [
+          ['workspace_edit', write('@1', hash(original), final)],
+          [
+            'workspace_edit',
+            {
+              expectedRevisionHash: '@1',
+              edits: [
+                {
+                  op: 'replace',
+                  path: twin,
+                  expectedHash: '@1',
+                  oldText: 'absent',
+                  newText: '2;',
+                },
+              ],
+            },
+          ],
+        ]);
+      return reply(i);
+    },
+    'Edit both modules and verify the saved files.',
+    10,
+    (work) => expect(readFileSync(join(work, twin), 'utf8')).toBe(source),
+  );
   expect(saved).toBe(original);
   expect(wires).toHaveLength(6);
   expect(result.run.reason).toBe('EDIT_LOOP_STALLED');
-  expect(result.toolRequests.map(r=>r.resultStatus)).toEqual(['OK','OK','OK','OK','CONFLICT',null]);
-  expect(result.toolRequests.at(-1)).toMatchObject({state:'FAILED',reason:'EDIT_LOOP_STALLED',
-    attempt:0, resultStatus:null});
-  const outputs=wires[5]!.messages.slice(wires[4]!.messages.length).filter(m=>m.role==='tool');
-  expect(outputs.map(m=>JSON.parse(m.content))).toMatchObject([
-    {status:'CONFLICT',code:'WORKSPACE_REPLACE_NOT_UNIQUE',atomicEdit:expect.stringMatching(/^v3\./)},
-    {status:'CONFLICT',sameTransactionAs:'projectToolObservations[4]'},
+  expect(result.toolRequests.map((r) => r.resultStatus)).toEqual([
+    'OK',
+    'OK',
+    'OK',
+    'OK',
+    'CONFLICT',
+    null,
   ]);
-},45000);
+  expect(result.toolRequests.at(-1)).toMatchObject({
+    state: 'FAILED',
+    reason: 'EDIT_LOOP_STALLED',
+    attempt: 0,
+    resultStatus: null,
+  });
+  const outputs = wires[5]!.messages
+    .slice(wires[4]!.messages.length)
+    .filter((m) => m.role === 'tool');
+  expect(outputs.map((m) => JSON.parse(m.content))).toMatchObject([
+    {
+      status: 'CONFLICT',
+      code: 'WORKSPACE_REPLACE_NOT_UNIQUE',
+      atomicEdit: expect.stringMatching(/^v3\./),
+    },
+    { status: 'CONFLICT', sameTransactionAs: 'projectToolObservations[4]' },
+  ]);
+}, 45000);

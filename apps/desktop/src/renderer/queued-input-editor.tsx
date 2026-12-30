@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import type { EditUserInboxQueueInput } from '../../../../packages/contracts/src/user-task.js';
 import { Dialog } from './design/primitives.js';
 import { t } from './i18n.js';
@@ -96,7 +95,7 @@ export function QueueEditor({
     if (await commit(request.current)) close();
     else setFailed(true);
   };
-  return createPortal(
+  return (
     <Dialog
       open
       title={t('编辑待发消息')}
@@ -177,7 +176,6 @@ export function QueueEditor({
           )
         )}
       </div>
-    </Dialog>,
-    document.body,
+    </Dialog>
   );
 }

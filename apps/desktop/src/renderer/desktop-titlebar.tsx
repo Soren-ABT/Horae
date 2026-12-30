@@ -1,6 +1,8 @@
 import { t } from './i18n.js';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from './icons.js';
+import { visibleElement } from './ui/focus-surface.js';
+import { focusMenuItem, menuOwnsKey, navigateMenu, type MenuStart } from './ui/menu-navigation.js';
 import './desktop-titlebar.css';
 
 export interface WindowMenuItem {
@@ -18,6 +20,71 @@ interface TitlebarProps {
   onNewChat?: (() => void) | undefined;
   onSidebar: () => void;
   navigation: { canBack: boolean; canForward: boolean; back: () => void; forward: () => void };
+}
+
+/** Measure translated labels at the selected font size, including when the menu is folded. */
+function useMenuDensity(close: (next: null) => void) {
+  const space = useRef<HTMLDivElement>(null);
+  const [density, setDensity] = useState<'normal' | 'tight' | 'folded'>('normal');
+  useLayoutEffect(() => {
+    const slot = space.current!;
+    const labels = slot.querySelector<HTMLElement>('.desktop-menu-measure')!;
+    let folded = false;
+    const measure = () => {
+      const excess = labels.offsetWidth - slot.clientWidth;
+      // Tight spacing saves 5px per side of each label.
+      const next =
+        excess <= 0 ? 'normal' : excess <= 10 * labels.childElementCount ? 'tight' : 'folded';
+      if (folded !== (next === 'folded')) {
+        folded = next === 'folded';
+        if (slot.contains(document.activeElement))
+          slot.querySelector<HTMLElement>('[data-menu-index="0"]')?.focus({ preventScroll: true });
+        close(null);
+      }
+      setDensity(next);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(slot);
+    observer.observe(labels);
+    measure();
+    return () => observer.disconnect();
+  }, [close]);
+  return { space, density };
+}
+
+function MenuCommands({
+  sections,
+  invoke,
+}: {
+  sections: TitlebarProps['menus'];
+  invoke: (item: WindowMenuItem) => void;
+}) {
+  return sections.map(({ label, items }) => (
+    <div key={label} role="group" aria-label={label}>
+      {sections.length > 1 && (
+        <div className="desktop-menu-section" aria-hidden="true">
+          {label}
+        </div>
+      )}
+      {items.map((item) => (
+        <button
+          type="button"
+          role="menuitem"
+          tabIndex={-1}
+          key={item.id}
+          disabled={item.enabled === false}
+          className={item.divider ? 'menu-group-start' : undefined}
+          onClick={() => invoke(item)}
+        >
+          <span className="menu-check" aria-hidden="true">
+            {item.checked ? '✓' : ''}
+          </span>
+          <span>{item.label}</span>
+          <kbd>{item.shortcut}</kbd>
+        </button>
+      ))}
+    </div>
+  ));
 }
 
 function WindowNavigation({
@@ -70,12 +137,17 @@ export function DesktopTitlebar({
   onNewChat,
 }: TitlebarProps) {
   const [open, setOpen] = useState<number | null>(null);
+  const { space, density } = useMenuDensity(setOpen);
+  const folded = density === 'folded';
+  const triggers = folded ? menus.slice(0, 1) : menus;
   const root = useRef<HTMLElement>(null);
   const prior = useRef<HTMLElement | null>(null);
+  const start = useRef<MenuStart>('first');
   const id = useId();
-  const show = (index: number) => {
+  const show = (index: number, position: MenuStart = 'first') => {
     if (open === null && !root.current?.contains(document.activeElement))
       prior.current = document.activeElement as HTMLElement | null;
+    start.current = position;
     setOpen(index);
   };
   const dismiss = (focus: boolean) => {
@@ -83,31 +155,27 @@ export function DesktopTitlebar({
       root.current?.querySelector<HTMLButtonElement>(`[data-menu-index="${open}"]`)?.focus();
     setOpen(null);
   };
-  useEffect(() => {
-    if (open === null) return;
-    const frame = requestAnimationFrame(() =>
-      root.current
-        ?.querySelector<HTMLButtonElement>(
-          '[data-window-menu-open] [role="menuitem"]:not(:disabled)',
-        )
-        ?.focus(),
-    );
+  const invoke = (item: WindowMenuItem) => {
+    const origin = prior.current;
+    if (origin !== document.body && visibleElement(origin) && !origin.matches(':disabled')) {
+      dismiss(false);
+      origin.focus({ preventScroll: true });
+    } else dismiss(true);
+    item.invoke();
+  };
+  useLayoutEffect(() => {
+    if (open === null) {
+      prior.current = null;
+      return;
+    }
+    const panel = root.current?.querySelector('[data-window-menu-open]');
+    if (panel) focusMenuItem(panel, start.current);
     const outside = (event: PointerEvent) => {
-      if (!root.current?.contains(event.target as Node)) setOpen(null);
-    };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
-      event.preventDefault();
-      event.stopPropagation();
-      dismiss(true);
+      if (!root.current?.querySelector('[role="menubar"]')?.contains(event.target as Node))
+        dismiss(false);
     };
     document.addEventListener('pointerdown', outside);
-    document.addEventListener('keydown', escape, true);
-    return () => {
-      cancelAnimationFrame(frame);
-      document.removeEventListener('pointerdown', outside);
-      document.removeEventListener('keydown', escape, true);
-    };
+    return () => document.removeEventListener('pointerdown', outside);
   }, [open]);
   return (
     <header className="desktop-titlebar" ref={root} aria-label={t('窗口工具栏')}>
@@ -117,105 +185,97 @@ export function DesktopTitlebar({
         onSidebar={onSidebar}
         onNewChat={onNewChat}
       />
-      <nav
-        role="menubar"
-        aria-label={t('应用菜单栏')}
-        className="desktop-menubar"
-        onKeyDown={(event) => {
-          if (event.key === 'Tab' && open !== null) {
-            setOpen(null);
-            return;
-          }
-          if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-            event.preventDefault();
-            const focused = (event.target as HTMLElement).closest<HTMLElement>('[data-menu-index]');
-            const index = open ?? Number(focused?.dataset.menuIndex ?? 0);
-            show((index + (event.key === 'ArrowRight' ? 1 : -1) + menus.length) % menus.length);
-          }
-          if (
-            open !== null &&
-            ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) &&
-            !(event.target as HTMLElement).matches('.desktop-menu-trigger')
-          ) {
-            event.preventDefault();
-            const items = Array.from(
-              root.current?.querySelectorAll<HTMLButtonElement>(
-                '[data-window-menu-open] [role="menuitem"]:not(:disabled)',
-              ) ?? [],
-            );
-            const index = items.indexOf(document.activeElement as HTMLButtonElement);
-            const next =
-              event.key === 'Home'
-                ? 0
-                : event.key === 'End'
-                  ? items.length - 1
-                  : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
-            items[next]?.focus();
-          }
-        }}
-      >
-        {menus.map((menu, index) => (
-          <div key={menu.label} className="desktop-menu-host">
-            <button
-              type="button"
-              role="menuitem"
-              aria-label={index === 0 ? t('应用菜单') : t('{label}菜单', { label: menu.label })}
-              className="desktop-menu-trigger"
-              data-menu-index={index}
-              aria-haspopup="menu"
-              aria-expanded={open === index}
-              aria-controls={open === index ? id : undefined}
-              onPointerDown={() => {
-                if (open === null) prior.current = document.activeElement as HTMLElement | null;
-              }}
-              onPointerEnter={() => {
-                if (open !== null && open !== index) show(index);
-              }}
-              onClick={() => (open === index ? dismiss(false) : show(index))}
-              onKeyDown={(event) => {
-                if (event.key === 'ArrowDown') {
-                  event.preventDefault();
-                  show(index);
-                }
-              }}
-            >
+      <div className="desktop-menu-space" ref={space} data-density={density}>
+        <div className="desktop-menu-measure" aria-hidden="true">
+          {menus.map((menu) => (
+            <span key={menu.label} className="desktop-menu-trigger">
               {menu.label}
-            </button>
-            {open === index && (
-              <div
-                className="desktop-menu-popup"
-                role="menu"
-                id={id}
-                aria-label={menu.label}
-                data-window-menu-open
+            </span>
+          ))}
+        </div>
+        <nav
+          role="menubar"
+          aria-label={t('应用菜单栏')}
+          className="desktop-menubar"
+          onBlur={(event) => {
+            if (
+              open !== null &&
+              event.relatedTarget &&
+              !event.currentTarget.contains(event.relatedTarget)
+            )
+              dismiss(false);
+          }}
+          onKeyDown={(event) => {
+            if (!menuOwnsKey(event)) return;
+            if (event.key === 'Escape' && open !== null) {
+              event.preventDefault();
+              event.stopPropagation();
+              if (!event.repeat) dismiss(true);
+              return;
+            }
+            if (event.key === 'Tab' && open !== null) {
+              dismiss(true);
+              return;
+            }
+            if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+              if (folded) return;
+              event.preventDefault();
+              const focused = (event.target as HTMLElement).closest<HTMLElement>(
+                '[data-menu-index]',
+              );
+              const index = open ?? Number(focused?.dataset.menuIndex ?? 0);
+              show((index + (event.key === 'ArrowRight' ? 1 : -1) + menus.length) % menus.length);
+            } else if (open !== null && (event.target as HTMLElement).closest('[role="menu"]')) {
+              navigateMenu(event);
+            }
+          }}
+        >
+          {triggers.map((menu, index) => (
+            <div key={menu.label} className="desktop-menu-host">
+              <button
+                type="button"
+                role="menuitem"
+                aria-label={index === 0 ? t('应用菜单') : t('{label}菜单', { label: menu.label })}
+                className="desktop-menu-trigger"
+                title={folded ? t('应用菜单') : undefined}
+                data-menu-index={index}
+                aria-haspopup="menu"
+                aria-expanded={open === index}
+                aria-controls={open === index ? id : undefined}
+                onPointerDown={() => {
+                  if (open === null) prior.current = document.activeElement as HTMLElement | null;
+                }}
+                onPointerEnter={() => {
+                  if (open !== null && open !== index) show(index);
+                }}
+                onClick={() => (open === index ? dismiss(false) : show(index))}
+                onKeyDown={(event) => {
+                  if (
+                    menuOwnsKey(event) &&
+                    (event.key === 'ArrowDown' || event.key === 'ArrowUp')
+                  ) {
+                    event.preventDefault();
+                    show(index, event.key === 'ArrowUp' ? 'last' : 'first');
+                  }
+                }}
               >
-                {menu.items.map((item) => (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    key={item.id}
-                    disabled={item.enabled === false}
-                    className={item.divider ? 'menu-group-start' : undefined}
-                    onClick={() => {
-                      setOpen(null);
-                      if (prior.current?.isConnected && !prior.current.closest('[inert]'))
-                        prior.current.focus();
-                      item.invoke();
-                    }}
-                  >
-                    <span className="menu-check" aria-hidden="true">
-                      {item.checked ? '✓' : ''}
-                    </span>
-                    <span>{item.label}</span>
-                    <kbd>{item.shortcut}</kbd>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        ))}
-      </nav>
-      <div className="desktop-drag-region" aria-hidden="true" />
+                {folded ? <Icon name="more" size={19} /> : menu.label}
+              </button>
+              {open === index && (
+                <div
+                  className="desktop-menu-popup"
+                  role="menu"
+                  id={id}
+                  aria-label={folded ? t('应用菜单') : menu.label}
+                  data-window-menu-open
+                >
+                  <MenuCommands sections={folded ? menus : [menu]} invoke={invoke} />
+                </div>
+              )}
+            </div>
+          ))}
+        </nav>
+      </div>
     </header>
   );
 }

@@ -3,11 +3,15 @@ import { useCallback, useRef, useState, type Ref } from 'react';
 import { WorkspaceConnectionNotice } from './workspace-connection-notice.js';
 import { ResourceReasoningEditor } from './resource-reasoning-editor.js';
 import { configuredDiscussionLimit } from '../../../../packages/contracts/src/reasoning-dialogue.js';
-import { attachmentActions, AttachmentComposer } from './attachments-ui.js';
+import { AttachmentComposer } from './attachments-ui.js';
 import { AttachmentDropHint, useAttachmentDrop } from './attachment-drop.js';
 import { QueuedInput, queueNeedsReceipt } from './queued-input.js';
-import { ChatDictationButton, ChatInput } from './features/chat/chat-ui.js';
-import { ComposerControls } from './features/chat/composer-controls.js';
+import { ChatDictationButton } from './features/chat/chat-ui.js';
+import { CommandInput } from './features/chat/command-input.js';
+import { jumpToLatest } from './features/chat/transcript-return.js';
+import { ComposerControls, type ComposerEntry } from './features/chat/composer-controls.js';
+import { workspaceAdditions, workspaceSlashActions } from './workspace-additions.js';
+import { showTaskHandoff } from './task-mode.js';
 import { SessionGoalComposer, useGoalMenu } from './features/chat/session-goal.js';
 import { ComposerDelivery, DeliveryIcon } from './features/chat/composer-delivery.js';
 import { chatModelLabel } from './resource-composer.js';
@@ -308,8 +312,7 @@ function workspaceModelOptions(props: ComposerFooterProps) {
   };
 }
 
-export function ComposerFooter(props: ComposerFooterProps) {
-  const goalMenu = useGoalMenu();
+export function ComposerFooter(props: ComposerFooterProps & { additions: ComposerEntry[] }) {
   return (
     <div className="composer-bottom">
       <ComposerControls
@@ -328,57 +331,8 @@ export function ComposerFooter(props: ComposerFooterProps) {
               onPermissionPreset: createWorkspacePermissionActions(props).selectPreset,
             }
           : {})}
-        onConfigureModel={() => {
-          props.openPanel('models');
-          props.setHandoffOpen(true);
-        }}
-        additions={[
-          ...(!props.cancelled ? attachmentActions(props.attachments) : []),
-          ...goalMenu,
-          {
-            label: t('目标与硬约束'),
-            description: t('随每轮重新构建的任务要求'),
-            icon: 'target',
-            action: props.openResources,
-          },
-          {
-            label: t('计划'),
-            description: t('查看当前计划和待办'),
-            icon: 'plan',
-            action: () => props.showWorkspaceTab('plan'),
-          },
-          {
-            label: t('深入推理'),
-            description: t('选择独立求解或双助手讨论'),
-            icon: 'reasoning',
-            dividerAfter: true,
-            disabled:
-              props.cancelled || !!props.reasoning.pending || props.isPending('reasoning-start'),
-            action: () => {
-              props.reasoning.setSelection({ ...props.reasoning.selection, enabled: true });
-              if (
-                !props.taskResources?.pools.some(
-                  (p) => p.role === 'REASONING' && p.members.length,
-                ) ||
-                props.reasoningPolicy.data?.policy.mode === 'OFF'
-              )
-                props.openPanel('reasoning');
-              else document.getElementById('followup-message')?.focus();
-            },
-          },
-          {
-            label: t('文件与工作副本'),
-            description: t('查看获准项目、修改和工具'),
-            icon: 'project-files',
-            action: () => props.openPanel('files'),
-          },
-          {
-            label: t('资料与上下文'),
-            description: t('知识库、来源与任务约束'),
-            icon: 'context',
-            action: props.openResources,
-          },
-        ]}
+        onConfigureModel={() => showTaskHandoff(props)}
+        additions={props.additions}
         approvals={[
           {
             label: t('当前权限范围'),
@@ -448,7 +402,9 @@ function followupHint(props: ComposerFormProps) {
   if (props.pendingSubmission) return t('继续起草下一条消息');
   if (props.delivery === 'interrupt') return t('发送后中断当前执行，按补充内容继续');
   if (props.delivery === 'save') return t('补充任务记录，仅保存消息');
-  return props.requiresQueue ? t('补充下一条消息，发送后排队') : t('继续对话');
+  return props.requiresQueue
+    ? t('补充下一条消息，发送后排队')
+    : t('继续对话。用 / 查看操作，@ 引用资料');
 }
 function draftChanged(props: ComposerFormProps) {
   return needsExplicitRetry(
@@ -458,6 +414,7 @@ function draftChanged(props: ComposerFormProps) {
   );
 }
 export function ComposerForm(props: ComposerFormProps) {
+  const additions = workspaceAdditions(props, useGoalMenu());
   return (
     <form
       className="chat-composer"
@@ -513,13 +470,18 @@ export function ComposerForm(props: ComposerFormProps) {
           {t('附件保留在普通消息草稿中；请先改为普通消息发送，再在任务内发起推理。')}
         </p>
       )}
-      <ChatInput
+      <CommandInput
         id="followup-message"
+        mode={props.task.view.task.mode}
+        task={props.task.view.task}
+        attachments={props.attachments}
+        entries={() => workspaceSlashActions(props, additions)}
+        openSettings={props.openSettings}
         aria-keyshortcuts="F4"
         value={props.message}
         maxLength={32768}
         disabled={props.cancelled}
-        onChange={(event) => props.updateMessage(event.target.value)}
+        onValue={props.updateMessage}
         placeholder={followupHint(props)}
         onKeyDown={(event) => {
           if (shouldSubmitOnEnter(event)) {
@@ -532,7 +494,7 @@ export function ComposerForm(props: ComposerFormProps) {
           }
         }}
       />
-      <ComposerFooter {...props} />
+      <ComposerFooter {...props} additions={additions} />
     </form>
   );
 }
@@ -771,14 +733,7 @@ export function WorkspaceConversation(props: WorkspaceConversationProps) {
           <button
             type="button"
             className="scroll-to-bottom"
-            onClick={() => {
-              const viewport = props.scroll.current;
-              if (!viewport) return;
-              props.followLatest.current = true;
-              viewport.scrollTop = viewport.scrollHeight;
-              props.setAtBottom(true);
-              viewport.focus({ preventScroll: true });
-            }}
+            onClick={() => jumpToLatest(props.scroll.current)}
           >
             <Icon name="arrow-down" size={15} />
             {t('回到最新')}

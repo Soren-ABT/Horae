@@ -16,9 +16,9 @@ export const USER_RECORD_FIELDS: Readonly<Record<string, string>> = {
     'attemptHash attemptOperationIds id taskId scopeId parentCandidateId turnId operationId artifactHash version inputVersion contractVersion authorizationVersion conditionSetHash conditionIds workspaceRevisionHash dossierRef readSet createdSequence',
   'compaction-breaker': 'updatedAt suspendedAt lastFailure sessionId consecutive suspended',
   connection:
-    'credentialRef deleted id label provider model revision verification baseUrl parameters contextTokens',
+    'credentialRef deleted id label provider model revision verification baseUrl backend parameters contextTokens',
   'connection-history':
-    'id label provider model revision credentialRef verification deleted baseUrl parameters contextTokens',
+    'id label provider model revision credentialRef verification deleted baseUrl backend parameters contextTokens',
   'context-compaction':
     'id sessionId taskId consumerKey trigger state surfaceOp baseRevision from to shadowedSeqs shadowedTurnIds startedAt finishedAt provider summaryHash artifactHash applied recovered failure',
   'context-consumer':
@@ -87,7 +87,7 @@ export const USER_RECORD_FIELDS: Readonly<Record<string, string>> = {
   'model-task-plan': 'taskId kind prompt modelBinding priceProfile maxOutputTokens reservation',
   'native-pending': 'sessionId operationId turnId promptHash advertisedTools',
   'native-session':
-    'clearRevision id taskId scopeId bindingHash boundaryHash revision turns activeStart',
+    'clearRevision readbackProjection id taskId scopeId bindingHash boundaryHash revision turns activeStart',
   'personal-memory-proposal':
     'proposalHash version sourceTaskId sourceScopeId sourceMemoryId sourceMemoryVersion sourceOperationId sourceInputVersion sourceContractVersion sourceAuthorizationVersion sourceRefs snapshotHash environmentHash expectedVersion proposedBy acceptedBy proposalId sequence status reason previousVersion recheckWhen conditions details id target projectId key kind content dependencies sourceBindings recordedAt retrievalState',
   procedure:

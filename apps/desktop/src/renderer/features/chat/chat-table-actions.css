@@ -31,7 +31,7 @@
 @media (hover: hover) {
   /* A diagonal path to a raised toolbar crosses the space over the header.
      Use only the existing margin so the preceding line remains selectable. */
-  .chat-table-frame:hover:has(> .chat-table-actions[data-above])::before {
+  .chat-table-frame:hover:has(> .chat-table-tools > .chat-table-actions[data-above])::before {
     content: '';
     position: absolute;
     inset: calc(-1 * var(--table-gap)) 0 100%;
@@ -39,6 +39,9 @@
   .chat-table-scroll > table > tbody > tr:hover > td {
     background-color: color-mix(in srgb, var(--accent-soft) 35%, var(--surface));
   }
+}
+.chat-table-tools {
+  display: contents;
 }
 .chat-table-actions {
   position: absolute;
@@ -55,9 +58,49 @@
   inset-block-start: 5px;
   transform: translateY(-100%);
 }
-.chat-table-frame:is(:hover, :focus-within) > .chat-table-actions {
+.chat-table-frame:is(:hover, :focus-within) .chat-table-actions {
   opacity: 1;
   pointer-events: auto;
+}
+/* While a long table passes the top of the transcript, keep its actions in
+   the existing 24px gutter. The last numeric column stays selectable. */
+@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+  @supports (container-type: scroll-state) {
+    .chat-column
+      > .chat-message.from-assistant
+      > .chat-content
+      > .chat-table-frame:has(tbody > tr:nth-child(5)) {
+      /* A diagonal approach from a lower row can cross the right gutter. */
+      &:hover::after {
+        content: '';
+        position: absolute;
+        inset-block: 0;
+        inset-inline-end: -24px;
+        width: 24px;
+      }
+      > .chat-table-tools {
+        display: block;
+        position: sticky;
+        inset-block-start: -44px;
+        height: 108px;
+        margin-block-end: -108px;
+        container: table-tools / scroll-state;
+        pointer-events: none;
+        z-index: 2;
+      }
+    }
+    @container table-tools scroll-state(stuck: top) {
+      .chat-table-tools > .chat-table-actions {
+        flex-direction: column;
+        inset-block-start: 48px;
+        inset-inline-end: -24px;
+        transform: none;
+      }
+      .chat-table-actions .hp-icon-button {
+        width: 24px;
+      }
+    }
+  }
 }
 .chat-table-dialog {
   box-sizing: border-box;
@@ -95,14 +138,14 @@
   font-size: var(--text-sm);
   color: var(--text-secondary);
 }
-.chat-table-dialog .chat-table-scroll > table > thead {
+.chat-table-dialog .chat-table-scroll:not([data-tall-heading]) > table > thead {
   position: sticky;
   top: 0;
   z-index: 2;
   background-color: var(--surface);
   box-shadow: 0 1px var(--line-strong);
 }
-.chat-table-dialog .chat-table-scroll > table > thead::after {
+.chat-table-dialog .chat-table-scroll:not([data-tall-heading]) > table > thead::after {
   content: '';
   position: absolute;
   inset-inline: 0;
@@ -115,7 +158,7 @@
   padding-block: var(--space-3);
 }
 @media (hover: none), (any-pointer: coarse) {
-  .chat-table-frame > .chat-table-actions {
+  .chat-table-frame .chat-table-actions {
     position: static;
     justify-content: flex-end;
     transform: none;
@@ -126,5 +169,22 @@
   .chat-table-dialog .hp-icon-button {
     width: 44px;
     height: 44px;
+  }
+}
+@media (forced-colors: active) {
+  .chat-table-scroll[data-more] {
+    mask-image: none;
+  }
+  .chat-table-scroll:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
+  .chat-table-scroll[data-freeze][data-panned] tr > :first-child::after {
+    background: none;
+    border-inline-start: 1px solid CanvasText;
+  }
+  .chat-table-dialog .chat-table-scroll:not([data-tall-heading]) > table > thead::after {
+    background: none;
+    border-block-start: 1px solid CanvasText;
   }
 }

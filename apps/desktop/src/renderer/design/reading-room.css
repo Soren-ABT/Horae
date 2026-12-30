@@ -1,6 +1,11 @@
 /* One rail for navigation. Its account row stays reachable as the list scrolls. */
 .app-shell {
   --account-height: 56px;
+  /* UI zoom applies to the app, while the native caption buttons keep their size. */
+  --caption-inset: calc(
+    max(142px, 100vw - env(titlebar-area-width, 100vw)) / var(--app-ui-scale, 1)
+  );
+  --title-action-size: 36px;
   background: var(--sidebar);
 }
 .app-shell > .sidebar {
@@ -16,6 +21,11 @@
   background: var(--sidebar);
   box-shadow: none;
   padding-block: 0 2px;
+  padding-inline-end: var(--caption-inset);
+}
+.app-shell:has(> .app-rail[data-in-titlebar]) > .desktop-titlebar {
+  /* Four shortcuts, three gaps and a small draggable margin. */
+  padding-inline-end: calc(var(--caption-inset) + 4 * var(--title-action-size) + 17px);
 }
 .app-shell > .app-rail {
   grid-column: 1;
@@ -68,22 +78,24 @@
   overflow-y: auto;
   overflow-wrap: anywhere;
 }
-.app-shell.sidebar-hidden .app-rail {
-  display: none;
-}
-.app-shell.sidebar-hidden:has(
-    .workspace:is([data-screen='library'], [data-screen='scheduled'], [data-screen='settings'])
-  )
-  > .app-rail {
+.app-shell > .app-rail[data-in-titlebar] {
   position: absolute;
-  inset: 3px 142px auto auto;
-  display: flex;
+  inset: 3px var(--caption-inset) auto auto;
   z-index: 66;
   height: 36px;
   padding: 0;
   app-region: no-drag;
 }
-.sidebar-hidden .app-rail :is(.profile-anchor, .rail-spacer) {
+.app-shell .app-rail[data-in-titlebar] > button {
+  width: var(--title-action-size);
+  height: var(--title-action-size);
+}
+@media (max-width: 680px) {
+  .app-shell {
+    --title-action-size: 30px;
+  }
+}
+.app-rail[data-in-titlebar] :is(.profile-anchor, .rail-spacer) {
   display: none;
 }
 .sidebar .sidebar-brand {
@@ -105,6 +117,7 @@
   border: solid var(--text-secondary);
   border-width: 0 1.4px 1.4px 0;
   transform: rotate(45deg);
+  transition: transform var(--motion-base) var(--ease-out);
   flex: none;
 }
 .sidebar .mode-menu-trigger[aria-expanded='true']::after {
@@ -288,7 +301,4 @@
   height: auto;
   min-height: 34px;
   white-space: normal;
-}
-:root[lang='en-US'] .st-segmented {
-  flex-wrap: wrap;
 }

@@ -275,6 +275,12 @@ export class SearchQueryDriver {
     const { generation, inFlight, setState, setMessageState } = this.ports;
     const epoch = ++generation.current;
     inFlight.current.clear();
+    // Command search is synchronous and local. There is no metadata response
+    // to wait for and a previous query has already been fenced by its epoch.
+    if (context.category === 'commands')
+      return () => {
+        generation.current++;
+      };
     setState({ key: context.requestKey, groups: emptyGroups() });
     setMessageState({ key: context.requestKey, group: emptyMessages() });
     const timer = setTimeout(() => {

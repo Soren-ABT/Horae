@@ -1,4 +1,27 @@
+import { statSync } from 'node:fs';
+import { strict as assert } from 'node:assert';
 import { defineConfig } from 'vitest/config';
+
+const archiveSpecs = [
+  'context-request-oracle',
+  'navigation-adaptive-sort',
+  'navigation-legacy-projection',
+  'navigation-narrow-page',
+  'read-ledger-equivalence',
+  'storage-application-compatibility',
+  'user-context-compatibility',
+  'workspace-publication-old-writer',
+].map((name) => 'tests/' + name + '.test.ts');
+
+const checkout = process.env.HORAE_TEST_INPUTS === 'checkout';
+if (checkout) {
+  for (const path of archiveSpecs)
+    assert(statSync(path).isFile(), 'Missing archive suite: ' + path);
+  console.log(
+    'Source checkout. Run pnpm test:all with the original snapshots for the archived comparisons.',
+    archiveSpecs,
+  );
+}
 
 // These fixtures assert real wall-clock deadlines across multiple actor/host
 // processes. Run them after CPU-heavy corpus tests, keeping every deadline intact.
@@ -20,7 +43,7 @@ export default defineConfig({
         test: {
           name: 'parallel',
           include: ['tests/**/*.test.ts'],
-          exclude: lifecycleSpecs,
+          exclude: checkout ? [...lifecycleSpecs, ...archiveSpecs] : lifecycleSpecs,
           sequence: { groupOrder: 0 },
         },
       },

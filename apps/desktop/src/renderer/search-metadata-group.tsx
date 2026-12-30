@@ -39,7 +39,7 @@ export function SearchMetadataGroup({
     category === 'all' &&
     !group.loading &&
     !group.error &&
-    (noScope ? fileScopeStatus === 'unavailable' : group.total === 0)
+    (noScope ? fileScopeStatus === 'unavailable' : group.items.length === 0)
   )
     return null;
   return (

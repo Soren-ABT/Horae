@@ -200,7 +200,6 @@
   font-size: var(--text-xs);
   line-height: 1.5;
 }
-.composer-picker .picker-modes,
 .composer-picker .picker-links {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -208,10 +207,9 @@
   flex-shrink: 0;
 }
 .composer-picker .picker-modes {
+  --segment-radius: var(--radius-lg);
   margin: 6px 6px 8px;
   background: var(--surface-soft);
-  border-radius: 13px;
-  padding: 3px;
 }
 .composer-picker .picker-modes button,
 .composer-picker .picker-links button {
@@ -223,10 +221,33 @@
   color: var(--text-secondary);
 }
 .composer-picker .picker-modes button[aria-checked='true'] {
-  background: var(--surface);
-  box-shadow: 0 1px 4px rgb(0 0 0 / 11%);
+  background: transparent;
   color: var(--accent-strong);
   font-weight: 550;
+}
+.composer-picker .picker-hint[data-issue='true'] {
+  margin: var(--space-1);
+  color: var(--text);
+  border-radius: var(--radius-md);
+  background: var(--warning-soft);
+}
+.composer-picker .picker-content[data-level='models'] .chat-model-directory {
+  animation: picker-forward var(--motion-base) var(--ease-out);
+}
+.composer-picker :is(.picker-role, .task-role-summary, .picker-confirm) {
+  animation: picker-reveal var(--motion-base) var(--ease-out);
+}
+@keyframes picker-forward {
+  from {
+    opacity: 0;
+    transform: translateX(6px);
+  }
+}
+@keyframes picker-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
 }
 .composer-picker .picker-links {
   border-top: 1px solid var(--line);
@@ -243,7 +264,7 @@
 }
 .composer-options .composer-popover-add {
   width: min(530px, 100cqi);
-  border-radius: 17px;
+  border-radius: var(--radius-popup);
   padding: 6px;
   left: 0;
 }
@@ -258,16 +279,21 @@
   padding-block: 5px;
 }
 .composer-options .composer-popover-add button[role='menuitem'] > strong {
-  flex-shrink: 0;
-  max-width: 100%;
+  flex: 0 1 auto;
+  min-width: 0;
   font-weight: 400;
 }
 .composer-options .composer-popover-add button[role='menuitem'] > svg {
   margin-top: 0;
 }
 .composer-options .composer-popover-add button > small {
-  color: var(--text-muted);
+  flex: 1 2 auto;
+  min-width: 0;
+  color: var(--text-secondary);
   font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
 }
 @container composer-toolbar (max-width: 420px) {
   .composer-options .composer-model-controls .composer-option-trigger {

@@ -16,7 +16,9 @@ function deliveredRootRecord(unit: ReasoningWorkUnit, store: Store) {
   if (
     !dialogue?.directed ||
     (unit.consumer?.scopeId ?? 'root') !== 'root' ||
-    (receipt && (receipt.workUnitId !== unit.workUnitId || receipt.reportArtifactHash !== dialogue.reportArtifactHash)) ||
+    (receipt &&
+      (receipt.workUnitId !== unit.workUnitId ||
+        receipt.reportArtifactHash !== dialogue.reportArtifactHash)) ||
     !dialogue.deliveredTurnId ||
     dialogue.directed?.issuedTurnId !== dialogue.deliveredTurnId
   )

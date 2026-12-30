@@ -1,17 +1,16 @@
 import { t } from '../i18n.js';
 import {
-  useCallback,
-  useEffect,
   useId,
-  useRef,
   useState,
   type ButtonHTMLAttributes,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from 'react';
+import { DialogLayer } from '../ui/dialog-layer.js';
 import './primitives.css';
 import { Icon } from '../icons.js';
 import { useDialogFocus } from '../ui/focus-surface.js';
+import { usePopupMenu } from '../ui/popup-menu.js';
 
 type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
 type ButtonSize = 'sm' | 'md' | 'lg';
@@ -253,84 +252,31 @@ export function Menu({
   trigger?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  const [activeIndex, setActiveIndex] = useState(-1);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const actionable = items.flatMap((item, index) =>
-    item === 'separator' || item.disabled ? [] : [index],
-  );
-  const close = useCallback(() => {
-    setOpen(false);
-    setActiveIndex(-1);
-  }, []);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) close();
-    };
-    document.addEventListener('pointerdown', onPointerDown);
-    return () => document.removeEventListener('pointerdown', onPointerDown);
-  }, [open, close]);
-
-  const move = (direction: 1 | -1) => {
-    if (!actionable.length) return;
-    const current = actionable.indexOf(activeIndex);
-    const next =
-      current < 0
-        ? direction === 1
-          ? 0
-          : actionable.length - 1
-        : (current + direction + actionable.length) % actionable.length;
-    const index = actionable[next];
-    if (index !== undefined) setActiveIndex(index);
-  };
-
-  const choose = (index: number) => {
-    const item = items[index];
-    if (!item || item === 'separator' || item.disabled) return;
-    close();
-    item.onSelect();
-  };
+  const menu = usePopupMenu(open, () => setOpen(false));
+  const menuId = useId();
 
   return (
-    <div className="hp-menu-root" ref={rootRef}>
+    <div className="hp-menu-root" ref={menu.root}>
       <button
+        ref={menu.trigger}
         type="button"
         className="hp-icon-button"
         aria-haspopup="menu"
         aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
         aria-label={label}
         onClick={() => setOpen((value) => !value)}
-        onKeyDown={(event) => {
-          if (event.key === 'ArrowDown') {
-            event.preventDefault();
-            setOpen(true);
-            move(1);
-          }
-        }}
+        onKeyDown={(event) => menu.onTriggerKeyDown(event, () => setOpen(true))}
       >
         {trigger ?? <Icon name="more" size={16} />}
       </button>
       {open ? (
         <div
+          id={menuId}
           className={join('hp-menu-surface', align === 'left' && 'hp-menu-surface--left')}
           role="menu"
           aria-label={label}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape') {
-              event.preventDefault();
-              close();
-            } else if (event.key === 'ArrowDown') {
-              event.preventDefault();
-              move(1);
-            } else if (event.key === 'ArrowUp') {
-              event.preventDefault();
-              move(-1);
-            } else if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault();
-              choose(activeIndex);
-            }
-          }}
+          onKeyDown={menu.onMenuKeyDown}
         >
           {items.map((item, index) =>
             item === 'separator' ? (
@@ -340,12 +286,14 @@ export function Menu({
                 key={item.id}
                 type="button"
                 role="menuitem"
+                tabIndex={-1}
                 className="hp-menu-item"
-                data-active={index === activeIndex}
                 data-danger={item.danger}
                 disabled={item.disabled}
-                onMouseEnter={() => setActiveIndex(index)}
-                onClick={() => choose(index)}
+                onClick={() => {
+                  menu.dismiss();
+                  item.onSelect();
+                }}
               >
                 <span>{item.label}</span>
                 {item.shortcut ? <span className="hp-field-hint">{item.shortcut}</span> : null}
@@ -361,12 +309,14 @@ export function Menu({
 export function Dialog({
   open,
   title,
+  className,
   children,
   footer,
   onClose,
 }: {
   open: boolean;
   title: string;
+  className?: string;
   children: ReactNode;
   footer?: ReactNode;
   onClose: () => void;
@@ -376,12 +326,9 @@ export function Dialog({
 
   if (!open) return null;
   return (
-    <div
-      className="hp-dialog-backdrop"
-      onPointerDown={(event) => event.target === event.currentTarget && onClose()}
-    >
+    <DialogLayer className="hp-dialog-backdrop" onDismiss={onClose}>
       <div
-        className="hp-dialog"
+        className={join('hp-dialog', className)}
         role="dialog"
         aria-modal="true"
         aria-labelledby={`${id}-title`}
@@ -393,12 +340,12 @@ export function Dialog({
             {title}
           </span>
           <IconButton label={t('关闭')} onClick={onClose}>
-            ×
+            <Icon name="close" size={16} />
           </IconButton>
         </div>
         <div className="hp-dialog-body">{children}</div>
         {footer ? <div className="hp-dialog-footer">{footer}</div> : null}
       </div>
-    </div>
+    </DialogLayer>
   );
 }

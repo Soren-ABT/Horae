@@ -2,7 +2,7 @@ import { t } from './i18n.js';
 import { Activity, useLayoutEffect, useRef, useState } from 'react';
 import type { BilateralDialogueState } from '../../../../packages/contracts/src/reasoning-dialogue.js';
 import { sameReasoningModel } from '../../../../packages/contracts/src/reasoning-pool.js';
-import { ChatContent } from './features/chat/chat-ui.js';
+import { ChatContent } from './features/chat/chat-content.js';
 import { Icon } from './icons.js';
 import type {
   ReasoningDetailsProps,

@@ -18,6 +18,29 @@ describe('literal single-source read obligations', () => {
   ])('recognizes %s', (goal, path) =>
     expect(requestedRead(goal)).toMatchObject({ path, readOnly: true }),
   );
+  it.each([
+    'Read task-input.json with objects.read. Sum the ledger.',
+    'Read "entry.txt" using `objects.read`.',
+    'Read sample.csv via objects.read',
+    '请读取 data.json，使用 objects.read。',
+  ])('keeps a named task object out of the workspace read checklist for %s', (goal) => {
+    expect(requestedRead(goal)).toBeUndefined();
+  });
+  it.each([
+    'Read task-input.json with project.read.',
+    'Read task-input.json with workspace.read and summarize.',
+    'Read task-input.json with objects.read.more',
+    'Read task-input.json. Compare the result with objects.read.',
+    'Read task-input.json with objectsXread.',
+    'Read task-input.json with `objects.read.',
+    'Read task-input.json with objects.read`.',
+  ])('preserves the original file obligation for %s', (goal) => {
+    expect(requestedRead(goal)).toEqual({
+      path: 'task-input.json',
+      language: 'en',
+      readOnly: true,
+    });
+  });
   it('separates a requested copy from its immutable source', () => {
     expect(
       requestedRead(

@@ -425,6 +425,22 @@
 .side-tool-grid-legacy {
   animation: side-tool-enter var(--motion-fast) var(--ease-out);
 }
+.side-tool-suggestion {
+  visibility: hidden;
+  color: var(--text-secondary);
+  margin: -14px 0 12px;
+  padding-inline: 2px;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.side-tool-search:focus-within + .side-tool-suggestion {
+  visibility: visible;
+}
+.side-tool-grid-legacy:has(.side-tool-search:focus-within) .side-tool[data-suggested] {
+  color: var(--accent-strong);
+  background: var(--surface-soft);
+}
 @container (max-width: 490px) {
   .side-tool kbd {
     display: none;

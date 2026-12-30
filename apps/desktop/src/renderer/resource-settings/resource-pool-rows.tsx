@@ -9,6 +9,7 @@ import {
 } from '../../../../../packages/contracts/src/resource-eligibility.js';
 import { roleIssueLabel } from './resource-presentation.js';
 import { Icon } from '../icons.js';
+import { chatModelNames } from '../features/chat/chat-model-names.js';
 
 import { ResourceModelTest } from './resource-model-test.js';
 
@@ -35,6 +36,7 @@ export function NewModelConnectionRow({
   busy,
 }: NewModelConnectionRowProps) {
   const connection = catalog.connections.find((item) => item.id === addApiId);
+  const { providers } = chatModelNames(catalog);
   const canCreate = connection && !resourceConnectionIssue(role, connection);
   return (
     <>
@@ -49,7 +51,7 @@ export function NewModelConnectionRow({
             const issue = resourceConnectionIssue(role, item);
             return (
               <option key={item.id} value={item.id} disabled={!!issue}>
-                {item.label}
+                {providers.get(item.id)}
                 {issue ? ' · ' + roleIssueLabel(issue) : ''}
               </option>
             );
@@ -57,6 +59,7 @@ export function NewModelConnectionRow({
         </select>
         <button
           className="text-button"
+          data-open={'pool-model-' + role}
           disabled={!canCreate || busy}
           onClick={() => {
             if (canCreate) setModelEditor({ connection });
@@ -66,6 +69,7 @@ export function NewModelConnectionRow({
         </button>
         <button
           className="text-button"
+          data-open={'pool-api-' + role}
           disabled={!enabled || busy}
           onClick={() => setApiEditor(null)}
         >
@@ -96,6 +100,7 @@ export function ExistingPoolMemberRow({
   memberIds,
   savePool,
 }: ExistingPoolMemberRowProps) {
+  const names = chatModelNames(catalog);
   const available = catalog.models
     .filter((item) => !memberIds.includes(item.id))
     .map((model) => {
@@ -115,7 +120,12 @@ export function ExistingPoolMemberRow({
           <option value="">{t('选择已有模型')}</option>
           {available.map(({ model, api, issue }) => (
             <option key={model.id} value={model.id} disabled={!!issue}>
-              {model.label} · {api?.label ?? t('连接已移除')}
+              {model.label}
+              {names.repeated.has(model.id) &&
+                names.details.has(model.id) &&
+                ' · ' + names.details.get(model.id)}
+              {' · '}
+              {(api && names.providers.get(api.id)) ?? t('连接已移除')}
               {issue ? ' · ' + roleIssueLabel(issue) : ''}
             </option>
           ))}
@@ -153,18 +163,34 @@ export function ResourceMemberRow({
   removeModel,
 }: ResourceMemberRowProps) {
   const connection = catalog.connections.find((item) => item.id === model.apiConnectionId);
-  const issue = resourceRoleIssue(inPool && pool ? pool.role : 'CHAT', model, connection);
+  const names = chatModelNames(catalog);
+  const detail = names.details.get(model.id) ?? model.model;
+  const provider = names.providers.get(model.apiConnectionId);
+  const embedding = model.capabilities.embedding;
+  const embeddingOnly = !!embedding && !model.capabilities.structuredText;
+  const usage = inPool && pool ? pool.role : embeddingOnly ? 'EMBEDDING' : 'CHAT';
+  const issue = resourceRoleIssue(usage, model, connection);
   const fixed = pool?.strategy === 'FIXED';
+  const ultra = catalog.preferences.strategy === 'ULTRA';
+  const pinned = !ultra && catalog.preferences.pinnedModelEntryId === model.id;
   return (
     <div className="resource-member" key={model.id}>
       <div className="resource-member-info">
         <strong>{model.label}</strong>
-        {inPool || model.model !== model.label ? (
+        {inPool || detail !== model.label ? (
           <small>
-            {inPool ? `${connection?.label ?? t('连接已移除')} · ` : ''}
-            {model.model}
+            {inPool ? `${provider ?? t('连接已移除')} · ` : ''}
+            {detail}
           </small>
         ) : null}
+        {embedding && (
+          <small>
+            {t('向量 · {dimensions} 维 · 版本 {version}', {
+              dimensions: embedding.dimensions,
+              version: embedding.version,
+            })}
+          </small>
+        )}
         {issue && <small className="resource-warning">{roleIssueLabel(issue)}</small>}
         {inPool && !issue && fixed && pool.defaultModelEntryId === model.id && (
           <small>{t('此角色的默认模型')}</small>
@@ -174,21 +200,18 @@ export function ResourceMemberRow({
         )}
       </div>
       <div className="resource-actions">
-        {chooseForChat && (
+        {chooseForChat && !embeddingOnly && (
           <button
             type="button"
             className="text-button"
-            aria-pressed={
-              catalog.preferences.strategy === 'SINGLE' &&
-              catalog.preferences.pinnedModelEntryId === model.id
-            }
-            disabled={busy || !!issue}
-            onClick={chooseForChat}
+            aria-pressed={pinned}
+            aria-description={names.label(model)}
+            aria-disabled={pinned || busy || !!issue}
+            disabled={!!issue}
+            onClick={pinned || busy ? undefined : chooseForChat}
           >
-            {catalog.preferences.strategy === 'SINGLE' &&
-            catalog.preferences.pinnedModelEntryId === model.id
-              ? t('默认聊天模型')
-              : t('设为聊天默认')}
+            {pinned && <Icon name="check" size={15} />}
+            {pinned ? t('默认聊天模型') : ultra ? t('新会话改用单执行者') : t('设为聊天默认')}
           </button>
         )}
         {inPool && fixed && (
@@ -203,10 +226,15 @@ export function ResourceMemberRow({
             {pool?.defaultModelEntryId === model.id ? '●' : '○'}
           </button>
         )}
-        <ResourceModelTest key={`${model.id}:${model.revision}`} model={model} />
+        <ResourceModelTest
+          key={`${model.id}:${model.revision}:${connection?.revision}`}
+          model={model}
+          showLabel={!inPool}
+        />
         <button
           className="icon-button"
-          aria-label={`${t('编辑模型')} ${model.label}`}
+          data-open={'model-' + model.id}
+          aria-label={`${t('编辑模型')} ${names.label(model)}`}
           title={t('编辑模型')}
           disabled={busy || !connection}
           onClick={() => connection && setModelEditor({ connection, model })}
@@ -215,7 +243,7 @@ export function ResourceMemberRow({
         </button>
         <button
           className="icon-button"
-          aria-label={`${inPool ? t('移出角色') : t('移除模型')} ${model.label}`}
+          aria-label={`${inPool ? t('移出角色') : t('移除模型')} ${names.label(model)}`}
           title={inPool ? t('移出角色') : t('移除模型')}
           disabled={busy}
           onClick={() => removeModel(model, inPool)}

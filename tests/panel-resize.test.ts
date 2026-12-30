@@ -1,10 +1,24 @@
 import { describe, expect, it } from 'vitest';
 import {
+  draggedPanelWidth,
   parsePreferredPanelWidth,
   resolvePanelLayout,
 } from '../apps/desktop/src/renderer/panel-resize.js';
 
 describe('bounded visual panel preferences', () => {
+  it.each([0.9, 1, 1.1, 1.25])('tracks both handles at %sx interface zoom', (zoom) => {
+    const viewportDelta = 80;
+    for (const edge of ['start', 'end'] as const) {
+      const origin = 520;
+      const width = draggedPanelWidth(origin, viewportDelta, zoom, edge);
+      expect((width - origin) * zoom).toBeCloseTo(edge === 'end' ? 80 : -80);
+      expect(draggedPanelWidth(width, -viewportDelta, zoom, edge)).toBeCloseTo(origin);
+    }
+  });
+  it('applies collapse thresholds to the unrounded layout width', () => {
+    expect(draggedPanelWidth(520, 49, 1.25, 'start')).toBeGreaterThan(480);
+    expect(draggedPanelWidth(520, 50, 1.25, 'start')).toBe(480);
+  });
   it.each([
     null,
     '',

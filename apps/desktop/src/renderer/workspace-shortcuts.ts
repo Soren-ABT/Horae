@@ -4,7 +4,8 @@ import {
   type SideTabShortcut,
 } from '../../../../packages/contracts/src/side-browser.js';
 import type { UserWorkspaceController } from './user-workspace.js';
-import { visibleSurface } from './ui/focus-surface.js';
+import { modalSelector, visibleSurface } from './ui/focus-surface.js';
+import { panelOwnsEscape } from './reader-layer.js';
 import { workspaceTabId } from './workspace-presentation.js';
 type Ports = Pick<
   UserWorkspaceController,
@@ -28,11 +29,8 @@ export function useWorkspaceShortcuts({
   useEffect(() => {
     if (!summaryVisible || panel) return;
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
-      const open = visibleSurface(
-        '.composer-popover,.mode-menu-panel,.profile-popover,.dialog-backdrop,.conversation-menu[open],.window-menu[open],.goal-controls-menu[open],.side-summary-menu[open],[data-task-overview-open],[data-search-palette-open]',
-      );
-      if (open) return;
+      if (!panelOwnsEscape(event)) return;
+      event.preventDefault();
       setSummaryVisible(false);
     };
     document.addEventListener('keydown', escape);
@@ -41,7 +39,7 @@ export function useWorkspaceShortcuts({
   useEffect(() => {
     const cancel = () => submissionGesture.cancel();
     const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') cancel();
+      if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) cancel();
     };
     document.addEventListener('keydown', escape, true);
     window.addEventListener('blur', cancel);
@@ -95,14 +93,18 @@ export function useWorkspaceShortcuts({
     const dispose =
       activePage &&
       window.horae.onEvent((event) => {
-        if (event.type === 'sideBrowser.shortcut' && event.payload.viewportId === activePage.pageId)
+        if (
+          event.type === 'sideBrowser.shortcut' &&
+          event.payload.viewportId === activePage.pageId &&
+          !visibleSurface(modalSelector)
+        )
           navigate(event.payload.shortcut, true);
       });
     const onKey = (event: KeyboardEvent) => {
-      if (event.isComposing || event.defaultPrevented) return;
+      if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
       if (!(event.ctrlKey || event.metaKey)) return;
       const target = event.target as HTMLElement | null;
-      if (target?.closest('.dialog-backdrop, [data-search-palette-open]')) return;
+      if (visibleSurface(modalSelector + ', [data-window-menu-open]')) return;
       const key = event.key.toLowerCase();
       if (event.altKey) {
         if (key === 's') {

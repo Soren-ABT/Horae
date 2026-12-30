@@ -53,12 +53,21 @@ export function nativeReportDeliveryProposal(
       'INVALID_REQUEST: call the report delivery function alone. No calls in this batch ran.',
     );
   const args = calls[0]!.arguments;
-  const message = z.strictObject({ message: WorkProposalSchema.shape.message, dialogueUse: z.unknown().optional() }).safeParse(args);
+  const message = z
+    .strictObject({
+      message: WorkProposalSchema.shape.message,
+      dialogueUse: z.unknown().optional(),
+    })
+    .safeParse(args);
   if (!message.success) return refused('INVALID_ARGUMENTS: supply a public answer in message.');
   const metadata = deliveryArguments(ref).safeParse(args);
-  const { reportRef, ...receipt } = (metadata.success ? metadata.data.dialogueUse : undefined) ?? {};
+  const { reportRef, ...receipt } =
+    (metadata.success ? metadata.data.dialogueUse : undefined) ?? {};
   const proposal = WorkProposalSchema.safeParse({
-    version: 1, kind: 'candidate', message: message.data.message, frontier,
+    version: 1,
+    kind: 'candidate',
+    message: message.data.message,
+    frontier,
     ...(reportRef && { dialogueUse: { ...receipt, ...nativeReportBinding(packet, reportRef) } }),
   });
   return proposal.success
@@ -75,9 +84,17 @@ export function nativeReportDeliveryResult(
   proposal: WorkProposal | null,
 ) {
   const turn = store.getRecord<UserTurnRecord>('user-turn', turnId);
-  const unit = turn?.dialogueReportWorkUnitId && store.getRecord<ReasoningWorkUnit>('reasoning-work-unit', turn.dialogueReportWorkUnitId);
-  const message = proposal?.kind === 'candidate' && turn?.taskId === taskId && unit &&
-    unit.taskId === taskId && unit.dialogue?.deliveredTurnId === turnId ? publicAnswerForTurn(store, turn) : undefined;
+  const unit =
+    turn?.dialogueReportWorkUnitId &&
+    store.getRecord<ReasoningWorkUnit>('reasoning-work-unit', turn.dialogueReportWorkUnitId);
+  const message =
+    proposal?.kind === 'candidate' &&
+    turn?.taskId === taskId &&
+    unit &&
+    unit.taskId === taskId &&
+    unit.dialogue?.deliveredTurnId === turnId
+      ? publicAnswerForTurn(store, turn)
+      : undefined;
   return {
     callId,
     failed: !message,

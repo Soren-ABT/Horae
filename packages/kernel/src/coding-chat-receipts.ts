@@ -1,6 +1,7 @@
 import { expandedChatEdit } from './coding-chat-edit-tool.js';
 import { observedTargets } from './coding-chat-siblings.js';
 import { createHash } from 'node:crypto';
+import { WorkspaceEditSchema, WORKSPACE_LIMITS } from '../../contracts/src/workspace.js';
 import type { ContextSourceRef } from '../../contracts/src/context-runtime.js';
 import type { NativeToolDeclaration } from '../../providers/src/native-conversation.js';
 import type { ProviderRequest } from '../../providers/src/types.js';
@@ -15,6 +16,7 @@ import { identicalReads } from './coding-chat-reads.js';
 import { validRecoveryFacts } from './coding-chat-recovery.js';
 import { chatFileEvidence } from './coding-chat-files.js';
 import { snapshotSequence } from './coding-chat-content.js';
+import { restoredReadbacks } from './coding-chat-readback.js';
 import { appendChatBatch, restoredCall, type ChatPair } from './coding-chat-batch.js';
 
 const digest = (s: unknown): s is string => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s);
@@ -154,9 +156,10 @@ export function editReceipt(row: Row, index: number, fullRevision: boolean) {
   // A successful non-deleting edit gives every changed path the same
   // *reference*, never the same actual hash. Keep paths in receipt order.
   // Preserve explicit nulls and the raw revision for execution-enabled tasks.
-  const output = !fullRevision && changes.every(c=>c.afterHash === nextRevisionHash)
-    ? JSON.stringify({status:'OK',nextRevisionHash,updated:changes.map(c=>c.path)})
-    : detailed;
+  const output =
+    !fullRevision && changes.every((c) => c.afterHash === nextRevisionHash)
+      ? JSON.stringify({ status: 'OK', nextRevisionHash, updated: changes.map((c) => c.path) })
+      : detailed;
   return {
     revision,
     files,
@@ -201,6 +204,104 @@ function refusal(text: string) {
   }
 }
 
+// Pin expansion is all-or-nothing. A missing path can leave even a valid
+// revision pin unresolved. Point at the blocking field before suggesting
+// another read. No supplied path, content or hash goes into this hint.
+function pinShapeIssue(revision: unknown, edits: readonly unknown[]) {
+  if (!isPin(revision) && !digest(revision))
+    return 'Supply expectedRevisionHash for the current workspace.';
+  if (!edits.length || edits.length > WORKSPACE_LIMITS.edits)
+    return 'Supply 1 to ' + WORKSPACE_LIMITS.edits + ' edits for distinct paths.';
+  const seen = new Map<string, number>();
+  for (const [i, edit] of edits.entries()) {
+    if (!record(edit)) return 'Supply an edit object at edits[' + i + '].';
+    if (typeof edit.path !== 'string' || !edit.path.trim())
+      return 'Supply edits[' + i + '].path for the intended file. Do not guess the target.';
+    const path = edit.path.toLowerCase();
+    const previous = seen.get(path);
+    if (previous !== undefined)
+      return (
+        'edits[' +
+        i +
+        '].path duplicates edits[' +
+        previous +
+        '].path. Use one edit per path. Combine disjoint hunks in one patch if offered.'
+      );
+    seen.set(path, i);
+    if (!WorkspaceEditSchema.options.some((choice) => choice.shape.op.value === edit.op))
+      return (
+        'Specify edits[' + i + '].op using a declared operation. Do not infer it from content.'
+      );
+    if (!('expectedHash' in edit))
+      return 'Supply edits[' + i + '].expectedHash for the intended operation.';
+    if (edit.expectedHash === null && (edit.op === 'create' || edit.op === 'copy')) continue;
+    if (edit.op === 'copy')
+      return (
+        'Only if offered, submit copy alone for a new destination with edits[' +
+        i +
+        '].expectedHash set to null.'
+      );
+    if (edit.op === 'create')
+      return (
+        'For a new file set edits[' + i + '].expectedHash to null. Verify the intended path is new.'
+      );
+    if (!isPin(edit.expectedHash) && !digest(edit.expectedHash))
+      return (
+        'For an existing file supply edits[' +
+        i +
+        '].expectedHash from the latest matching receipt or current file hash.'
+      );
+    const problem = editMemberIssue(edit, i);
+    if (problem) return problem;
+  }
+}
+
+// Check literal siblings too. A validly spelled receipt is the only hash
+// error deferred here. This is advice on a rejected call, never admission.
+// Only known schema names and numeric positions may enter the message.
+function editMemberIssue(edit: Row, i: number) {
+  const prefix = 'edits[' + i + ']';
+  if (
+    edit.op === 'patch' &&
+    Array.isArray(edit.hunks) &&
+    edit.hunks.length > WORKSPACE_LIMITS.hunks
+  )
+    return 'Limit ' + prefix + '.hunks to ' + WORKSPACE_LIMITS.hunks + ' disjoint replacements.';
+  const result = WorkspaceEditSchema.safeParse(edit);
+  if (result.success) return;
+  for (const issue of result.error.issues) {
+    const [key, index, part] = issue.path;
+    if (key === 'expectedHash' && isPin(edit.expectedHash)) continue;
+    if (key === 'path') return 'Check ' + prefix + '.path against the allowed path format.';
+    if (key === 'hunks') {
+      const hunk = typeof index === 'number' ? '[' + index + ']' : '';
+      const field = part === 'oldText' || part === 'newText' ? '.' + part : '';
+      return (
+        'Check ' +
+        prefix +
+        '.hunks' +
+        hunk +
+        field +
+        '. Each hunk needs unique nonempty oldText and a newText string.'
+      );
+    }
+    if (key === 'oldText' || key === 'newText' || key === 'content') {
+      const nonempty = key === 'oldText' || edit.op === 'append';
+      return (
+        'Supply ' +
+        prefix +
+        '.' +
+        key +
+        ' as a valid' +
+        (nonempty ? ' nonempty' : '') +
+        ' string within the limit.'
+      );
+    }
+    if (issue.code === 'unrecognized_keys')
+      return 'Use only the fields declared for the operation in ' + prefix + '.';
+  }
+}
+
 // Resolved receipts are already full digests in the decoded call. Offer
 // advice only for a rejected edit with an unresolved receipt. Keep the
 // recorded diagnostic and never guess a newer revision or echo arguments.
@@ -220,10 +321,18 @@ export function refusalOutput(text: string, tool: string, args: unknown) {
     'retry' in data
   )
     return text;
+  const issue = pinShapeIssue(args.expectedRevisionHash, args.edits);
+  if (issue) return JSON.stringify({ ...data, retry: 'This edit did not run. ' + issue });
+  if (args.edits.some((e) => record(e) && (e.op === 'copy' || e.op === 'create')))
+    return JSON.stringify({
+      ...data,
+      retry:
+        'This edit did not run. Verify the current revisionHash. New destinations require expectedHash null. Submit copy alone only if offered. Use file hashes only for existing targets.',
+    });
   return JSON.stringify({
     ...data,
     retry:
-      'Unresolved @n. Use workspace_read and reconcile changes. Follow sameAs or manifestHashAndRevisionHashFrom to the indicated result or workspaceAccess. Use the current revisionHash and the matching file’s sourceRefs[0].artifactHash.',
+      'Unresolved @n. Use workspace_read and reconcile changes. Follow sameAs, headFrom or manifestHashAndRevisionHashFrom to the result or workspaceAccess. Use current revisionHash and the matching file’s sourceRefs[0].artifactHash.',
   });
 }
 
@@ -250,7 +359,7 @@ export function conflictSummary(row: Row) {
   return JSON.stringify({ status: 'CONFLICT', code, message });
 }
 
-function pairedOutputs(input: unknown[], rows: readonly Row[]) {
+function pairedOutputs(input: unknown[], rows: readonly Row[], messages: readonly Row[]) {
   const ids = new Set<string>();
   const pairs: ChatPair[] = [];
   const calls: Row[] = [],
@@ -281,7 +390,7 @@ function pairedOutputs(input: unknown[], rows: readonly Row[]) {
       outputs.push(item.output);
       pending = outputs.length < calls.length;
       if (!pending) {
-        if (!validRecoveryFacts(pairs, rows, calls, outputs)) return;
+        if (!validRecoveryFacts(pairs, rows, calls, outputs, messages)) return;
         if (!appendChatBatch(pairs, calls, outputs, (s) => !!refusal(s))) return;
         calls.length = outputs.length = 0;
       }
@@ -361,11 +470,16 @@ export function issuedCodingChat(request: ProviderRequest) {
   const fullRevision = tools.some((t) => t?.name === 'workspace_run');
   if (
     offered.length !== 1 ||
-    !hashFields(expandedChatEdit(offered[0].parameters), fullRevision ? hashPattern : pinPattern, pinPattern) ||
+    !hashFields(
+      expandedChatEdit(offered[0].parameters),
+      fullRevision ? hashPattern : pinPattern,
+      pinPattern,
+    ) ||
     !tools.some((t) => t?.type === 'function' && t.name === 'workspace_read')
   )
     return;
-  const paired = pairedOutputs(input, rows);
+  const readbacks = restoredReadbacks(input, rows);
+  const paired = pairedOutputs(readbacks.items, rows, current.messages);
   if (!paired || rows.length !== paired.length) return;
   const pins: Pins = new Map();
   const files = chatFileEvidence();
@@ -421,7 +535,8 @@ export function issuedCodingChat(request: ProviderRequest) {
       }
       if (output === row.content) continue;
       if (snapshots.render(row, call.arguments, index, output) === output) {
-        payloads.add(index);
+        if (readbacks.refs.has(index)) summarized.add(index);
+        else payloads.add(index);
         continue;
       }
       if (reference !== output && conflictSummary(row) !== output) return;

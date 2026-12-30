@@ -1,4 +1,5 @@
 import { openTaskPanel, selectDeliveredCandidate } from './helpers/model-lifecycle.js';
+import { setInterfaceScale } from './helpers/interface-scale.js';
 import { electronProcessExit } from './helpers/electron-process.js';
 import { seedHistoricalTask } from '../helpers/desktop-resources.js';
 import { test, expect, _electron as electron, type ElectronApplication } from '@playwright/test';
@@ -695,6 +696,31 @@ async function runDialogue(entry: 'manual' | 'late-correction' | 'automatic') {
     await expect(dialogue.getByRole('article', { name: '左侧答复' })).toHaveCount(6);
     await expect(dialogue.getByRole('article', { name: '右侧答复' })).toHaveCount(6);
     await expect(dialogue.getByText(/^助手 [AB]$/)).toHaveCount(0);
+    if (entry === 'manual') {
+      const rounds = dialogue.getByRole('combobox', { name: '跳到轮次' });
+      for (const scale of [0.9, 1.25] as const) {
+        await setInterfaceScale(page, scale);
+        await rounds.selectOption({ index: 1 });
+        await rounds.selectOption({ index: 2 });
+        const second = dialogue.getByRole('heading', { name: '第 2 轮', exact: true });
+        await expect(second).toBeInViewport();
+        await expect
+          .poll(() =>
+            second.evaluate((el) => {
+              const turn = el.closest('.rd-conversation-turn')!;
+              const dock = turn.closest('.dock-panel-body')!;
+              const header = turn.closest('.rd-process')!.querySelector('.rd-process-header')!;
+              const y = turn.getBoundingClientRect().top;
+              return (
+                y >= header.getBoundingClientRect().bottom - 2 &&
+                y < dock.getBoundingClientRect().bottom
+              );
+            }),
+          )
+          .toBe(true);
+      }
+      await setInterfaceScale(page, 1);
+    }
     const firstReply = dialogue.getByRole('article', { name: '左侧答复' }).first();
     const original = firstReply.locator('.rd-message-toggle');
     await original.click();

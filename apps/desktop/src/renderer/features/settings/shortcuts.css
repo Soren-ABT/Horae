@@ -1,0 +1,88 @@
+.shortcut-settings {
+  container: shortcuts / inline-size;
+}
+.shortcut-filter {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 4px var(--space-3);
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  color: var(--text-secondary);
+}
+.shortcut-filter:focus-within {
+  border-color: var(--accent-ring);
+  background: var(--surface);
+}
+.settings-page .shortcut-filter input[type='search'] {
+  min-width: 0;
+  flex: 1;
+  font: inherit;
+  background: transparent;
+  padding: 6px 0;
+  min-height: 30px;
+  border: none;
+  outline: none;
+  box-shadow: none;
+  color: var(--text);
+}
+.shortcut-filter input::-webkit-search-cancel-button {
+  appearance: none;
+}
+.shortcut-filter > button {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-md);
+}
+.shortcut-filter > button:hover {
+  color: var(--text);
+  background: var(--surface-sunken);
+}
+.shortcut-count {
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-sm);
+}
+.shortcut-settings .st-row-control {
+  column-gap: var(--space-4);
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 53%;
+  row-gap: var(--space-1);
+}
+.shortcut-settings kbd {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  font: 500 var(--text-sm) var(--font-sans);
+  color: var(--text);
+}
+.shortcut-settings kbd > span {
+  min-width: 25px;
+  text-align: center;
+  line-height: 22px;
+  padding: 0 6px;
+  background: var(--surface-soft);
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-sm);
+}
+.shortcut-empty {
+  text-align: center;
+  color: var(--text-secondary);
+}
+@container shortcuts (width < 445px) {
+  .shortcut-settings .st-row .st-row-control {
+    width: 100%;
+    max-width: 100%;
+    justify-content: flex-start;
+  }
+  .shortcut-settings .st-row {
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+}

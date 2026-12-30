@@ -82,6 +82,12 @@ export function SideChatContext({
   );
 }
 
+function sideChatStatus(sending: boolean, task: UserTaskView | null) {
+  if (sending) return t('正在发送…');
+  if (task?.run?.state === 'PAUSING') return t('正在收束…');
+  return task?.run?.state === 'ACTIVE' ? t('侧聊执行中') : '';
+}
+
 export function SideChatPanel({
   task,
   conversationTitle,
@@ -135,14 +141,7 @@ export function SideChatPanel({
   };
 
   const budget = budgetAmount(task.view, task.view.budget.limit);
-  const running = page.task?.run?.state === 'ACTIVE';
-  const status = sending
-    ? t('正在发送…')
-    : page.task?.run?.state === 'PAUSING'
-      ? t('正在收束…')
-      : running
-        ? t('侧聊执行中')
-        : '';
+  const status = sideChatStatus(sending, page.task);
   return (
     <section className="side-chat-panel" aria-label={t('侧边聊天')}>
       <header className="side-chat-header">
@@ -172,6 +171,7 @@ export function SideChatPanel({
         </div>
       </header>
       <SideChatTranscript
+        key={branchId}
         branchId={branchId}
         task={page.task}
         loading={!!branchId && !page.error}

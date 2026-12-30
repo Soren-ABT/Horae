@@ -15,10 +15,7 @@ import {
   reportStageReservations,
   unresolvedStageRefs,
 } from './directed-dialogue-report.js';
-import {
-  reportReplyProblems,
-  type ReportReplyProblem,
-} from './reasoning-dialogue-prompts.js';
+import { reportReplyProblems, type ReportReplyProblem } from './reasoning-dialogue-prompts.js';
 import { consumerInputExposure, unreadConsumerInputs } from './directed-dialogue-consumer-input.js';
 import { WorkProposalSchema } from '../../contracts/src/user-task.js';
 import {

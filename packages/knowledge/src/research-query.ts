@@ -10,6 +10,14 @@ const filler = new Set(
   ).split(' '),
 );
 
+/** Preserve literal lookups and single characters. Generic question words have
+ * little retrieval value only when the question already has a lexical anchor. */
+export function fieldTerms(terms: string[]) {
+  if (terms.length < 2) return terms;
+  const content = terms.filter((term) => !filler.has(term));
+  return content.length ? content : terms;
+}
+
 // Bidirectional, low-weight vocabulary for common research concepts. These are
 // secondary matches, never replacements for literal names or identifiers.
 const concepts: readonly [string, string][] = [

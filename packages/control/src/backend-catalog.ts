@@ -49,7 +49,7 @@ async function vertexModels(
 }
 
 export async function backendModels(
-  record: ApiConnectionRecord & { backend: Exclude<ModelBackend, {kind:'openai-chat'}> },
+  record: ApiConnectionRecord & { backend: Exclude<ModelBackend, { kind: 'openai-chat' }> },
   key: string,
   client: Pick<KernelClient, 'request'>,
   fetcher: typeof fetch,

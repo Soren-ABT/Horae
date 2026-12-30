@@ -8,7 +8,26 @@ import type {
 import type { KnowledgeBinding, KnowledgeRanking } from '../../contracts/src/knowledge.js';
 import type { Store, ArtifactStore } from '../../storage/src/index.js';
 import { KnowledgeCorpus } from '../../knowledge/src/corpus.js';
-import { CHUNKER_VERSION } from '../../knowledge/src/text-blocks.js';
+import { hybridSearch, sourceReader } from './context-hybrid-search.js';
+import { FUSION_VERSION } from '../../knowledge/src/hybrid-ranking.js';
+import {
+  plannedCalls,
+  batchSizeFor,
+  readVector,
+  acceptVectors,
+  nextPlanBatch,
+  preparePlan,
+  publishVectors,
+  semanticScores,
+  VECTOR_INDEX_VERSION,
+  type SemanticIndex,
+} from './context-vector-index.js';
+import {
+  BLOCK_INDEX_VERSION,
+  CHUNKER_VERSION,
+  PREVIOUS_BLOCK_INDEX_VERSION,
+  lexicalTokens,
+} from '../../knowledge/src/text-blocks.js';
 import { ModelResourceAuthority } from './model-resources.js';
 import { MemoryQueryAuthority } from './memory-query.js';
 import { KnowledgeAuthority, knowledgeRanking } from './knowledge-state.js';
@@ -17,18 +36,23 @@ import { toolSurfacePolicy } from '../../contracts/src/runtime-learning.js';
 
 const digest = (v: unknown) => createHash('sha256').update(canonicalJson(v)).digest('hex');
 type Search = Extract<ManagerRead, { kind: 'KNOWLEDGE_SEARCH' }>;
-type Result = ReturnType<KnowledgeCorpus['searchBlocks']>;
-type IndexBlock = ReturnType<KnowledgeCorpus['indexBlocks']>[number];
-/** A short-lived, single-document window. Never persists beyond a single authorized operation. */
-function sourceReader(artifacts: ArtifactStore) {
-  let last: { hash: string; bytes: Buffer } | undefined;
-  return (hash: string) => {
-    if (last?.hash !== hash) last = { hash, bytes: artifacts.read(hash) };
-    return last.bytes;
-  };
+// A hash determines the writer format. This bounded cache contains no grants,
+// source text, identifiers of individual documents or query results.
+const indexedGenerations = new Map<string, { indexed: boolean; legacy: boolean }>();
+
+function checkCallBudget(task: Task, remaining: number) {
+  if (task.budgetUnit === 'modelCalls' && remaining + 2 > task.budgetLimit - task.spent)
+    throw new HoraeError(
+      'SEMANTIC_INDEX_BUDGET',
+      'The remaining call budget cannot complete indexing',
+    );
 }
 export function normalizeVector(vector: number[], dimension: number) {
-  if (vector.length !== dimension || vector.some((v) => !Number.isFinite(v)))
+  if (
+    !Array.isArray(vector) ||
+    vector.length !== dimension ||
+    vector.some((v) => !Number.isFinite(v))
+  )
     throw new HoraeError('EMBEDDING_VECTOR_INVALID', 'Embedding dimensions or values differ');
   const norm = Math.hypot(...vector);
   if (!Number.isFinite(norm) || norm === 0)
@@ -42,13 +66,19 @@ export class ContextRetrievalAuthority {
   ) {}
   issued(auxiliary: ContextAuxiliary, operationId: string) {
     if (auxiliary.kind !== 'EMBED_INDEX') return;
-    const index = this.store.getRecord<any>('context-semantic-index', auxiliary.metadata.indexId)!;
+    const index = this.store.getRecord<SemanticIndex>(
+      'context-semantic-index',
+      auxiliary.metadata.indexId,
+    )!;
     if (!index.calls.includes(operationId)) index.calls.push(operationId);
     this.store.putRecord('context-semantic-index', index.id, index);
   }
   interrupted(auxiliary: ContextAuxiliary, state: string, reason: string | null) {
     if (auxiliary.kind !== 'EMBED_INDEX') return;
-    const index = this.store.getRecord<any>('context-semantic-index', auxiliary.metadata.indexId);
+    const index = this.store.getRecord<SemanticIndex>(
+      'context-semantic-index',
+      auxiliary.metadata.indexId,
+    );
     if (!index || index.status === 'READY') return;
     index.status =
       state === 'RECOVERY_REQUIRED'
@@ -75,7 +105,7 @@ export class ContextRetrievalAuthority {
       job.authorizationVersion,
       binding,
       CHUNKER_VERSION,
-      'rrf60-v1',
+      VECTOR_INDEX_VERSION,
       query,
     ]);
   }
@@ -85,17 +115,17 @@ export class ContextRetrievalAuthority {
     search: Search,
     ranking: KnowledgeRanking,
   ) {
-    return digest([job.id, binding, search, ranking]);
+    return digest([2, FUSION_VERSION, job.id, binding, search, ranking]);
   }
-  private hybridKey(
+  private queryVectorKey(
     job: ContextJob,
     binding: KnowledgeBinding,
     search: Search,
-    ranking: KnowledgeRanking,
     indexId: string,
   ) {
-    // Embeddings depend on the immutable block, but ranked hits also depend on the task mode.
-    return digest([this.identity(job, binding, search.query), indexId, ranking]);
+    // Changing a ranker cannot invalidate model output. Only the per-job
+    // lookup includes the ranking. A fresh read still reruns both scorers.
+    return digest(['query-vector-v2', this.identity(job, binding, search.query), indexId]);
   }
   private assertBinding(job: ContextJob, binding: KnowledgeBinding) {
     const current = this.store.getRecord<Task>('task', job.consumer.taskId);
@@ -133,16 +163,70 @@ export class ContextRetrievalAuthority {
         'KNOWLEDGE_SCOPE_DENIED',
         'Retrieval requires the current consumer document grant',
       );
-    return knowledgeRanking(current.mode);
-  }
-  private nextBatch(blocks: IndexBlock[], indexId: string, batchSize: number) {
-    const missing: IndexBlock[] = [];
-    for (const b of blocks) {
-      if (!this.store.getRecord('context-semantic-vector', digest([indexId, b.blockId])))
-        missing.push(b);
-      if (missing.length === batchSize) break;
+    let indexed = indexedGenerations.get(binding.generationHash);
+    if (indexed === undefined) {
+      const generation = this.corpus(binding, 'standard-v1').generation;
+      indexed = {
+        indexed: !!generation.sparseIndex,
+        legacy: generation.indexVersion === 'unicode-bm25-v1',
+      };
+      if (indexedGenerations.size >= 256)
+        indexedGenerations.delete(indexedGenerations.keys().next().value!);
+      indexedGenerations.set(binding.generationHash, indexed);
     }
-    return missing;
+    return knowledgeRanking(current.mode, indexed.indexed);
+  }
+  private plannedRequest(
+    job: ContextJob,
+    binding: KnowledgeBinding,
+    search: Search,
+    index: SemanticIndex,
+    slot: ContextAuxiliary['slot'],
+    resultKey: string,
+    missing: ReturnType<typeof nextPlanBatch>,
+  ): ContextAuxiliary {
+    const { id: indexId, embedding: spec } = index;
+    const read = sourceReader(this.artifacts);
+    const input = missing.map((b) => {
+      const bytes = read(b.artifactHash).subarray(b.offsetBytes, b.offsetBytes + b.lengthBytes);
+      if (
+        bytes.length !== b.lengthBytes ||
+        createHash('sha256').update(bytes).digest('hex') !== b.contentHash
+      )
+        throw new HoraeError('SEMANTIC_INDEX_INVALID', 'Planned input differs from its source');
+      return bytes.toString('utf8');
+    });
+    const embedding = {
+      input,
+      dimensions: spec.dimensions,
+      ...(spec.sendInputType ? { inputType: 'document' as const } : {}),
+    };
+    while (
+      input.length > 1 &&
+      Buffer.byteLength(canonicalJson(embedding)) + 1 > slot.priceProfile.inputTokenCeiling
+    ) {
+      input.pop();
+      missing.pop();
+    }
+    return {
+      id: digest([job.id, indexId, missing.map((b) => b.blockId)]),
+      kind: 'EMBED_INDEX',
+      slot,
+      request: {
+        prompt: 'Embed authorized document blocks',
+        maxOutputTokens: 1,
+        embedding,
+      },
+      metadata: {
+        indexId,
+        resultKey,
+        binding,
+        search,
+        dimensions: spec.dimensions,
+        blockIds: missing.map((b) => b.blockId),
+        inputBytes: input.reduce((n, s) => n + Buffer.byteLength(s), 0),
+      },
+    };
   }
   prepare(
     task: Task,
@@ -152,6 +236,16 @@ export class ContextRetrievalAuthority {
   ): ContextAuxiliary | null {
     if (search.mode !== 'HYBRID') return null;
     const ranking = this.assertBinding(job, binding);
+    const version =
+      ranking === 'standard-v1' || indexedGenerations.get(binding.generationHash)?.legacy
+        ? PREVIOUS_BLOCK_INDEX_VERSION
+        : BLOCK_INDEX_VERSION;
+    const count = new Set(lexicalTokens(search.query, version)).size;
+    if (!count || count > 64)
+      throw new HoraeError(
+        'INVALID_QUERY',
+        'Enter a phrase with 1 to 64 distinct searchable terms.',
+      );
     const resources = new ModelResourceAuthority(this.store, this.artifacts);
     const selected = resources.snapshot(task.id)?.pools.find((p) => p.role === 'EMBEDDING');
     if (!selected?.members.length)
@@ -176,6 +270,7 @@ export class ContextRetrievalAuthority {
       ...(binding.documentIds ? { documentIds: [...binding.documentIds].sort() } : {}),
     };
     const sharedKey = digest([
+      VECTOR_INDEX_VERSION,
       task.id,
       job.authorizationVersion,
       normalizedBinding,
@@ -187,97 +282,68 @@ export class ContextRetrievalAuthority {
       ? this.store.getRecord<{ indexId: string }>('context-shared-index', sharedKey)
       : null;
     const ready =
-      published && this.store.getRecord<any>('context-semantic-index', published.indexId);
+      published && this.store.getRecord<SemanticIndex>('context-semantic-index', published.indexId);
     const indexId =
       ready?.status === 'READY'
         ? ready.id
         : digest([this.identity(job, normalizedBinding, ''), candidate.slot.modelBinding, spec]);
-    const resultKey = this.hybridKey(job, binding, search, ranking, indexId);
+    const resultKey = this.queryVectorKey(job, binding, search, indexId);
     if (this.store.getRecord('context-hybrid-result', resultKey)) {
       const lookup = this.hybridLookup(job, binding, search, ranking);
       this.store.putRecord('context-hybrid-lookup', lookup, { resultKey });
       return null;
     }
-    const blocks = this.corpus(binding, ranking).indexBlocks(search.query);
-    const index = this.store.getRecord<any>('context-semantic-index', indexId) ?? {
-      id: indexId,
-      generationHash: binding.generationHash,
-      authorizationHash: this.identity(job, binding, ''),
-      modelBinding: candidate.slot.modelBinding,
-      embedding: spec,
-      chunkerVersion: CHUNKER_VERSION,
-      status: 'BUILDING',
-      startedAt: Date.now(),
-      indexedBytes: 0,
-      calls: [],
-      blocks: blocks.length,
-      manifestHash: null,
+    const ceiling = candidate.slot.priceProfile.inputTokenCeiling;
+    const queryEmbedding = {
+      input: [search.query],
+      dimensions: spec.dimensions,
+      ...(spec.sendInputType ? { inputType: 'query' as const } : {}),
     };
+    if (Buffer.byteLength(canonicalJson(queryEmbedding)) + 1 > ceiling)
+      throw new HoraeError('CONTEXT_AUXILIARY_CAPACITY', 'Embedding query exceeds model capacity');
+    let index = this.store.getRecord<SemanticIndex>('context-semantic-index', indexId);
+    if (!index) {
+      const corpus = this.corpus(binding, ranking);
+      const blocks = corpus.indexBlocks(search.query);
+      checkCallBudget(task, plannedCalls(blocks, spec, ceiling));
+      index = {
+        id: indexId,
+        generationHash: binding.generationHash,
+        authorizationHash: this.identity(job, normalizedBinding, ''),
+        modelBinding: candidate.slot.modelBinding,
+        embedding: spec,
+        chunkerVersion: corpus.chunkerVersion,
+        status: 'BUILDING',
+        startedAt: Date.now(),
+        indexedBytes: 0,
+        calls: [],
+        manifestHash: null,
+        ...preparePlan(this.artifacts, blocks),
+      };
+    }
+    if (
+      index.id !== indexId ||
+      index.generationHash !== binding.generationHash ||
+      canonicalJson(index.modelBinding) !== canonicalJson(candidate.slot.modelBinding) ||
+      canonicalJson(index.embedding) !== canonicalJson(spec)
+    )
+      throw new HoraeError(
+        'SEMANTIC_INDEX_INVALID',
+        'Ready index does not match the selected vector space',
+      );
+    const batchSize = batchSizeFor(spec);
+    const remaining = Math.ceil((index.blocks - index.cursor) / batchSize);
+    // Even the cheapest path still needs a query and a management turn.
+    checkCallBudget(task, remaining);
     if (index.status !== 'READY') {
       index.status = 'BUILDING';
       index.reason = null;
-    }
-    this.store.putRecord('context-semantic-index', indexId, index);
-    const batchSize = Math.max(1, Math.min(8, Math.floor(170000 / (spec.dimensions * 24))));
-    const missing = this.nextBatch(blocks, indexId, batchSize);
-    if (missing.length) {
-      const read = sourceReader(this.artifacts);
-      const input = missing.map((b) =>
-        read(b.artifactHash)
-          .subarray(b.offsetBytes, b.offsetBytes + b.lengthBytes)
-          .toString('utf8'),
-      );
-      while (
-        input.length > 1 &&
-        Buffer.byteLength(canonicalJson({ input, dimensions: spec.dimensions })) + 1 >
-          candidate.slot.priceProfile.inputTokenCeiling
-      ) {
-        input.pop();
-        missing.pop();
-      }
-      return {
-        id: digest([job.id, indexId, missing.map((b) => b.blockId)]),
-        kind: 'EMBED_INDEX',
-        slot: candidate.slot,
-        request: {
-          prompt: 'Embed authorized document blocks',
-          maxOutputTokens: 1,
-          embedding: { input, dimensions: spec.dimensions },
-        },
-        metadata: {
-          indexId,
-          resultKey,
-          binding,
-          search,
-          dimensions: spec.dimensions,
-          blockIds: missing.map((b) => b.blockId),
-          inputBytes: input.reduce((n, s) => n + Buffer.byteLength(s), 0),
-        },
-      };
-    }
-    if (index.status !== 'READY') {
-      index.manifestHash = this.artifacts.put(
-        canonicalJson({
-          indexId,
-          generationHash: binding.generationHash,
-          model: candidate.slot.modelBinding,
-          embedding: spec,
-          blocks: blocks.map((b) => ({
-            blockId: b.blockId,
-            artifactHash: b.artifactHash,
-            offsetBytes: b.offsetBytes,
-            lengthBytes: b.lengthBytes,
-            vectorHash: this.store.getRecord<any>(
-              'context-semantic-vector',
-              digest([indexId, b.blockId]),
-            ).vectorHash,
-          })),
-        }),
-      ).hash;
-      index.status = 'READY';
-      index.completedAt = Date.now();
       this.store.putRecord('context-semantic-index', indexId, index);
     }
+    const missing = nextPlanBatch(this.artifacts, index, batchSize);
+    if (missing.length)
+      return this.plannedRequest(job, binding, search, index, candidate.slot, resultKey, missing);
+    if (index.status !== 'READY') publishVectors(this.store, this.artifacts, index);
     if (share && index.status === 'READY')
       this.store.putRecord('context-shared-index', sharedKey, {
         indexId,
@@ -290,7 +356,7 @@ export class ContextRetrievalAuthority {
       request: {
         prompt: 'Embed the current evidence query',
         maxOutputTokens: 1,
-        embedding: { input: [search.query], dimensions: spec.dimensions },
+        embedding: queryEmbedding,
       },
       metadata: {
         indexId,
@@ -320,115 +386,34 @@ export class ContextRetrievalAuthority {
       throw new HoraeError('EMBEDDING_RESPONSE_INVALID', 'Embedding batch size differs');
     const vectors = value.vectors.map((v) => normalizeVector(v, auxiliary.metadata.dimensions));
     const { indexId, binding, search } = auxiliary.metadata;
-    if (auxiliary.kind === 'EMBED_INDEX') {
-      for (const [i, blockId] of auxiliary.metadata.blockIds.entries()) {
-        const id = digest([indexId, blockId]);
-        this.store.putRecord('context-semantic-vector', id, {
-          id,
-          indexId,
-          blockId,
-          vectorHash: this.artifacts.put(canonicalJson(vectors[i])).hash,
-          operationId,
-        });
-      }
-      const index = this.store.getRecord<any>('context-semantic-index', indexId)!;
-      if (!index.calls.includes(operationId)) index.calls.push(operationId);
-      index.completedOperations ??= [];
-      if (!index.completedOperations.includes(operationId)) {
-        index.completedOperations.push(operationId);
-        index.indexedBytes += auxiliary.metadata.inputBytes;
-      }
-      index.elapsedMs = Date.now() - index.startedAt;
-      this.store.putRecord('context-semantic-index', indexId, index);
-    } else {
-      const result = this.corpus(binding, ranking).searchBlocks(search.query);
-      const semantic = result.blocks
-        .map((block) => {
-          const saved = this.store.getRecord<any>(
-            'context-semantic-vector',
-            digest([indexId, block.blockId]),
-          );
-          const vector: number[] = JSON.parse(
-            this.artifacts.read(saved.vectorHash).toString('utf8'),
-          );
-          return { block, score: vector.reduce((n, v, i) => n + v * vectors[0]![i]!, 0) };
-        })
-        .sort((a, b) => b.score - a.score || a.block.blockId.localeCompare(b.block.blockId));
-      const scores = new Map<string, number>();
-      result.hits.forEach((h, i) => scores.set(h.blockId, 1 / (60 + i + 1)));
-      semantic.forEach((h, i) =>
-        scores.set(h.block.blockId, (scores.get(h.block.blockId) ?? 0) + 1 / (60 + i + 1)),
+    const index = this.store.getRecord<SemanticIndex>('context-semantic-index', indexId);
+    if (
+      !index ||
+      index.id !== indexId ||
+      index.generationHash !== binding.generationHash ||
+      canonicalJson(index.modelBinding) !== canonicalJson(auxiliary.slot.modelBinding) ||
+      index.embedding.dimensions !== auxiliary.metadata.dimensions ||
+      auxiliary.metadata.resultKey !== this.queryVectorKey(job, binding, search, indexId)
+    )
+      throw new HoraeError(
+        'SEMANTIC_INDEX_INVALID',
+        'Embedding is outside the prepared vector space',
       );
-      const ranked = result.blocks
-        .map((b) => ({ b, score: scores.get(b.blockId) ?? 0 }))
-        .sort((a, b) => b.score - a.score || a.b.blockId.localeCompare(b.b.blockId));
-      const lexicalById = new Map(result.hits.map((h) => [h.documentId + h.blockId, h]));
-      const read = sourceReader(this.artifacts);
-      const seen = new Map<string, Result['blocks']>();
-      const hits = ranked.flatMap(({ b, score }): Result['hits'] => {
-        // A block spans at most 4096 bytes. Only buckets crossed by its range can overlap.
-        const from = Math.floor(b.offsetBytes / 4096);
-        const to = Math.floor((b.offsetBytes + b.lengthBytes - 1) / 4096);
-        const buckets = [];
-        for (let i = from; i <= to; i++) {
-          const key = b.artifactHash + ':' + i;
-          const bucket = seen.get(key) ?? [];
-          if (
-            bucket.some(
-              (s) =>
-                s.offsetBytes < b.offsetBytes + b.lengthBytes &&
-                b.offsetBytes < s.offsetBytes + s.lengthBytes,
-            )
-          )
-            return [];
-          seen.set(key, bucket);
-          buckets.push(bucket);
-        }
-        for (const bucket of buckets) bucket.push(b);
-        const lexical = lexicalById.get(b.documentId + b.blockId);
-        if (lexical) return [{ ...lexical, score }];
-        const bytes = read(b.artifactHash);
-        let end = Math.min(b.offsetBytes + b.lengthBytes, b.offsetBytes + 1536);
-        while (end < bytes.length && (bytes[end]! & 0xc0) === 0x80) end--;
-        const excerpt = bytes.subarray(b.offsetBytes, end).toString('utf8');
-        const pdfSpans = b.pdfSpans?.flatMap((span) => {
-          const startBytes = Math.max(b.offsetBytes, span.startBytes);
-          const endBytes = Math.min(end, span.endBytes);
-          return endBytes > startBytes
-            ? [
-                {
-                  ...span,
-                  startBytes,
-                  endBytes,
-                  pageStartBytes: span.pageStartBytes + startBytes - span.startBytes,
-                  pageEndBytes: span.pageStartBytes + endBytes - span.startBytes,
-                },
-              ]
-            : [];
-        });
-        return [
-          {
-            ...b,
-            ...(pdfSpans
-              ? {
-                  pdfSpans,
-                  includesSyntheticSeparator:
-                    pdfSpans.reduce((n, s) => n + s.endBytes - s.startBytes, 0) !==
-                    end - b.offsetBytes,
-                }
-              : {}),
-            score,
-            excerpt,
-            excerptOffsetBytes: b.offsetBytes,
-            excerptBytes: end - b.offsetBytes,
-            excerptStartLine: b.startLine,
-            excerptEndLine: b.startLine + (excerpt.match(/\n/g)?.length ?? 0),
-          },
-        ];
-      });
-      const resultKey = this.hybridKey(job, binding, search, ranking, indexId);
+    if (auxiliary.kind === 'EMBED_INDEX') {
+      acceptVectors(this.store, this.artifacts, index, auxiliary, operationId, vectors);
+    } else {
+      if (
+        auxiliary.kind !== 'EMBED_QUERY' ||
+        vectors.length !== 1 ||
+        auxiliary.request.embedding!.input[0] !== search.query
+      )
+        throw new HoraeError('EMBEDDING_RESPONSE_INVALID', 'Expected the issued query input');
+      // Retain only the normalized query vector. A warm result must still
+      // recheck the generation, grant and original bytes on each use.
+      const queryVectorHash = this.artifacts.put(canonicalJson(vectors[0])).hash;
+      const resultKey = this.queryVectorKey(job, binding, search, indexId);
       this.store.putRecord('context-hybrid-result', resultKey, {
-        result: { ...result, hits },
+        result: { version: 2, queryVectorHash },
         indexId,
         queryOperationId: operationId,
         createdAt: Date.now(),
@@ -437,24 +422,36 @@ export class ContextRetrievalAuthority {
       this.store.putRecord('context-hybrid-lookup', lookup, { resultKey });
     }
   }
-  result(job: ContextJob, binding: KnowledgeBinding, search: Search): Result {
+  result(job: ContextJob, binding: KnowledgeBinding, search: Search, maxHits = Infinity) {
     const ranking = this.assertBinding(job, binding);
-    if (search.mode !== 'HYBRID') {
-      const key = digest([this.identity(job, binding, search.query), ranking]);
-      const old = this.store.getRecord<{ result: Result }>('context-lexical-result', key);
-      if (old) return old.result;
-      const result = this.corpus(binding, ranking).searchBlocks(search.query);
-      this.store.putRecord('context-lexical-result', key, { result });
-      return result;
-    }
+    const corpus = this.corpus(binding, ranking);
+    if (search.mode !== 'HYBRID') return corpus.searchBlocks(search.query, false, maxHits);
     const lookup = this.store.getRecord<{ resultKey: string }>(
       'context-hybrid-lookup',
       this.hybridLookup(job, binding, search, ranking),
     );
-    const result =
-      lookup && this.store.getRecord<{ result: Result }>('context-hybrid-result', lookup.resultKey);
-    if (!result)
+    const cached =
+      lookup &&
+      this.store.getRecord<{
+        result: { version: 2; queryVectorHash: string };
+        indexId: string;
+      }>('context-hybrid-result', lookup.resultKey);
+    if (
+      !lookup ||
+      !cached ||
+      cached.result.version !== 2 ||
+      lookup.resultKey !== this.queryVectorKey(job, binding, search, cached.indexId)
+    )
       throw new HoraeError('SEMANTIC_INDEX_NOT_READY', 'Hybrid preparation has not completed');
-    return result.result;
+    const index = this.store.getRecord<SemanticIndex>('context-semantic-index', cached.indexId);
+    if (!index || index.id !== cached.indexId || index.generationHash !== binding.generationHash)
+      throw new HoraeError('SEMANTIC_INDEX_INVALID', 'Hybrid index does not match this generation');
+    const query = readVector(
+      this.artifacts,
+      cached.result.queryVectorHash,
+      index.embedding.dimensions,
+    );
+    const similarity = semanticScores(this.artifacts, index, query);
+    return hybridSearch(corpus, search.query, similarity, this.artifacts, maxHits);
   }
 }

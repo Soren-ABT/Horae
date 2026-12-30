@@ -213,6 +213,8 @@ it('does not certify a substituted job, altered arguments, forged receipt, missi
   const { run, status, jobs } = history();
   const first = run(['worker', 'check'], 0),
     other = run(['worker', 'check'], 0);
+  if (!other.executionJobId)
+    throw new Error('Expected a second execution job for the substitution');
   for (const change of [
     { sourceOperationId: 'other' },
     { batchIndex: 1 },

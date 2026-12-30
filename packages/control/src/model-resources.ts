@@ -156,6 +156,14 @@ export class ModelResourceService {
           throw new Error('RESOURCE_VERSION_CONFLICT');
         const candidate = await this.call<FrozenResourceCandidate>('materialize', i);
         const b = candidate.slot.modelBinding;
+        const embedding = candidate.capabilities?.embedding;
+        if (
+          candidate.modelEntryId !== m.id ||
+          candidate.modelRevision !== m.revision ||
+          candidate.apiConnectionId !== m.apiConnectionId ||
+          (b.adapterProfile === 'embedding-v1') !== !!embedding
+        )
+          throw new Error('RESOURCE_VERSION_CONFLICT');
         const identity = {
           modelEntryId: i.modelEntryId,
           modelRevision: m.revision,
@@ -173,14 +181,17 @@ export class ModelResourceService {
           );
         this.activeTests.set(testKey, identity);
         try {
-          let result = await this.probes.test({
-            connectionId: b.connectionId,
-            expectedRevision: b.connectionRevision,
-          });
+          let result = await this.probes.test(
+            { connectionId: b.connectionId, expectedRevision: b.connectionRevision },
+            embedding,
+          );
           const api = await this.call<ApiConnectionRecord | null>('api', candidate.apiConnectionId);
           if (!api || api.deleted || !api.enabled || api.revision !== candidate.apiRevision)
             result = { ...result, status: 'FAILED', code: 'CONNECTION_CHANGED' };
-          else if (result.status === 'SUCCESS' || result.status === 'FAILED')
+          else if (
+            result.status === 'SUCCESS' ||
+            (result.status === 'FAILED' && result.code !== 'ACCOUNT_BUSY')
+          )
             await this.call('test.result', {
               modelEntryId: i.modelEntryId,
               revision: i.expectedRevision,

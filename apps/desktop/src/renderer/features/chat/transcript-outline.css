@@ -20,6 +20,17 @@
     color-mix(in srgb, var(--workspace-paper) 96%, transparent)
   );
 }
+.chat-transcript-stage:has(> .chat-scroll :is(a[href], button, summary):focus-visible)::after {
+  display: none;
+}
+@media (forced-colors: none) {
+  :is(.chat-scroll, .side-chat-scroll) .chat-content a[href]:focus-visible {
+    background: var(--accent-soft);
+    border-radius: 3px;
+    box-shadow: 0 0 0 2px var(--accent-soft);
+    text-decoration-thickness: 2px;
+  }
+}
 /* Use the clear margin when it can hold the entire action. */
 @container conversation-layout (min-width: 1150px) {
   .chat-workspace:not(.has-dock, .has-summary)
@@ -50,34 +61,47 @@
   justify-content: center;
   align-items: flex-end;
   padding: 10px 5px;
-  gap: 8px;
   width: 28px;
   flex: none;
   min-height: 42px;
   border-radius: var(--radius-lg);
   corner-shape: var(--curve-control);
 }
-.outline-handle span {
-  width: 9px;
+.outline-track {
+  --mark-distance: 10px;
+  display: grid;
+  gap: calc(var(--mark-distance) - 2px);
+  position: relative;
+  pointer-events: none;
+}
+.outline-track i,
+.outline-track::after {
+  width: 18px;
   height: 2px;
-  border-radius: 2px;
+  border-radius: var(--radius-pill);
+}
+.outline-track i {
+  transform: scaleX(0.5);
+  transform-origin: right;
   background: color-mix(in srgb, var(--text-muted) 55%, transparent);
-  transition:
-    width var(--motion-base) var(--ease-out),
-    background-color var(--motion-fast);
 }
-.outline-handle span:is([data-kind='question'], [data-kind='heading']) {
-  width: 14px;
+.outline-track i:is([data-kind='question'], [data-kind='heading']) {
+  transform: scaleX(0.78);
 }
-.outline-handle span[data-kind='warning'] {
+.outline-track i[data-kind='warning'] {
   background: var(--warning);
 }
-.outline-handle span[data-active] {
-  width: 18px;
+.outline-track::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto auto 0;
+  transform: translateY(calc(var(--outline-position) * var(--mark-distance)));
   background: var(--accent-strong);
 }
-.outline-handle:is(:hover, :focus-visible, [aria-expanded='true']) span:not([data-active]) {
-  width: 13px;
+.outline-handle:is(:hover, :focus-visible, [aria-expanded='true'])
+  .outline-track
+  i:not([data-kind='heading'], [data-kind='question']) {
+  transform: scaleX(0.67);
 }
 .outline-sheet {
   display: flex;
@@ -107,6 +131,7 @@
 .outline-items {
   position: relative;
   overflow-y: auto;
+  scroll-padding-block: var(--space-1);
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--line-strong) transparent;
@@ -139,7 +164,17 @@
 .outline-items button[data-kind='question']:not(:first-child) {
   margin-block-start: 6px;
 }
-.outline-items button:is([data-kind='table'], [data-kind='code']) {
+.outline-items button[data-level='H3'] {
+  padding-inline-start: var(--space-5);
+}
+.outline-items
+  button:is(
+    [data-kind='table'],
+    [data-kind='code'],
+    [data-level='H4'],
+    [data-level='H5'],
+    [data-level='H6']
+  ) {
   color: var(--text-secondary);
   padding-inline-start: 24px;
   font-size: var(--text-sm);
@@ -149,6 +184,9 @@
 }
 .outline-items button:is(:hover, :focus-visible) {
   background: var(--surface-soft);
+}
+.outline-items button:focus-visible {
+  outline: 2px solid var(--accent-strong);
 }
 .outline-items button[aria-current] {
   background: var(--accent-soft);
@@ -160,6 +198,10 @@
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-motion='reduced']) .outline-sheet {
     animation: outline-in var(--motion-base) var(--ease-out);
+  }
+  :root:not([data-motion='reduced']) .outline-track::after,
+  :root:not([data-motion='reduced']) .outline-track i {
+    transition: transform var(--motion-base) var(--ease-out);
   }
 }
 @keyframes outline-in {
@@ -174,10 +216,12 @@
   }
 }
 @media (forced-colors: active) {
-  .outline-handle span {
-    border: 1px solid ButtonText;
+  .outline-track i,
+  .outline-track::after {
+    forced-color-adjust: none;
+    background: ButtonText;
   }
-  .outline-handle span[data-active] {
-    border-color: Highlight;
+  .outline-track::after {
+    background: Highlight;
   }
 }

@@ -8,7 +8,7 @@ export function controlIdentity(raw: unknown): { id: string; hash: string } {
   return { id: `desktop:${id}`, hash: input.hash };
 }
 export function controlReceipt(
-  store: Store,
+  store: Pick<Store, 'getReceipt'>,
   raw: unknown,
 ): { found: false } | { found: true; result: unknown } {
   const identity = controlIdentity(raw);

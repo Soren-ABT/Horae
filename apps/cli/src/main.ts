@@ -6,6 +6,7 @@ const integrations = new Map<string, (args: string[]) => Promise<unknown>>([
   ['plugins', async (args) => (await import('./extensions-cli.js')).runPluginsCli(args)],
   ['skills', async (args) => (await import('./skills-cli.js')).runSkillsCli(args)],
   ['models', async (args) => (await import('./model-backends-cli.js')).runModelBackendsCli(args)],
+  ['knowledge', async (args) => (await import('./knowledge-cli.js')).runKnowledgeCli(args)],
   ['video', async (args) => (await import('./video-cli.js')).runVideoCli(args)],
   ['goal', async (args) => (await import('./goal-cli.js')).runGoalCli(args)],
   ['idle', async (args) => (await import('./idle-cli.js')).runIdleCli(args)],
@@ -104,6 +105,9 @@ Commands
   skills profile | catalog <session-id> | activate <session-id> <name> | deactivate <session-id> | propose <SKILL.md>
   review list [session-id] | show|source|approve|reject skill|experience <candidate-id>
   models list | connection|model|pool|preferences|catalog|test <input.json>
+  knowledge list --data-dir <existing-profile> [--offset <n>] [--limit <1..100>]
+  knowledge reindex <collection-id> <generation-hash> --data-dir <existing-profile> [--dry-run | --apply]
+    Preview by default. Stop the local profile before upgrading a registered public generation.
   video prompt <file> --prompt <text> [--session <id>] [--strategy native|frames|auto]
   goal list | get <session-id> | set <session-id> <objective> [--token-budget <tokens>]
   goal pause|resume <session-id> | block|complete <session-id> <reason>

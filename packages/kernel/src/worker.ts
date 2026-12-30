@@ -629,9 +629,9 @@ const endpoints: Record<WorkerRequestKind, WorkerEndpoint> = {
     apps: new McpAppAuthority(store, owner, (id) => engine.view(id).task),
   }),
   ...bindWorkerEndpoints(ExtensionRequests, {
-    globalMemory: raw => approvalWrite(() => manageGlobalMemory(store, artifacts, raw)),
-    contextSummary: raw => readContextSummary(store, artifacts, raw),
-    agentMd: raw => manageAgentMd(store,artifacts,raw),
+    globalMemory: (raw) => approvalWrite(() => manageGlobalMemory(store, artifacts, raw)),
+    contextSummary: (raw) => readContextSummary(store, artifacts, raw),
+    agentMd: (raw) => manageAgentMd(store, artifacts, raw),
     extensions: new ExtensionAuthority(store, artifacts, owner),
     skills: new SkillAuthority(store, artifacts, owner, (id) => engine.view(id).task),
     experienceReview: new ExperienceReview(store, artifacts, (id) => engine.view(id).task),

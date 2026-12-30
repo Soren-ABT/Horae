@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { watchReadingTarget } from '../../reading-target.js';
 
 // Match across styled text without changing the Markdown tree. Keep offsets,
 // not one live DOM range per hit in a potentially very long summary.
@@ -56,9 +57,12 @@ export function useSummarySearch(
 ) {
   const [matches, setMatches] = useState<ReturnType<typeof findSummaryMatches>>();
   const [index, setIndex] = useState(0);
-  const jump = useRef(false);
+  const tracking = useRef(false);
+  const previous = useRef<{ query: string; count: number } | null>(null);
   useLayoutEffect(() => {
     if (!query || !container.current) {
+      previous.current = null;
+      tracking.current = false;
       setMatches(undefined);
       return;
     }
@@ -67,8 +71,13 @@ export function useSummarySearch(
       timer = 0;
       if (!container.current) return;
       const data = findSummaryMatches(container.current, query);
-      if (reset) jump.current = true;
-      setIndex((old) => (reset ? 0 : Math.max(0, Math.min(old, data.count - 1))));
+      if (reset) tracking.current = true;
+      // Switching between the same text in the two reading modes keeps the
+      // occurrence number when Markdown exposes the same number of matches.
+      const keep =
+        !reset || (previous.current?.query === query && previous.current.count === data.count);
+      previous.current = { query, count: data.count };
+      setIndex((old) => (keep ? Math.max(0, Math.min(old, data.count - 1)) : 0));
       setMatches(data);
     }
     refresh(true);
@@ -86,12 +95,17 @@ export function useSummarySearch(
     if (!view || !matches?.count) return;
     const range = matches.rangeAt(index);
     if (!range || !view.contains(range.startContainer)) return;
-    if (jump.current) {
-      const rect = range.getBoundingClientRect();
-      view.scrollTop += rect.top - view.getBoundingClientRect().top - view.clientHeight * 0.32;
-      jump.current = false;
-    }
-    if (typeof Highlight === 'undefined' || !CSS.highlights) return;
+    const release = tracking.current
+      ? watchReadingTarget(
+          view,
+          range,
+          () => {
+            tracking.current = false;
+          },
+          () => view.clientHeight * 0.32,
+        )
+      : undefined;
+    if (typeof Highlight === 'undefined' || !CSS.highlights) return release;
     const highlights = new Highlight();
     for (let i = Math.max(0, index - 250); i < Math.min(matches.count, index + 251); i++) {
       const other = matches.rangeAt(i);
@@ -102,6 +116,7 @@ export function useSummarySearch(
     CSS.highlights.set('horae-summary-match', highlights);
     CSS.highlights.set('horae-summary-current', active);
     return () => {
+      release?.();
       if (CSS.highlights.get('horae-summary-match') === highlights)
         CSS.highlights.delete('horae-summary-match');
       if (CSS.highlights.get('horae-summary-current') === active)
@@ -110,7 +125,7 @@ export function useSummarySearch(
   }, [matches, index, container]);
   const advance = (direction: number) => {
     if (!matches?.count) return;
-    jump.current = true;
+    tracking.current = true;
     setIndex((old) => (old + direction + matches.count) % matches.count);
     if (matches.count === 1) setMatches({ ...matches });
   };

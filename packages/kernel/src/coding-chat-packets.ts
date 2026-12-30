@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Task } from '../../contracts/src/index.js';
 import { FileTargetsSchema } from '../../contracts/src/file-delivery.js';
 import { SkillCardSchema } from '../../contracts/src/skills.js';
+import { chatCheckpoint } from './coding-checkpoint.js';
 import { initialCodingSchemas } from './coding-chat-schemas.js';
 import { runtimeObjectId } from './object-state.js';
 export const chatFormat = 'coding-transcript-v1';
@@ -142,6 +143,60 @@ function sameDeliveryTargets(a: unknown, b: unknown) {
   );
 }
 
+// Name and description are also the first two literal frontmatter lines of
+// some built-in skills. Match bytes, not a YAML interpretation. Retain both
+// fields on short, multiline, quoted or otherwise unfamiliar cards.
+function initialCard(card: Row, content: string) {
+  const { sourceHash: _, ...entry } = card;
+  const { name, description, ...rest } = entry;
+  if (
+    typeof name !== 'string' ||
+    typeof description !== 'string' ||
+    description.length < 64 ||
+    description.trim() !== description ||
+    /^[>|"']|[\r\n]/.test(description) ||
+    !content.startsWith('---\nname: ' + name + '\ndescription: ' + description + '\n---\n')
+  )
+    return { ...entry, sourceHashFrom: 'contentHash' };
+  return {
+    ...rest,
+    sourceHashFrom: 'contentHash',
+    nameAndDescriptionFrom: 'active.content frontmatter',
+  };
+}
+
+// Reuse the column names across the built-in section rows, preserving every
+// title, byte of guidance and the boundary of the conditional instruction.
+function initialSections(layer: Row) {
+  const fields = ['id', 'title', 'content'];
+  const cell = (r: unknown): r is Row =>
+    record(r) &&
+    Object.keys(r).length === 3 &&
+    fields.every((k) => typeof r[k] === 'string' && r[k] !== '');
+  const { sections, afterEditWithoutExecution: after } = layer;
+  if (
+    layer.origin !== 'builtin' ||
+    typeof layer.name !== 'string' ||
+    !hash(layer.hash) ||
+    Object.keys(layer).length !== 5 ||
+    !Array.isArray(sections) ||
+    sections.length < 3 ||
+    !sections.every(cell) ||
+    !cell(after) ||
+    after.id !== 'check-blocked' ||
+    sections.some((s) => s.id === after.id)
+  )
+    return layer;
+  const tuple = (r: Row) => fields.map((k) => r[k]);
+  const { sections: _s, afterEditWithoutExecution: _a, ...rest } = layer;
+  return {
+    ...rest,
+    sectionFields: fields,
+    sections: sections.map(tuple),
+    afterEditWithoutExecution: tuple(after),
+  };
+}
+
 // Only the model copy can use aliases. Keep the selected text, source and
 // content hashes, catalog order and layer selection. Custom formats stay full.
 function initialMetadata(input: Row) {
@@ -165,9 +220,9 @@ function initialMetadata(input: Row) {
       card.contentHash === sha(content) &&
       same(card, skills.catalog[0])
     ) {
-      const {sourceHash,...entry}=card;
       const catalog = SkillCardSchema.safeParse(card).success
-        ? [{...entry,sourceHashFrom:'contentHash'}] : skills.catalog;
+        ? [initialCard(card, content)]
+        : skills.catalog;
       next.skills = { catalog, active: { cardFrom: 'skills.catalog[0]', content } };
     }
   }
@@ -189,6 +244,7 @@ function initialMetadata(input: Row) {
   )
     next.agentMd = {
       ...agentMd,
+      layers: [initialSections(agentMd.layers[0]!)],
       directory: {
         origin: 'builtin',
         fields: ['id', 'title'],
@@ -212,15 +268,117 @@ function baseProjection(ws: Row, project: unknown): Row {
     typeof baseSnapshotId !== 'string' ||
     !baseSnapshotId ||
     baseSnapshotId !== project.snapshotId
-  ) return ws;
+  )
+    return ws;
   return { ...rest, baseManifestHashAndSnapshotIdFrom: 'projectSnapshotAccess' };
 }
 
-function sameStartingWorkspace(stable: Row, project: unknown, start: Row) {
+// A new working copy may be its own snapshot. Reuse the local id only on
+// an unchanged, authorized base. Manifest and revision pins stay literal.
+function initialWorkspace(ws: Row, project: unknown): Row {
+  const base = baseProjection(ws, project);
+  if (
+    base === ws ||
+    'snapshotIdFrom' in ws ||
+    ws.sequence !== 0 ||
+    ws.manifestHash !== ws.baseManifestHash ||
+    typeof ws.id !== 'string' ||
+    ws.snapshotId !== ws.id ||
+    !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(ws.id)
+  )
+    return base;
+  const { snapshotId: _, ...other } = base;
+  return { ...other, snapshotIdFrom: 'id' };
+}
+
+function startingWorkspace(stable: Row, project: unknown, start: Row): Row | undefined {
   const visible = except(start, workspaceState);
-  // Replay full historical grants as issued. Never interpret a pointer from
-  // the input as a source. Recompute the only possible alias from frozen data.
-  return same(stable, visible) || same(baseProjection(stable, project), visible);
+  // Replay full historical grants as issued. Never dereference an arbitrary
+  // model-supplied pointer. Recompute the projection from the frozen grant.
+  if (same(stable, visible) || same(baseProjection(stable, project), visible)) return start;
+  if (start.snapshotIdFrom !== 'id' || 'snapshotId' in start) return;
+  const expected = initialWorkspace(
+    { ...stable, sequence: start.sequence, manifestHash: start.manifestHash },
+    project,
+  );
+  if (!same(except(expected, workspaceState), visible)) return;
+  const { snapshotIdFrom: _, ...rest } = start;
+  return { ...rest, snapshotId: stable.snapshotId };
+}
+
+const sharedFields = ['manifestHash', 'fileCount', 'partial', 'totalBytes'];
+// At revision zero only, the frozen manifest and counts can be identical.
+// Both source identities and permission lists stay independent. Every link
+// points to a literal field, including the original base of the workspace.
+function sharedOrigin(ws: Row, project: unknown) {
+  if (
+    !record(project) ||
+    'fromWorkspaceAccess' in project ||
+    ws.snapshotIdFrom !== 'id' ||
+    'snapshotId' in ws ||
+    ws.sequence !== 0 ||
+    ws.baseManifestHashAndSnapshotIdFrom !== 'projectSnapshotAccess' ||
+    ['baseSnapshotIdFrom', 'baseManifestHashFrom', 'baseManifestHash', 'baseSnapshotId'].some(
+      (k) => k in ws,
+    ) ||
+    !Number.isSafeInteger(ws.fileCount) ||
+    Number(ws.fileCount) < 0 ||
+    !Number.isSafeInteger(ws.totalBytes) ||
+    Number(ws.totalBytes) < 0 ||
+    typeof ws.partial !== 'boolean' ||
+    sharedFields.some((k) => ws[k] !== project[k])
+  )
+    return;
+  return {
+    projectSnapshotAccess: { ...except(project, sharedFields), fromWorkspaceAccess: sharedFields },
+    workspaceAccess: {
+      ...except(ws, ['baseManifestHashAndSnapshotIdFrom', 'snapshotIdFrom']),
+      baseSnapshotIdFrom: 'projectSnapshotAccess',
+      baseManifestHashFrom: 'manifestHash',
+      snapshotIdFrom: 'id',
+    },
+  };
+}
+
+// An abbreviated project grant supplies no authority. Validate the exact
+// paired spelling against the original grants, then use the frozen project.
+function boundStart(current: ChatPacket, ws: Row, visible: unknown): Row | undefined {
+  const { workspace, project } = current.stable;
+  if (same(project, visible)) return startingWorkspace(workspace, project, ws);
+  const start = initialWorkspace(
+    {
+      ...workspace,
+      sequence: ws.sequence,
+      manifestHash: ws.manifestHash,
+      fileCount: ws.fileCount,
+      totalBytes: ws.totalBytes,
+    },
+    project,
+  );
+  const expected = sharedOrigin(start, project);
+  if (
+    expected &&
+    same(expected.projectSnapshotAccess, visible) &&
+    same(except(expected.workspaceAccess, workspaceState), except(ws, workspaceState))
+  ) {
+    const { snapshotIdFrom: _, ...rest } = ws;
+    return { ...rest, snapshotId: workspace.snapshotId };
+  }
+}
+
+// Project-list evidence still has to match the immutable observation digest.
+// This only locates that literal in the exact first request, before issuance.
+export function visibleProjectHash(start: Row, project: Row) {
+  if ('manifestHash' in project) return project.manifestHash;
+  const ws = start.workspaceAccess;
+  if (
+    record(ws) &&
+    ws.sequence === 0 &&
+    ws.baseManifestHashFrom === 'manifestHash' &&
+    ws.baseSnapshotIdFrom === 'projectSnapshotAccess' &&
+    same(project.fromWorkspaceAccess, sharedFields)
+  )
+    return ws.manifestHash;
 }
 
 // The issued prompt is the immutable pre-transport packet. Compare only the
@@ -270,12 +428,11 @@ export function issuedPacket(text: string, initial: Row) {
   if (
     !current ||
     !same(current.p.rootAuthority, initial.rootAuthority) ||
-    !sameDeliveryTargets(initial.deliveryProgress, current.p.deliveryProgress) ||
-    !sameStartingWorkspace(current.stable.workspace, current.stable.project, ws) ||
-    !same(current.stable.project, initial.projectSnapshotAccess)
+    !sameDeliveryTargets(initial.deliveryProgress, current.p.deliveryProgress)
   )
     return;
-  return { current, start: ws };
+  const start = boundStart(current, ws, initial.projectSnapshotAccess);
+  if (start) return { current, start };
 }
 
 export function initialPacket({ p, ws, project }: ChatPacket, memorySourcesClear?: boolean) {
@@ -286,11 +443,24 @@ export function initialPacket({ p, ws, project }: ChatPacket, memorySourcesClear
     'workspaceAccess',
     'projectSnapshotAccess',
   ]);
+  // Task selection changes more often than the host's declarations. Keep
+  // their shared prefix intact without reordering any arrays or messages.
+  const { skills, taskId, ...common } = initialMetadata(
+    initialCodingSchemas(base, messages, memorySourcesClear),
+  );
+  const projectSnapshotAccess = record(project)
+    ? except(project, ['capabilityManifestHash'])
+    : project;
+  const workspaceAccess = initialWorkspace(except(ws, ['capabilityManifestHash']), project);
+  const grants = !('snapshotIdFrom' in ws || 'baseManifestHashAndSnapshotIdFrom' in ws)
+    ? sharedOrigin(workspaceAccess, projectSnapshotAccess)
+    : undefined;
   return JSON.stringify({
     codingTranscript: chatFormat,
-    ...initialMetadata(initialCodingSchemas(base, messages, memorySourcesClear)),
-    projectSnapshotAccess: record(project) ? except(project, ['capabilityManifestHash']) : project,
-    workspaceAccess: baseProjection(except(ws, ['capabilityManifestHash']), project),
+    ...common,
+    skills,
+    taskId,
+    ...(grants ?? { projectSnapshotAccess, workspaceAccess }),
     rootAuthority,
     messages,
   });
@@ -472,6 +642,7 @@ export function packetDelta(
   // An interrupted text answer can be recorded in the public transcript
   // without committing a native completion. Retain the complete public text.
   const partial = added.shift();
+  let continuationPoint = p.continuationPoint;
   if (added.length || next.ordinal - old.ordinal !== (partial ? 2 : 1)) return;
   if (partial || p.continuationPoint) {
     const point = p.continuationPoint;
@@ -484,6 +655,20 @@ export function packetDelta(
       !String(partial.text).endsWith(point.publicTail)
     )
       return;
+    // The exact interrupted answer is already the immediately preceding
+    // assistant message. Do not duplicate its untrusted text under the
+    // user role. Only the host's complete 480-code-point tail qualifies.
+    if (
+      Object.keys(point).length === 2 &&
+      point.publicTail.length >= 480 &&
+      point.publicTail.length <= 960 &&
+      !/\p{Surrogate}/u.test(point.publicTail) &&
+      Array.from(point.publicTail).length === 480
+    )
+      continuationPoint = {
+        messageId: point.messageId,
+        publicTail: { from: 'preceding assistant message', lastCodePoints: 480 },
+      };
   }
   const frontier = p.untrustedFrontierProposal;
   if (
@@ -500,6 +685,6 @@ export function packetDelta(
   )
     delta.untrustedFrontierProposal = frontier;
   if (p.codingCheckpoint && !same(p.codingCheckpoint, old.p.codingCheckpoint))
-    delta.codingCheckpoint = p.codingCheckpoint;
-  return { delta, partial };
+    delta.codingCheckpoint = chatCheckpoint(p.codingCheckpoint);
+  return { delta, partial, continuationPoint };
 }

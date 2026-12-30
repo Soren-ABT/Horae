@@ -76,7 +76,8 @@ export class KnowledgeToolAdmission {
     request.state = 'DISPATCHED';
     request.reason = null;
     request.attemptId = randomUUID();
-    if (call.name === 'knowledge.search') request.knowledgeRanking = knowledgeRanking(task.mode);
+    if (call.name === 'knowledge.search')
+      request.knowledgeRanking ??= knowledgeRanking(task.mode, bounds.indexed);
     request.attempt++;
     request.dispatchedAt = new Date().toISOString();
     request.resultBytesReserved = bounds.maxResultBytes;

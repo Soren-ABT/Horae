@@ -17,6 +17,10 @@ test('saved API models can send, switch within a chat, and survive reopening wit
     keys = { a: randomUUID(), b: randomUUID() };
   const calls: { site: string; model: string; receivedOwnKey: boolean }[] = [];
   let refuseChat = true;
+  let releaseCatalog!: () => void;
+  const firstCatalog = new Promise<void>((resolve) => {
+    releaseCatalog = resolve;
+  });
   let releaseFirst!: () => void;
   const firstChunkSeen = new Promise<void>((resolve) => {
     releaseFirst = resolve;
@@ -38,9 +42,13 @@ test('saved API models can send, switch within a chat, and survive reopening wit
         res.writeHead(404).end();
         return;
       }
-      res
-        .writeHead(200, { 'Content-Type': 'application/json' })
-        .end(JSON.stringify({ data: [{ id: shared }, { id: 'another-chat' }] }));
+      await firstCatalog;
+      const data = [
+        shared,
+        'another-chat',
+        ...Array.from({ length: 8 }, (_, i) => 'local-' + i),
+      ].map((id) => ({ id }));
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data }));
       return;
     }
     if (route !== 'chat/completions' || req.method !== 'POST') {
@@ -154,6 +162,7 @@ test('saved API models can send, switch within a chat, and survive reopening wit
     app = await launch();
     const page = await app.firstWindow();
     const capture = async (file: string) => {
+      await expect(page.locator('.workspace > .error-banner')).toHaveCount(0);
       const bytes = await app!.evaluate(async ({ BrowserWindow }) => {
         const w = BrowserWindow.getAllWindows()[0]!;
         w.webContents.invalidate();
@@ -176,16 +185,110 @@ test('saved API models can send, switch within a chat, and survive reopening wit
       await form.getByRole('button', { name: '保存连接', exact: true }).click();
       const editor = page.getByRole('form', { name: '模型配置' });
       if (site === 'a') {
-        await editor.getByLabel('API 返回的模型').selectOption(shared);
+        const manual = editor.getByLabel('模型 ID', { exact: true });
+        await manual.focus();
+        releaseCatalog();
+        const list = editor.getByRole('button', { name: '从列表选择' });
+        await expect(list).toBeVisible();
+        await expect(manual).toBeFocused();
+        await manual.fill('manual-choice');
+        await list.click();
+        const select = editor.getByLabel('API 返回的模型');
+        await expect(select).toBeFocused();
+        await expect(select).toHaveValue('manual-choice');
+        const filter = editor.getByRole('searchbox', { name: '筛选 API 模型' });
+        await filter.fill('local');
+        await filter.press('Escape');
+        await expect(filter).toHaveValue('');
+        await expect(select).toHaveValue('manual-choice');
+        await filter.fill('another chat');
+        await filter.press('Enter');
+        await expect(select).toHaveValue('another-chat');
+        await select.press('Escape');
+        const confirm = page.getByRole('dialog', { name: '放弃未保存的更改？' });
+        await expect(confirm.getByRole('button', { name: '继续编辑' })).toBeFocused();
+        await page.keyboard.press('Enter');
+        await expect(select).toBeFocused();
+        await expect(select).toHaveValue('another-chat');
+        const refresh = editor.getByRole('button', { name: '刷新模型列表' });
+        await refresh.click();
+        await expect(refresh).toBeEnabled();
+        await expect(select).toHaveValue('another-chat');
+        await select.selectOption(shared);
         await capture('choose-from-api');
       } else {
         await expect(editor.getByRole('status')).toContainText('手动填写模型 ID');
         await editor.getByLabel('模型 ID', { exact: true }).fill(shared);
       }
       await editor.getByRole('button', { name: '保存模型', exact: true }).click();
+      const summary = page.locator('.connection-summary');
+      await expect(summary.getByRole('status')).toBeFocused();
+      if (site === 'a') {
+        await expect(summary).toContainText('新会话使用 ' + shared);
+        const bulk = page.getByRole('button', { name: '批量添加', exact: true });
+        await bulk.click();
+        const batch = page.getByRole('form', { name: '批量添加模型' });
+        const filter = batch.getByRole('searchbox', { name: '筛选 API 模型' });
+        await filter.fill('another');
+        const option = batch.getByRole('checkbox', { name: 'another-chat' });
+        await option.check();
+        await option.press('Escape');
+        await expect(filter).toBeFocused();
+        await expect(filter).toHaveValue('');
+        await expect(option).toBeChecked();
+        await filter.press('Escape');
+        const confirm = page.getByRole('dialog', { name: '放弃未保存的更改？' });
+        await expect(confirm.getByRole('button', { name: '继续编辑' })).toBeFocused();
+        await confirm.getByRole('button', { name: '放弃编辑' }).click();
+        await expect(bulk).toBeFocused();
+        expect((await page.evaluate(() => window.horae.listModelResources())).models).toHaveLength(
+          1,
+        );
+        expect(
+          (await page.evaluate(() => window.horae.listModelResources())).preferences
+            .pinnedModelEntryId,
+        ).toBeNull();
+      } else {
+        await expect(summary).toContainText('新会话还没有默认模型');
+        const row = page
+          .locator('.resource-api-card')
+          .filter({ hasText: '连接 A' })
+          .locator('.resource-member')
+          .filter({ hasText: shared });
+        await row.getByRole('button', { name: '设为聊天默认' }).click();
+        await expect(summary).toContainText(shared + ' · 连接 A');
+        await expect(row.getByRole('button', { name: '默认聊天模型' })).toBeFocused();
+        await capture('explicit-default');
+      }
       await page.getByRole('button', { name: '完成设置', exact: true }).click();
     };
     await page.getByRole('button', { name: '接入模型 API' }).click();
+    await test.step('provider presets only fill the form and keep credentials separate', async () => {
+      const providers = page.getByRole('group', { name: '常用服务' });
+      await providers.getByRole('button', { name: 'DeepSeek' }).click();
+      const form = page.getByRole('form', { name: 'API 连接配置' });
+      await expect(form.getByLabel('协议', { exact: true })).toHaveValue('anthropic');
+      await expect(form.getByLabel('API 地址', { exact: true })).toHaveValue(
+        'https://api.deepseek.com/anthropic',
+      );
+      const key = form.getByLabel('API Key', { exact: true });
+      await expect(key).toBeFocused();
+      await key.fill('discarded-draft');
+      await key.press('Escape');
+      const confirm = page.getByRole('dialog', { name: '放弃未保存的更改？' });
+      await expect(confirm.getByRole('button', { name: '继续编辑' })).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(key).toBeFocused();
+      await expect(key).toHaveValue('discarded-draft');
+      await form.getByRole('button', { name: 'OpenAI' }).click();
+      await expect(key).toHaveValue('');
+      await form.getByRole('button', { name: '取消' }).click();
+      await expect(providers).toBeVisible();
+      await expect(providers.getByRole('button', { name: 'DeepSeek' })).toBeFocused();
+      expect(
+        (await page.evaluate(() => window.horae.listModelResources())).connections,
+      ).toHaveLength(0);
+    });
     await configure('a');
     await expect(page.getByRole('button', { name: '模型与协作模式', exact: true })).toContainText(
       shared,
@@ -247,6 +350,7 @@ test('saved API models can send, switch within a chat, and survive reopening wit
       const editor = page.getByRole('form', { name: '模型配置' });
       await editor.getByLabel('API 返回的模型').selectOption('another-chat');
       await editor.getByRole('button', { name: '保存模型', exact: true }).click();
+      await expect(page.locator('.connection-summary')).toContainText('新会话还没有默认模型');
       await page.getByRole('button', { name: '测试 another-chat', exact: true }).click();
       await expect(page.getByText('服务限流，请稍后再试', { exact: true })).toBeVisible();
       await page.getByRole('button', { name: '完成设置', exact: true }).click();
@@ -270,6 +374,7 @@ test('saved API models can send, switch within a chat, and survive reopening wit
     await configure('b');
     await expect(menu).toContainText('another-chat');
     await menu.click();
+    await expect(page.getByRole('menu', { name: '模型与协作模式' })).toContainText('当前会话');
     await capture('chat-switch');
     await page
       .getByRole('group', { name: '连接 B', exact: true })
@@ -376,11 +481,13 @@ test('saved API models can send, switch within a chat, and survive reopening wit
       .click();
     await expect
       .poll(() =>
-        page.evaluate(
-          async () => (await window.horae.listModelResources()).preferences.pinnedModelEntryId,
-        ),
+        page.evaluate(async () => {
+          const catalog = await window.horae.listModelResources();
+          return catalog.models.find((entry) => entry.id === catalog.preferences.pinnedModelEntryId)
+            ?.apiConnectionId;
+        }),
       )
-      .not.toBeNull();
+      .toBe(target.id);
     await close();
     app = await launch();
     const reopened = await app.firstWindow();
@@ -398,6 +505,7 @@ test('saved API models can send, switch within a chat, and survive reopening wit
       ),
     ).toBe(true);
   } finally {
+    releaseCatalog();
     releaseFirst();
     await close();
     service.closeAllConnections();

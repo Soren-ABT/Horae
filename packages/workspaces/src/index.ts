@@ -405,7 +405,7 @@ export function executeWorkspaceTool(
         oldContent = content;
         scannedBytes += content.length;
       }
-      const source = copySource(artifacts,manifest,edit);
+      const source = copySource(artifacts, manifest, edit);
       scannedBytes += source?.length ?? 0;
       const candidate = editedContent(edit, oldContent, source);
       if (!candidate.matched)

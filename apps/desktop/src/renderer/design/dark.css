@@ -8,6 +8,7 @@
   --surface: #242424;
   --surface-soft: #292929;
   --surface-sunken: #2e2e2e;
+  --surface-raised: color-mix(in srgb, var(--text) 12%, var(--surface));
   --panel: #202020;
   --composer-surface: #363636;
   --user-bubble: #2e2e2e;
@@ -20,6 +21,12 @@
   --text-inverse: #171717;
   --accent: #8ab8ff;
   --accent-strong: #a3c7ff;
+  --research-ink: #81d6bf;
+  --general-ink: #f4b58d;
+  --shadow-composer: 0 1px 3px rgb(0 0 0 / 12%), 0 10px 24px -10px rgb(0 0 0 / 24%);
+  --shadow-menu: 0 1px 4px rgb(0 0 0 / 16%), 0 16px 42px rgb(0 0 0 / 28%);
+  --shadow-overlay: 0 16px 60px rgb(0 0 0 / 40%);
+  --shadow-control: 0 1px 3px rgb(0 0 0 / 24%), inset 0 0 0 1px rgb(255 255 255 / 10%);
   --accent-soft: #303030;
   --positive: #8ed1a0;
   --positive-soft: #233a2d;

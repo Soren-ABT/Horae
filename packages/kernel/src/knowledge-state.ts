@@ -37,12 +37,20 @@ import {
   type KnowledgeCollectionPage,
   type UserKnowledgeGrant,
 } from '../../contracts/src/user-knowledge.js';
-import { loadKnowledgeGeneration, validateKnowledgeResult } from '../../knowledge/src/corpus.js';
+import { BlockRanking, BLOCK_INDEX_VERSION } from '../../knowledge/src/text-blocks.js';
+import {
+  KnowledgeCorpus,
+  loadKnowledgeGeneration,
+  validateKnowledgeResult,
+} from '../../knowledge/src/corpus.js';
+import { missingIdentifiers, pageExcerpt } from '../../knowledge/src/evidence-window.js';
+import { verifySparseIndex } from '../../knowledge/src/sparse-index.js';
 import { expectedKnowledgeCatalog } from '../../knowledge/src/catalog.js';
 import {
   validatePdfKnowledgeGeneration,
   validatePdfKnowledgeDocument,
   getPdfTextProvenance,
+  type pdfRangeLookup,
 } from '../../knowledge/src/pdf-generation.js';
 import { PDF_LIMITS } from '../../contracts/src/pdf.js';
 import type { ArtifactStore, Store } from '../../storage/src/index.js';
@@ -51,8 +59,19 @@ function fail(code: string, message: string): never {
 }
 import { paperFolderId } from '../../contracts/src/knowledge-library.js';
 
-export function knowledgeRanking(mode: Mode): KnowledgeRanking {
+export function knowledgeRanking(mode: Mode, indexed = false): KnowledgeRanking {
+  if (indexed) return mode === 'research' ? 'research-v3' : 'standard-v2';
   return mode === 'research' ? 'research-v2' : 'standard-v1';
+}
+
+function libraryRanking(query: string) {
+  try {
+    return new BlockRanking(query, BLOCK_INDEX_VERSION, { fields: true });
+  } catch (error) {
+    if (error instanceof Error && error.message === 'INVALID_QUERY')
+      fail('INVALID_QUERY', 'Enter a phrase with 1 to 64 distinct searchable terms.');
+    throw error;
+  }
 }
 
 export class KnowledgeAuthority {
@@ -61,17 +80,21 @@ export class KnowledgeAuthority {
     const summaries = this.store
       .listRecords<{ summary: KnowledgeSummary }>('knowledge-collection')
       .map((record) => KnowledgeSummarySchema.parse(record.summary))
-      .filter(summary => !input.folder || (paperFolderId(summary.id)??summary.id)===input.folder)
+      .filter(
+        (summary) => !input.folder || (paperFolderId(summary.id) ?? summary.id) === input.folder,
+      )
       .sort((a, b) =>
         a.id < b.id ? -1 : a.id > b.id ? 1 : a.generationHash < b.generationHash ? -1 : 1,
       );
+    const content = input.scope === 'content';
     const catalogHash = createHash('sha256')
       .update(
         canonicalJson({
           version: 1,
           generations: summaries.map((summary) => [summary.id, summary.generationHash]),
           query: input.query,
-          ...(input.folder ? {folder:input.folder} : {}),
+          ...(content ? { scope: 'content', ranking: 'standard-v2' } : {}),
+          ...(input.folder ? { folder: input.folder } : {}),
           sort: input.sort,
           mediaType: input.mediaType ?? null,
         }),
@@ -81,30 +104,51 @@ export class KnowledgeAuthority {
       fail('KNOWLEDGE_LIBRARY_CHANGED', 'The library or search changed. Reload the first page.');
     const needle = input.query.toLowerCase();
     const rows: KnowledgeLibraryPage['items'] = [];
+    const ranking = content ? libraryRanking(input.query) : undefined;
+    const candidates = new Map<string, KnowledgeLibraryPage['items'][number]>();
+    const pdf = new Map<string, ReturnType<typeof pdfRangeLookup>>();
     for (const summary of summaries) {
-      const generation = this.load({
-        collectionId: summary.id,
-        generationHash: summary.generationHash,
-      });
+      const corpus = new KnowledgeCorpus(this.artifacts.directory, summary.generationHash);
+      const generation = corpus.generation;
+      if (generation.collectionId !== summary.id)
+        fail('KNOWLEDGE_SCOPE_MISMATCH', 'Generation belongs to a different collection');
+      if (ranking) {
+        for (const [key, provenance] of corpus.contributeLibrary(ranking, input.mediaType))
+          pdf.set(key, provenance);
+      }
       for (const document of generation.documents) {
         if (input.mediaType && document.mediaType !== input.mediaType) continue;
         if (
+          !ranking &&
           needle &&
           !`${document.title}\n${document.path}\n${summary.label}`.toLowerCase().includes(needle)
         )
           continue;
-        rows.push({
+        const row = {
           ...document,
           collectionId: summary.id,
           collectionLabel: summary.label,
           generationHash: summary.generationHash,
           importedAt: generation.createdAt,
-        });
+        };
+        if (ranking) candidates.set(summary.generationHash + ':' + document.id, row);
+        else rows.push(row);
       }
     }
+    // First order cheap candidate metadata. A page only needs excerpts and
+    // original PDF coordinates for the selected rows.
+    const matches = ranking?.ranked(true);
+    const byRow = new Map<(typeof rows)[number], NonNullable<typeof matches>['ranked'][number]>();
+    if (matches)
+      for (const match of matches.ranked) {
+        const row = candidates.get(match.row.documentId)!;
+        byRow.set(row, match);
+        rows.push(row);
+      }
     const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
     rows.sort(
       (a, b) =>
+        (byRow.get(b)?.score ?? 0) - (byRow.get(a)?.score ?? 0) ||
         (input.sort === 'recent'
           ? compare(b.importedAt, a.importedAt)
           : compare(a.title, b.title)) ||
@@ -117,12 +161,32 @@ export class KnowledgeAuthority {
       fail('INVALID_KNOWLEDGE_CURSOR', 'Cursor is outside the search results.');
     const items = rows.slice(offset, offset + input.limit),
       next = offset + items.length;
+    if (matches)
+      for (const row of items) {
+        const raw = matches.render(byRow.get(row)!);
+        const provenance = pdf.get(raw.documentId);
+        const hit = pageExcerpt(raw, provenance, input.query);
+        const page = provenance?.(hit.excerptOffsetBytes, hit.excerptBytes).pdfSpans[0];
+        const unmatchedIdentifiers = missingIdentifiers(input.query, hit.excerpt);
+        row.match = {
+          excerpt: hit.excerpt,
+          score: hit.score,
+          startLine: hit.excerptStartLine,
+          endLine: hit.excerptEndLine,
+          offsetBytes: hit.excerptOffsetBytes,
+          bytesRead: hit.excerptBytes,
+          ...(page ? { pageIndex: page.pageIndex } : {}),
+          ...(unmatchedIdentifiers.length ? { unmatchedIdentifiers } : {}),
+        };
+      }
     return {
       items,
       total: rows.length,
       catalogHash,
       nextCursor: next < rows.length ? { catalogHash, offset: next } : null,
-      searchScope: 'all-registered-document-names-and-sources',
+      searchScope: content
+        ? 'all-registered-document-content'
+        : 'all-registered-document-names-and-sources',
     };
   }
   constructor(
@@ -186,9 +250,7 @@ export class KnowledgeAuthority {
     };
     if (canonicalJson(expected) !== canonicalJson(summary))
       fail('KNOWLEDGE_SUMMARY_MISMATCH', 'Summary differs from immutable generation');
-    for (const document of generation.documents)
-      if (this.artifacts.read(document.artifactHash).length !== document.size)
-        fail('KNOWLEDGE_DOCUMENT_MISMATCH', 'Document size differs');
+    verifySparseIndex(this.artifacts, generation);
     validatePdfKnowledgeGeneration(this.artifacts.directory, generation);
     return summary;
   }
@@ -571,6 +633,7 @@ export class KnowledgeAuthority {
             PDF_LIMITS.manifestBytes
         : 0;
     return {
+      indexed: !!generation.sparseIndex,
       maxResultBytes: 32768,
       maxScannedBytes:
         call.name === 'knowledge.search'

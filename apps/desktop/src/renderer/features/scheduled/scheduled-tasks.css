@@ -216,11 +216,14 @@
   position: absolute;
   top: 32px;
   right: 0;
-  z-index: 40;
+  z-index: var(--z-popover);
   width: 158px;
+  max-height: calc(100dvh / var(--app-ui-scale, 1) - 120px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 8px 6px;
   border: 1px solid var(--line-strong);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--surface);
   box-shadow: var(--shadow-menu);
 }
@@ -277,6 +280,10 @@
   font-size: var(--text-base);
   color: var(--text);
 }
+.scheduled-search:has(input:focus-visible) {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: -2px;
+}
 .scheduled-search input:focus-visible {
   outline: none;
 }
@@ -311,8 +318,8 @@
   color: var(--text-muted);
   opacity: 0;
   transition:
-    transform 0.15s ease,
-    opacity 0.12s ease;
+    transform var(--motion-base) var(--ease-out),
+    opacity var(--motion-fast) var(--ease-out);
 }
 /* The reference only shows the disclosure on collapsed groups (and on hover). */
 .scheduled-group-label:hover .scheduled-group-chevron,
@@ -360,7 +367,8 @@
 .scheduled-task-menu:focus-visible,
 .scheduled-menu button:focus-visible,
 .scheduled-popover button:focus-visible {
-  outline: none;
+  outline: 2px solid var(--accent-ring);
+  outline-offset: -2px;
   background: var(--surface-sunken);
   color: var(--text);
 }
@@ -374,12 +382,13 @@
     flip-inline,
     flip-block flip-inline;
   margin: 3px 0;
-  width: min(225px, calc(100vw - 16px));
-  max-height: calc(100dvh - 12px);
+  width: min(225px, calc(100dvw / var(--app-ui-scale, 1) - var(--space-4)));
+  max-height: calc(100dvh / var(--app-ui-scale, 1) - var(--space-4));
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 6px;
   border: 1px solid var(--line-strong);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--surface);
   box-shadow: var(--shadow-menu);
   flex-direction: column;
@@ -407,8 +416,8 @@
   background: var(--surface-soft);
 }
 .scheduled-menu button:disabled {
-  opacity: 0.45;
-  cursor: default;
+  opacity: 0.38;
+  cursor: not-allowed;
 }
 .scheduled-menu button.is-danger,
 .scheduled-menu button.is-danger > svg {
@@ -423,9 +432,9 @@
   color: var(--danger);
 }
 .scheduled-sidebar :is(.scheduled-sidebar-row, .scheduled-group-label, .icon-button):focus-visible,
-.scheduled-card:focus-visible,
-.scheduled-dialog :is(button, select):focus-visible {
-  outline: none;
+.scheduled-card:focus-visible {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: -2px;
   color: var(--accent-strong);
   background-color: var(--surface-sunken);
 }
@@ -434,27 +443,14 @@
   opacity: 1;
 }
 
-.scheduled-dialog-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  padding: 54px 18px 16px;
-  background: rgb(35 35 35 / 9%);
-  backdrop-filter: blur(1.5px);
+.ui-dialog-layer > .scheduled-dialog[aria-modal='true'] {
+  max-height: min(780px, 100%);
 }
 .scheduled-dialog {
   width: min(580px, 100%);
-  max-height: min(780px, calc(100dvh / var(--app-ui-scale, 1) - 70px));
   display: flex;
   flex-direction: column;
   padding: 18px 20px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--line);
-  background: var(--surface);
-  box-shadow: var(--shadow-overlay);
 }
 .scheduled-dialog-body {
   min-height: 0;
@@ -476,17 +472,18 @@
   font-weight: 500;
 }
 .scheduled-dialog :is(.scheduled-dialog-name, .scheduled-dialog-text):focus-visible {
-  outline: none;
-  box-shadow: none;
   border-color: var(--accent);
   caret-color: var(--accent-strong);
+}
+.scheduled-dialog :is(.scheduled-dialog-name, .scheduled-dialog-text)::placeholder {
+  color: var(--text-muted);
 }
 .scheduled-dialog-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex: none;
-  min-min-height: 32px;
+  min-height: 32px;
   margin-bottom: 12px;
 }
 .scheduled-dialog-head h2 {
@@ -672,6 +669,7 @@
   height: 36px;
   margin-top: 6px;
   padding: 0 4px;
+  border-radius: var(--radius-md);
   font-size: var(--text-base);
   color: var(--text);
 }
@@ -715,11 +713,6 @@
   margin-top: 14px;
 }
 
-@media (prefers-reduced-transparency: reduce) {
-  .scheduled-dialog-backdrop {
-    backdrop-filter: none;
-  }
-}
 @media (hover: none), (pointer: coarse) {
   .scheduled-task-menu {
     opacity: 1;
@@ -742,9 +735,6 @@
 .scheduled-button.is-primary {
   background: var(--text);
   color: var(--text-inverse);
-}
-.scheduled-button:disabled {
-  opacity: 0.5;
 }
 .scheduled-dialog-error,
 .scheduled-sidebar-error {

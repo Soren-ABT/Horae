@@ -1,3 +1,4 @@
+import { showTaskHandoff } from './task-mode.js';
 import { locale, t } from './i18n.js';
 import { Activity, useMemo, useState } from 'react';
 import { DocumentReader } from './document-reader.js';
@@ -6,7 +7,8 @@ import { LatexWorkbench } from './latex-workbench.js';
 import { RevisionLatex } from './revision-latex.js';
 import { PaperDock, PaperResultsProvider } from './paper-results.js';
 import { ChangeReview } from './features/chat/change-card.js';
-import { ChatContent, DockPanel } from './features/chat/chat-ui.js';
+import { DockPanel } from './features/chat/chat-ui.js';
+import { ChatContent } from './features/chat/chat-content.js';
 import { shouldSubmitOnEnter } from './features/settings/preferences.js';
 import {
   PlanPanel,
@@ -514,6 +516,7 @@ export function WorkspaceView(props: WorkspaceViewProps) {
       }
     >
       <div
+        data-work-mode={props.view.task.mode}
         className={
           'chat-workspace' +
           (props.panel ? ' has-dock' : '') +
@@ -522,6 +525,7 @@ export function WorkspaceView(props: WorkspaceViewProps) {
       >
         <TaskOverview
           task={props.task}
+          onMode={() => showTaskHandoff(props)}
           awaitingApproval={props.awaitingApproval}
           host={props.headerToolsHost}
           workspaceOpen={props.panel !== null}

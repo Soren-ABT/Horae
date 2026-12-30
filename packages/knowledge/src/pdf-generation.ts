@@ -26,6 +26,7 @@ import {
 } from '../../contracts/src/pdf.js';
 import { ArtifactStore } from '../../storage/src/artifacts.js';
 import { BLOCK_INDEX_VERSION } from './text-blocks.js';
+import { buildSparseIndex } from './sparse-index.js';
 
 const sha = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const decode = (bytes: Uint8Array) =>
@@ -247,12 +248,11 @@ export function createPdfKnowledgeGeneration(
       })),
       totalBytes: ordered.reduce((sum, input) => sum + input.originalSize, 0),
     });
-    if (previousGenerationHash) {
-      const previous = KnowledgeGenerationSchema.parse(
-        JSON.parse(decode(artifacts.read(previousGenerationHash))),
-      );
-      if (previous.collectionId !== collection.id) throw new Error('KNOWLEDGE_COLLECTION_MISMATCH');
-    }
+    const previous = previousGenerationHash
+      ? KnowledgeGenerationSchema.parse(JSON.parse(decode(artifacts.read(previousGenerationHash))))
+      : undefined;
+    if (previous && previous.collectionId !== collection.id)
+      throw new Error('KNOWLEDGE_COLLECTION_MISMATCH');
     const manifests: ReturnType<typeof createPdfKnowledgeGeneration>['manifests'] = [];
     const documents = ordered.map((input) => {
       const parsed = ParsedPdfDocumentSchema.parse(input.parsed);
@@ -338,6 +338,7 @@ export function createPdfKnowledgeGeneration(
       inputManifestHash: artifacts.put(canonicalJson(inputManifest)).hash,
       consistency: 'per-file-capture',
       indexVersion: BLOCK_INDEX_VERSION,
+      sparseIndex: buildSparseIndex(artifacts, documents, previous?.sparseIndex, true),
       documents,
       totalBytes: documents.reduce((sum, document) => sum + document.size, 0),
       excludedCount: 0,

@@ -10,12 +10,16 @@ import {
   resourceError,
 } from '../apps/desktop/src/renderer/model-resources.js';
 import {
+  chatModelLabel,
   collaborationSelection,
   newChatIssue,
   ResourceComposerOptions,
   resourceReady,
   resourceModelLabel,
 } from '../apps/desktop/src/renderer/resource-composer.js';
+import { chatDefaultSummary } from '../apps/desktop/src/renderer/resource-settings/connection-overview.js';
+import { connectionServices } from '../apps/desktop/src/renderer/resource-settings/connection-services.js';
+import { chatModelNames } from '../apps/desktop/src/renderer/features/chat/chat-model-names.js';
 import { ExistingPoolMemberRow } from '../apps/desktop/src/renderer/resource-settings/resource-pool-rows.js';
 import { eligibleMembers } from '../apps/desktop/src/renderer/resource-settings/resource-presentation.js';
 import { UltraGraph } from '../apps/desktop/src/renderer/ultra-graph.js';
@@ -78,6 +82,122 @@ const catalog: ModelResourceCatalog = {
   },
 };
 const noMoney = /计费|费率|计价|费用|金额|microUSD|美元|USD/;
+describe('API setup and explicit model choices', () => {
+  const single: ModelResourceCatalog = { ...catalog, pools: [] };
+  const first = single.models[0]!;
+  const second = { ...first, id: 'second', label: '第二模型', model: 'other' };
+
+  it('offers presets with no side effects and keeps the generic entry available', () => {
+    const onChange = vi.fn();
+    const html = renderToStaticMarkup(
+      createElement(ModelResourceSettings, {
+        catalog: { ...single, connections: [], models: [] },
+        onChange,
+        enabled: true,
+        section: 'connections',
+      }),
+    );
+    expect(html).toContain('添加 API');
+    expect(html).toContain('常用服务');
+    expect(html).toContain('DeepSeek');
+    expect(html).not.toContain('API Key');
+    expect(onChange).not.toHaveBeenCalled();
+    const form = renderToStaticMarkup(
+      createElement(ApiConnectionEditor, {
+        service: connectionServices.find((item) => item.label === 'DeepSeek'),
+        connections: [],
+        onSave: vi.fn(),
+        onCancel: vi.fn(),
+      }),
+    );
+    expect(form).toContain('https://api.deepseek.com/anthropic');
+    expect(form).toMatch(/value="anthropic" selected/);
+    expect(form).not.toContain('已保存，留空保留');
+  });
+
+  it('distinguishes an automatic single candidate, a pending choice and an explicit pin', () => {
+    expect(chatDefaultSummary(single)).toMatchObject({ title: '新会话使用 执行模型' });
+    expect(chatDefaultSummary(single).detail).toContain('只有一个聊天模型');
+    const many = { ...single, models: [first, second] };
+    expect(chatDefaultSummary(many).title).toBe('新会话还没有默认模型');
+    expect(resourceReady(many)).toBe(false);
+    const pinned = { ...many, preferences: { ...many.preferences, pinnedModelEntryId: 'second' } };
+    expect(chatDefaultSummary(pinned).title).toBe('新会话使用 第二模型');
+    expect(chatDefaultSummary(pinned).detail).toContain('已有会话保留原配置');
+    expect(single.preferences.pinnedModelEntryId).toBeNull();
+  });
+
+  it('keeps stale pins, non-chat models and missing Ultra roles out of the ready summary', () => {
+    expect(chatDefaultSummary({ ...single, models: [] }).title).toBe('已保存 API 连接');
+    expect(
+      chatDefaultSummary({
+        ...single,
+        models: [{ ...first, capabilities: { ...first.capabilities, structuredText: false } }],
+      }).title,
+    ).toBe('尚无可用的聊天模型');
+    expect(
+      chatDefaultSummary({
+        ...single,
+        preferences: { ...single.preferences, pinnedModelEntryId: 'deleted' },
+      }).title,
+    ).toContain('不可用');
+    const incomplete: ModelResourceCatalog = {
+      ...catalog,
+      preferences: { ...catalog.preferences, strategy: 'ULTRA' },
+    };
+    expect(chatDefaultSummary(incomplete).title).toContain('指挥者');
+    const html = renderToStaticMarkup(
+      createElement(ModelResourceSettings, {
+        catalog: incomplete,
+        enabled: true,
+        section: 'connections',
+        onChange: vi.fn(),
+      }),
+    );
+    expect(html).toContain('新会话改用单执行者');
+    expect(html).not.toContain('设为聊天默认');
+  });
+
+  it('identifies aliases across providers, configurations and frozen task references', () => {
+    const overlapping = {
+      ...single,
+      connections: [...single.connections, { ...single.connections[0]!, id: 'api-2' }],
+      models: [
+        first,
+        { ...first, id: 'same-name', model: 'other-id' },
+        { ...first, id: 'same-id' },
+        { ...first, id: 'other-source', apiConnectionId: 'api-2' },
+      ],
+    };
+    const names = chatModelNames(overlapping);
+    expect(names.providers.get('api')).toBe('DeepSeek #1');
+    expect(names.providers.get('api-2')).toBe('DeepSeek #2');
+    expect(names.details.get('same-name')).toBe('other-id');
+    expect(names.details.get('same-id')).toBe('deepseek-flash #2');
+    expect(chatModelLabel(overlapping, first)).toBe('执行模型 · deepseek-flash #1 · DeepSeek #1');
+    expect(
+      chatModelLabel(overlapping, {
+        modelEntryId: 'same-id',
+        label: first.label,
+        apiConnectionId: first.apiConnectionId,
+      }),
+    ).toBe('执行模型 · deepseek-flash #2 · DeepSeek #1');
+    expect(chatModelLabel(overlapping, overlapping.models[3]!)).toBe('执行模型 · DeepSeek #2');
+    const html = renderToStaticMarkup(
+      createElement(ModelResourceSettings, {
+        catalog: overlapping,
+        enabled: true,
+        section: 'connections',
+        onChange: vi.fn(),
+      }),
+    );
+    expect(html).toContain('<strong>DeepSeek #1</strong>');
+    expect(html).toContain('<strong>DeepSeek #2</strong>');
+    expect(html).toContain('<small>deepseek-flash #2</small>');
+    expect(html).toContain('aria-label="编辑模型 执行模型 · deepseek-flash #1 · DeepSeek #1"');
+  });
+});
+
 describe('role model resources interface', () => {
   it('shows seven configurable roles and no duplicate topology or secret form', () => {
     const html = renderToStaticMarkup(

@@ -1,0 +1,111 @@
+.task-mode-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 31px;
+  min-height: 31px;
+  gap: 6px;
+  padding-inline: 9px;
+  margin-inline-end: var(--space-1);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  white-space: nowrap;
+  border-radius: var(--radius-track);
+  corner-shape: var(--curve-control);
+  background-color: color-mix(in srgb, var(--mode-ink) 6%, var(--surface));
+  color: var(--mode-ink);
+  transition:
+    color var(--motion-base) var(--ease-out),
+    background-color var(--motion-fast) var(--ease-out);
+}
+.task-mode-link:is(:hover, :focus-visible) {
+  background-color: color-mix(in srgb, var(--mode-ink) 12%, var(--surface));
+}
+@container conversation-header (width < 620px) {
+  .task-mode-link {
+    padding-inline: 0;
+    margin-inline-end: 0;
+  }
+  .task-mode-link span {
+    display: none;
+  }
+}
+@container conversation-header (width < 310px) {
+  .task-mode-link {
+    display: none;
+  }
+}
+.handoff-mode {
+  container: handoff-mode / inline-size;
+  min-width: 0;
+}
+.handoff-mode .handoff-mode-options {
+  display: grid;
+  width: 100%;
+}
+.handoff-mode .handoff-mode-options button {
+  min-height: 34px;
+  padding: 4px;
+}
+.handoff-mode .handoff-mode-options button.is-selected {
+  color: var(--mode-ink);
+}
+.handoff-mode .handoff-preview {
+  display: grid;
+  gap: 2px;
+  margin: 10px 2px 0;
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.handoff-mode .handoff-preview strong {
+  font-weight: 600;
+  color: var(--mode-ink);
+  transition: color var(--motion-base) var(--ease-out);
+}
+@container handoff-mode (width < 23em) {
+  .handoff-mode-options svg {
+    display: none;
+  }
+}
+.task-handoff .handoff-body > :is(p, small),
+.task-handoff > details > summary span {
+  color: var(--text-secondary);
+  line-height: 1.55;
+}
+.task-handoff > details {
+  scroll-margin-block-start: 10px;
+}
+.task-handoff > details > summary {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-height: 36px;
+  font-weight: 550;
+  color: var(--text);
+}
+.task-handoff > details > summary span {
+  font-weight: 400;
+  font-size: var(--text-sm);
+}
+.task-handoff .handoff-body :is(label, select, input) {
+  min-width: 0;
+  max-width: 100%;
+}
+.chat-workspace[data-work-mode] .chat-input {
+  caret-color: var(--mode-ink);
+}
+.chat-workspace:is([data-work-mode='research'], [data-work-mode='general'])
+  .chat-column
+  .chat-message.from-user {
+  background: color-mix(in srgb, var(--mode-ink) 9%, var(--surface));
+}
+.chat-workspace[data-work-mode] .chat-composer:has(.chat-input:focus) {
+  border-color: color-mix(in srgb, var(--mode-ink) 44%, var(--line-strong));
+}
+@media (forced-colors: active) {
+  .task-mode-link {
+    border: 1px solid ButtonText;
+  }
+}

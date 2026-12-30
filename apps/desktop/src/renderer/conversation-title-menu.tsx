@@ -1,5 +1,6 @@
 import { t } from './i18n.js';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { DialogLayer } from './ui/dialog-layer.js';
 import {
   modes,
   setSummaryMode,
@@ -14,7 +15,13 @@ import type {
 } from '../../../../packages/contracts/src/navigation.js';
 import type { z } from 'zod';
 import { Icon } from './icons.js';
-import { navigateMenu } from './ui/menu-navigation.js';
+import {
+  detailsMenuEvents,
+  dismissDetailsMenu,
+  focusMenuItem,
+  menuOwnsKey,
+} from './ui/menu-navigation.js';
+import { useDialogFocus } from './ui/focus-surface.js';
 import './conversation-title-menu.css';
 
 type ConversationUpdate = z.infer<typeof UpdateConversationInputSchema>;
@@ -35,17 +42,12 @@ export function ConversationTitleMenu({
   const [compact, setCompact] = useCompactPreference(preference);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-  const trigger = useRef<HTMLElement>(null);
   const menu = useRef<HTMLDetailsElement>(null);
-  const { summaryMenu, setSummaryMenu, modeButton } = useMenuLevel(menu, trigger);
+  const { summaryMenu, setSummaryMenu, modeButton } = useMenuLevel(menu);
   const dismiss = () => {
-    if (menu.current) menu.current.open = false;
-    trigger.current?.focus();
+    if (menu.current) dismissDetailsMenu(menu.current);
   };
-  const closeRename = () => {
-    setRenaming(false);
-    requestAnimationFrame(() => trigger.current?.focus());
-  };
+  const closeRename = () => setRenaming(false);
   const save = async (input: ConversationUpdate) => {
     if (busy || saving) return;
     setSaving(true);
@@ -62,45 +64,33 @@ export function ConversationTitleMenu({
         ref={menu}
         className="conversation-menu title-conversation-menu"
         data-compact={compact || undefined}
+        onBlur={detailsMenuEvents.onBlur}
         onToggle={({ currentTarget }) => {
           if (!currentTarget.open) setSummaryMenu(false);
-          if (currentTarget.open && !currentTarget.querySelector('[role="menu"] button:focus'))
-            currentTarget
-              .querySelector<HTMLButtonElement>('[role="menu"] button:not(:disabled)')
-              ?.focus();
+          else detailsMenuEvents.onToggle({ currentTarget });
         }}
         onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+          if (!menuOwnsKey(event)) return;
           const details = event.currentTarget;
-          if (details.open && summaryMenu && event.key === 'ArrowLeft') {
+          if (
+            details.open &&
+            summaryMenu &&
+            (event.key === 'ArrowLeft' || event.key === 'Escape')
+          ) {
             event.preventDefault();
             event.stopPropagation();
-            setSummaryMenu(false);
+            if (!event.repeat) setSummaryMenu(false);
             return;
           }
-          if (event.key === 'Tab' && details.open) {
-            dismiss();
-            return;
-          }
-          if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-          if (!details.open || event.target === trigger.current) {
+          if (!details.open && (event.key === 'Home' || event.key === 'End')) {
             event.preventDefault();
             event.stopPropagation();
             details.open = true;
-            const items = details.querySelectorAll<HTMLButtonElement>(
-              '[role="menu"] button:not(:disabled)',
-            );
-            const last = event.key === 'End' || event.key === 'ArrowUp';
-            items[last ? items.length - 1 : 0]?.focus();
-          } else navigateMenu(event);
+            focusMenuItem(details, event.key === 'End' ? 'last' : 'first');
+          } else detailsMenuEvents.onKeyDown(event);
         }}
       >
-        <summary
-          ref={trigger}
-          aria-label={t('当前聊天菜单')}
-          aria-haspopup="menu"
-          title={t('聊天选项')}
-        >
+        <summary aria-label={t('当前聊天菜单')} aria-haspopup="menu" title={t('聊天选项')}>
           <Icon name="chevron" size={14} />
         </summary>
         {summaryMenu ? (
@@ -161,10 +151,10 @@ export function ConversationTitleMenu({
               aria-haspopup="menu"
               onClick={() => setSummaryMenu(true)}
               onKeyDown={(event) => {
-                if (event.key === 'ArrowRight') {
+                if (menuOwnsKey(event) && event.key === 'ArrowRight') {
                   event.preventDefault();
                   event.stopPropagation();
-                  setSummaryMenu(true);
+                  if (!event.repeat) setSummaryMenu(true);
                 }
               }}
             >
@@ -256,43 +246,19 @@ function RenameConversation({
   save: (input: ConversationUpdate) => Promise<void>;
 }) {
   const [name, setName] = useState(conversation.title);
+  const dismiss = () => {
+    if (!saving) closeRename();
+  };
+  const panel = useDialogFocus<HTMLFormElement>(true, dismiss);
   return (
-    <div
-      className="dialog-backdrop"
-      role="presentation"
-      onPointerDown={(event) => {
-        if (event.target === event.currentTarget && !saving) closeRename();
-      }}
-    >
+    <DialogLayer className="dialog-backdrop" onDismiss={dismiss}>
       <form
+        ref={panel}
+        tabIndex={-1}
         className="project-dialog rename-dialog"
         role="dialog"
         aria-modal="true"
         aria-label={t('重命名聊天')}
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-          if (event.key === 'Escape') {
-            event.preventDefault();
-            event.stopPropagation();
-            if (!saving) closeRename();
-          }
-          if (event.key === 'Tab') {
-            const elements = Array.from(
-              event.currentTarget.querySelectorAll<HTMLElement>(
-                'button:not(:disabled),input:not(:disabled)',
-              ),
-            );
-            const first = elements[0],
-              last = elements.at(-1);
-            if (event.shiftKey && document.activeElement === first) {
-              event.preventDefault();
-              last?.focus();
-            } else if (!event.shiftKey && document.activeElement === last) {
-              event.preventDefault();
-              first?.focus();
-            }
-          }
-        }}
         onSubmit={(event) => {
           event.preventDefault();
           if (!name.trim() || busy || saving) return;
@@ -309,7 +275,7 @@ function RenameConversation({
       >
         <h2>{t('重命名聊天')}</h2>
         <input
-          autoFocus
+          data-initial-focus
           onFocus={(event) => event.currentTarget.select()}
           aria-label={t('聊天名称')}
           maxLength={SESSION_TITLE_LIMIT}
@@ -331,44 +297,16 @@ function RenameConversation({
           </button>
         </div>
       </form>
-    </div>
+    </DialogLayer>
   );
 }
-function useMenuLevel(
-  menu: React.RefObject<HTMLDetailsElement | null>,
-  trigger: React.RefObject<HTMLElement | null>,
-) {
+function useMenuLevel(menu: React.RefObject<HTMLDetailsElement | null>) {
   const [summaryMenu, setSummaryMenu] = useState(false);
   const modeButton = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (!menu.current?.open) return;
-    if (summaryMenu)
-      menu.current.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus();
-    else modeButton.current?.focus();
-  }, [summaryMenu]);
-  useEffect(() => {
-    const escape = (event: KeyboardEvent) => {
-      if (
-        event.key !== 'Escape' ||
-        event.isComposing ||
-        event.defaultPrevented ||
-        !menu.current?.open ||
-        document.querySelector(
-          '[data-window-menu-open],[data-search-palette-open],[aria-modal="true"]',
-        )
-      )
-        return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (summaryMenu) {
-        setSummaryMenu(false);
-        return;
-      }
-      menu.current.open = false;
-      trigger.current?.focus();
-    };
-    document.addEventListener('keydown', escape, true);
-    return () => document.removeEventListener('keydown', escape, true);
+    if (summaryMenu) focusMenuItem(menu.current);
+    else modeButton.current?.focus({ preventScroll: true });
   }, [summaryMenu]);
 
   return { summaryMenu, setSummaryMenu, modeButton };

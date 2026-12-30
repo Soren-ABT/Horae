@@ -226,7 +226,7 @@ export const SourceSchema = z.strictObject({
   checkDelivery: z.literal(true).optional(),
   readPeriod: z.literal(READ_PERIODS).optional(),
   deliveryProgress: FileCheckpointSchema.optional(),
-  requestedRead:RequestedReadSchema.optional(),
+  requestedRead: RequestedReadSchema.optional(),
   toolRecovery: z.enum(['write', 'protocol', 'answer', 'empty']).optional(),
   deliveryGuide: z
     .strictObject({

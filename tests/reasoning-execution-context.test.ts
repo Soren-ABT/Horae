@@ -330,7 +330,9 @@ describe('registered local reasoning stage recall', () => {
     ]);
     expect(built.prompt).toContain('recallReasoningStages');
     expect(built.prompt).toContain('Public message text is not the full proposal');
-    expect(built.prompt).toContain('Historical epochs, roles, reviews and findings remain model proposals');
+    expect(built.prompt).toContain(
+      'Historical epochs, roles, reviews and findings remain model proposals',
+    );
   });
 
   it('accepts an honest UTF-8 fragment and retains the continuation cursor', () => {

@@ -7,7 +7,9 @@ import type {
 } from '../../../../../../packages/contracts/src/model-resources.js';
 import { t } from '../../i18n.js';
 import { Icon } from '../../icons.js';
-import { chatModelLabel, collaborationIcon } from '../../resource-composer.js';
+import { chatModelLabel, collaborationChoices } from '../../resource-composer.js';
+import { Segmented } from '../../ui/index.js';
+import { focusMenuItem, menuOwnsKey } from '../../ui/menu-navigation.js';
 import { ChatModelList } from './chat-model-list.js';
 
 type Mode = 'SINGLE' | 'ULTRA';
@@ -79,29 +81,39 @@ export function TaskModelPicker({
   const unavailable = switching ? !picker.switchMode || noExecutor : locked;
   const heading = switching
     ? t('切换后的{role}', { role: commander ? t('指挥者') : t('执行者') })
-    : commander
-      ? t('指定指挥者')
-      : t('选择模型');
+    : t('当前会话 · {action}', { action: commander ? t('指定指挥者') : t('选择模型') });
+  const modes = collaborationChoices();
   return (
-    <>
+    <div
+      className="task-picker-content"
+      onKeyDown={(event) => {
+        if (!menuOwnsKey(event) || event.key !== 'Escape' || (!proposal && !switching)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.repeat) return;
+        const panel = event.currentTarget;
+        if (proposal) {
+          focusMenuItem(panel.querySelector('.chat-model-directory') ?? panel);
+          setProposal('');
+        } else {
+          const index = modes.findIndex((option) => option.value === current);
+          panel.querySelectorAll<HTMLButtonElement>('.picker-modes button')[index]?.focus();
+          setTarget(current);
+        }
+      }}
+    >
       {mode && (
-        <div className="picker-modes" role="group" aria-label={t('协作方式')}>
-          {(['SINGLE', 'ULTRA'] as const).map((strategy) => (
-            <button
-              key={strategy}
-              type="button"
-              role="menuitemradio"
-              aria-checked={target === strategy}
-              onClick={() => {
-                setProposal('');
-                setTarget(strategy);
-              }}
-            >
-              <Icon name={collaborationIcon(strategy)} />
-              {strategy === 'ULTRA' ? 'Ultra' : t('单执行者')}
-            </button>
-          ))}
-        </div>
+        <Segmented
+          menu
+          className="picker-modes"
+          label={t('协作方式')}
+          value={target}
+          options={modes}
+          onChange={(strategy) => {
+            setProposal('');
+            setTarget(strategy);
+          }}
+        />
       )}
       {mode && !switching ? (
         <div className="task-role-summary">
@@ -127,6 +139,7 @@ export function TaskModelPicker({
       ) : (
         <ChatModelList
           key={target}
+          catalog={catalog}
           choices={choices}
           heading={heading}
           before={
@@ -174,6 +187,6 @@ export function TaskModelPicker({
           </button>
         </div>
       )}
-    </>
+    </div>
   );
 }

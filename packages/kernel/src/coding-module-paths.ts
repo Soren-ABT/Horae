@@ -112,7 +112,15 @@ export function alternatePaths(row: Row, edit: Row, ws: Row): string[] {
 // Their relative positions on disk are unknown. Resolve inside the current
 // virtual root and abstain when the import could cross a physical boundary.
 export function relativeSource(caller: string, spec: string, projectDirectory: boolean) {
-  if (!/^\.\.?\//.test(spec) || /[?#%\\]/.test(spec) || /\/\.{0,2}$/.test(spec)) return;
+  // URL resolution keeps empty segments until dot segments have been
+  // processed. posix.join would erase them too early, e.g. a//../b.mjs.
+  if (
+    !/^\.\.?\//.test(spec) ||
+    spec.includes('//') ||
+    /[?#%\\\t\n\r]|[\x00-\x20]$/.test(spec) ||
+    /\/\.{0,2}$/.test(spec)
+  )
+    return;
   const root = /^root-[1-9]\d*\//;
   const prefix = projectDirectory ? (root.exec(caller)?.[0] ?? '') : '';
   const local = posix.join(posix.dirname(caller.slice(prefix.length)), spec);

@@ -176,6 +176,40 @@ describe('root settlement recovers within the original run and allowance', () =>
     },
   );
 
+  it.each([3, 8])(
+    'bounds a native write cutoff immediately after an answer cutoff (%i steps)',
+    (steps) => {
+      const { e, fail } = setup(true, steps);
+      const hash = e.artifacts.put('I will now update the requested file.').hash;
+      expect(
+        fail(e.issue(), false, {
+          answerInterrupted: true,
+          responseArtifactHash: hash,
+          partialResponseArtifactHash: hash,
+        }).run?.state,
+      ).toBe('ACTIVE');
+      const second = fail(e.issue());
+      if (steps === 3) {
+        expect(second.run).toMatchObject({ state: 'STOPPED', reason: 'MODEL_OUTPUT_TRUNCATED' });
+        return;
+      }
+      expect(second.run).toMatchObject({ state: 'ACTIVE', stepsAllocated: 2 });
+      expect(second.messages.at(-1)).toMatchObject({
+        kind: 'invalid',
+        excerpt: recoveryNotices.write,
+      });
+      const retry = e.issue();
+      const request = retry.execution!.request;
+      expect(nativeCurrentPacket(request.native!)!.instructions).toContain('WRITE_RECOVERY');
+      expect(JSON.stringify(request)).not.toContain('UNTRUSTED_EDIT_ARGS');
+      expect(fail(retry).run).toMatchObject({
+        state: 'STOPPED',
+        stepsAllocated: 3,
+        reason: 'MODEL_OUTPUT_TRUNCATED',
+      });
+    },
+  );
+
   it('recovers from a missing native call without injecting a fake call or tool result', () => {
     const { e, fail } = setup(true);
     const first = fail(e.issue(), false, {

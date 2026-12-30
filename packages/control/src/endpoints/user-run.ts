@@ -115,9 +115,7 @@ async function handleAppendUserMessage(
       : PauseUserTaskInputSchema.parse(raw);
   try {
     const result = await ports.client.request<Applied<TaskView>>(
-      method === 'desktop.appendUserMessage'
-        ? 'control.userAppend'
-        : 'control.userPause',
+      method === 'desktop.appendUserMessage' ? 'control.userAppend' : 'control.userPause',
       { ...identity!, input },
     );
     if (method === 'desktop.appendUserMessage')

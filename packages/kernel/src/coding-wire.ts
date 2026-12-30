@@ -3,6 +3,8 @@ import type { ContextSourceRef } from '../../contracts/src/context-runtime.js';
 import { verifiedWholeFiles } from './coding-checkpoint.js';
 import { layoutObservations } from './coding-observation-layout.js';
 import { codingRecallLayout } from './coding-recall-layout.js';
+import { recallTools } from './coding-chat-edit-tool.js';
+import { codingWorkspaceInstructions } from './root-instructions.js';
 import { replayObservations } from './native-agent-md-history.js';
 import { codingTail, factorHistoricalResults, orderObservationIds } from './coding-wire-tail.js';
 import type { ProviderRequest } from '../../providers/src/types.js';
@@ -41,13 +43,15 @@ const schemaKeys = [
 // Match the order shared by live and replayed packets. Historical packets
 // may omit guidance or refer to its current version. Keep those fields late
 // in mixed windows, ahead of growing observations in current-only windows.
-function orderedPacket(packet: Row, currentOnly: boolean, fromStart: boolean,transcript:boolean) {
+function orderedPacket(packet: Row, currentOnly: boolean, fromStart: boolean, transcript: boolean) {
   const keys = new Set([
     'contractVersion',
     'inputVersion',
     'taskId',
     ...schemaKeys,
-    ...(transcript&&packet.turnOrdinal===1&&schemaKeys.every(k=>k in packet)?['memoryPolicy']:[]),
+    ...(transcript && packet.turnOrdinal === 1 && schemaKeys.every((k) => k in packet)
+      ? ['memoryPolicy']
+      : []),
     'executionAccess',
     'knowledgeAccess',
     'mode',
@@ -87,39 +91,85 @@ function orderedPacket(packet: Row, currentOnly: boolean, fromStart: boolean,tra
 // At a current-only cut the last retired note can repeat the current
 // assistant's empty continuation proposal. Share that literal by value,
 // never its identity or authority. No older note can borrow this shortcut.
-function compactRetiredNotes(history:unknown,packet:Row,wrapped:boolean) {
-  if(!record(history)||history.authority!=='public-history-extract-not-new-evidence'||
-     Object.keys(history).length!==4||!Array.isArray(history.notes)||!history.notes.length||
-     history.notes.length>4||!Array.isArray(history.recallable)||
-     !Number.isSafeInteger(history.retiredCount)||Number(history.retiredCount)<history.recallable.length)return history;
-  const note:unknown=history.notes.at(-1),last:unknown=history.recallable.at(-1);
-  const proposal=packet.untrustedFrontierProposal;
-  if(!record(note)||!record(last)||!record(proposal)||Object.keys(note).length!==3||
-     typeof note.turnId!=='string'||!note.turnId||note.turnId!==last.turnId||
-     typeof note.sourceArtifactHash!=='string'||!/^[a-f0-9]{64}$/.test(note.sourceArtifactHash)||
-     history.recallable.filter(item=>record(item)&&item.turnId===last.turnId).length!==1||
-     history.notes.filter(item=>record(item)&&item.turnId===last.turnId).length!==1||
-     !Array.isArray(packet.messages)||typeof proposal.sourceMessageId!=='string'||!proposal.sourceMessageId)return history;
-  const {sourceMessageId,...frontier}=proposal;
-  const expected=JSON.stringify({nextSteps:[],summary:'Continue the current work.',unresolved:[]});
-  if(JSON.stringify(note.frontier)!==expected||JSON.stringify(frontier)!==expected)return history;
-  const current:unknown=packet.messages.at(-1),defaults=packet.messageDefaults;
-  if(!record(current)||current.id!==sourceMessageId||typeof current.text!=='string'||
-     !record(defaults)||defaults.role!=='assistant'||defaults.authority!=='untrusted-assistant-work'||
-     defaults.currentVersion!==true||defaults.inputVersion!==packet.inputVersion||defaults.contractVersion!==packet.contractVersion||
-     Object.keys(defaults).some(k=>k in current)||packet.messages.filter(item=>record(item)&&item.id===sourceMessageId).length!==1||
-     !Array.isArray(packet.recalledMessageIds)||packet.recalledMessageIds.includes(sourceMessageId)||
-     createHash('sha256').update(current.text).digest('hex')!==current.artifactHash)return history;
+function compactRetiredNotes(history: unknown, packet: Row, wrapped: boolean) {
+  if (
+    !record(history) ||
+    history.authority !== 'public-history-extract-not-new-evidence' ||
+    Object.keys(history).length !== 4 ||
+    !Array.isArray(history.notes) ||
+    !history.notes.length ||
+    history.notes.length > 4 ||
+    !Array.isArray(history.recallable) ||
+    !Number.isSafeInteger(history.retiredCount) ||
+    Number(history.retiredCount) < history.recallable.length
+  )
+    return history;
+  const note: unknown = history.notes.at(-1),
+    last: unknown = history.recallable.at(-1);
+  const proposal = packet.untrustedFrontierProposal;
+  if (
+    !record(note) ||
+    !record(last) ||
+    !record(proposal) ||
+    Object.keys(note).length !== 3 ||
+    typeof note.turnId !== 'string' ||
+    !note.turnId ||
+    note.turnId !== last.turnId ||
+    typeof note.sourceArtifactHash !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(note.sourceArtifactHash) ||
+    history.recallable.filter((item) => record(item) && item.turnId === last.turnId).length !== 1 ||
+    history.notes.filter((item) => record(item) && item.turnId === last.turnId).length !== 1 ||
+    !Array.isArray(packet.messages) ||
+    typeof proposal.sourceMessageId !== 'string' ||
+    !proposal.sourceMessageId
+  )
+    return history;
+  const { sourceMessageId, ...frontier } = proposal;
+  const expected = JSON.stringify({
+    nextSteps: [],
+    summary: 'Continue the current work.',
+    unresolved: [],
+  });
+  if (JSON.stringify(note.frontier) !== expected || JSON.stringify(frontier) !== expected)
+    return history;
+  const current: unknown = packet.messages.at(-1),
+    defaults = packet.messageDefaults;
+  if (
+    !record(current) ||
+    current.id !== sourceMessageId ||
+    typeof current.text !== 'string' ||
+    !record(defaults) ||
+    defaults.role !== 'assistant' ||
+    defaults.authority !== 'untrusted-assistant-work' ||
+    defaults.currentVersion !== true ||
+    defaults.inputVersion !== packet.inputVersion ||
+    defaults.contractVersion !== packet.contractVersion ||
+    Object.keys(defaults).some((k) => k in current) ||
+    packet.messages.filter((item) => record(item) && item.id === sourceMessageId).length !== 1 ||
+    !Array.isArray(packet.recalledMessageIds) ||
+    packet.recalledMessageIds.includes(sourceMessageId) ||
+    createHash('sha256').update(current.text).digest('hex') !== current.artifactHash
+  )
+    return history;
   // Share a long ID in the outer envelope. In flat windows keep direct
   // note identities: their variable token lengths otherwise shift costs
   // between consecutive edits even when the payload is unchanged.
-  const direct={turnId:note.turnId};
-  const ref={turnIdFrom:'recallable['+(history.recallable.length-1)+'].turnId'};
-  const shareId=wrapped&&typeof last.operationId==='string'&&!!last.operationId&&
-    [last.promptHash,last.completionHash].every(v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v))&&
-    Buffer.byteLength(JSON.stringify(ref))<Buffer.byteLength(JSON.stringify(direct));
-  const summary={frontierFrom:'untrustedFrontierProposal',sourceArtifactHash:note.sourceArtifactHash,...(shareId?ref:direct)};
-  return {...history,notes:[...history.notes.slice(0,-1),summary]};
+  const direct = { turnId: note.turnId };
+  const ref = { turnIdFrom: 'recallable[' + (history.recallable.length - 1) + '].turnId' };
+  const shareId =
+    wrapped &&
+    typeof last.operationId === 'string' &&
+    !!last.operationId &&
+    [last.promptHash, last.completionHash].every(
+      (v) => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v),
+    ) &&
+    Buffer.byteLength(JSON.stringify(ref)) < Buffer.byteLength(JSON.stringify(direct));
+  const summary = {
+    frontierFrom: 'untrustedFrontierProposal',
+    sourceArtifactHash: note.sourceArtifactHash,
+    ...(shareId ? ref : direct),
+  };
+  return { ...history, notes: [...history.notes.slice(0, -1), summary] };
 }
 
 function parseUser(content: string, binding: Binding, last: boolean) {
@@ -165,12 +215,18 @@ function parseUser(content: string, binding: Binding, last: boolean) {
       return;
     return {
       packet,
-      singleCut: wrapped && Object.keys(raw).length===2 && record(raw.retiredHistory) &&
+      singleCut:
+        wrapped &&
+        Object.keys(raw).length === 2 &&
+        record(raw.retiredHistory) &&
         Number.isSafeInteger(raw.retiredHistory.retiredCount) &&
-        Array.isArray(raw.retiredHistory.recallable) && Array.isArray(raw.retiredHistory.notes),
+        Array.isArray(raw.retiredHistory.recallable) &&
+        Array.isArray(raw.retiredHistory.notes),
       encode: (value = packet, inlineNotes = false, shareNotes = false) => {
         if (!wrapped) return JSON.stringify(value);
-        const retiredHistory=shareNotes?compactRetiredNotes(raw.retiredHistory,packet,!inlineNotes):raw.retiredHistory;
+        const retiredHistory = shareNotes
+          ? compactRetiredNotes(raw.retiredHistory, packet, !inlineNotes)
+          : raw.retiredHistory;
         // Keep the original envelope for storage and replay. On a retained
         // suffix only, avoid quoting the entire current user packet twice.
         if (
@@ -220,7 +276,7 @@ function factorReads(packet: Row, ws: Row, refs: Set<string>) {
     ({ row }) =>
       typeof row.requestId === 'string' &&
       ids.get(row.requestId) === row &&
-      (row.required===undefined||typeof row.required==='boolean'),
+      (row.required === undefined || typeof row.required === 'boolean'),
   );
   // Preserve the first replay of a newly required read. Replacing that
   // earlier copy immediately can break a long, otherwise identical prefix.
@@ -268,13 +324,15 @@ function factorReads(packet: Row, ws: Row, refs: Set<string>) {
 function historicalCopies(current: Row) {
   const messages = uniqueRows(current.messages, 'id');
   const reads = uniqueRows(current.projectToolObservations, 'requestId');
-  const recalled = (p:Row) => p.recalledMessageIds===undefined||Array.isArray(p.recalledMessageIds)
-    ? new Set(p.recalledMessageIds) : undefined;
+  const recalled = (p: Row) =>
+    p.recalledMessageIds === undefined || Array.isArray(p.recalledMessageIds)
+      ? new Set(p.recalledMessageIds)
+      : undefined;
   const activeRecall = recalled(current);
   return (old: Row, offset: number, refs: Set<string>) => {
     const priorRecall = recalled(old);
-    if (Array.isArray(old.messages)&&activeRecall&&priorRecall) {
-      const original=uniqueRows(old.messages,'id');
+    if (Array.isArray(old.messages) && activeRecall && priorRecall) {
+      const original = uniqueRows(old.messages, 'id');
       old.messages = old.messages.map((row: unknown) => {
         if (
           !record(row) ||
@@ -282,7 +340,9 @@ function historicalCopies(current: Row) {
           row.currentVersion !== true ||
           row.authority !== 'untrusted-assistant-work' ||
           typeof row.id !== 'string' ||
-          original.get(row.id)!==row||priorRecall.has(row.id)||activeRecall.has(row.id)||
+          original.get(row.id) !== row ||
+          priorRecall.has(row.id) ||
+          activeRecall.has(row.id) ||
           typeof row.text !== 'string' ||
           row.inputVersion !== current.inputVersion ||
           row.contractVersion !== current.contractVersion ||
@@ -339,22 +399,33 @@ function historicalCopies(current: Row) {
 // particular never hoist authority, live grants, agent instructions or goals.
 function initialGuidance(header: Row, prior: { packet: Row }[], current: Row) {
   const before = Buffer.byteLength(JSON.stringify(JSON.stringify(header)));
-  const builtin=(card:unknown)=>record(card)&&card.owner==='BUILTIN'&&card.scope===null;
+  const builtin = (card: unknown) =>
+    record(card) && card.owner === 'BUILTIN' && card.scope === null;
   for (const key of ['memoryPolicy', 'delegationProtocol', 'skills']) {
     const value = current[key];
     if (!value || (typeof value !== 'object' && typeof value !== 'string')) continue;
     // Project skills depend on the last observed paths. A directory change
     // must not put outdated instructions ahead of every retained turn.
-    if(key==='skills'&&(!record(value)||!Array.isArray(value.catalog)||!value.catalog.every(builtin)||
-      (value.active!==null&&(!record(value.active)||!builtin(value.active.card)))||
-      prior.some(({packet})=>!(key in packet))))continue;
+    if (
+      key === 'skills' &&
+      (!record(value) ||
+        !Array.isArray(value.catalog) ||
+        !value.catalog.every(builtin) ||
+        (value.active !== null && (!record(value.active) || !builtin(value.active.card))) ||
+        prior.some(({ packet }) => !(key in packet)))
+    )
+      continue;
     const reference = JSON.stringify({ reference: 'currentPacket.' + key });
     const exact = JSON.stringify(value);
-    if (prior.some(({packet}) => key in packet &&
-      ![reference, exact].includes(JSON.stringify(packet[key])))) continue;
+    if (
+      prior.some(
+        ({ packet }) => key in packet && ![reference, exact].includes(JSON.stringify(packet[key])),
+      )
+    )
+      continue;
     header[key] = value;
     delete current[key];
-    for (const {packet} of prior)
+    for (const { packet } of prior)
       if (JSON.stringify(packet[key]) === reference)
         packet[key] = { reference: 'initialPacket.' + key };
   }
@@ -363,6 +434,21 @@ function initialGuidance(header: Row, prior: { packet: Row }[], current: Row) {
     current.protocolReference =
       'See initialPacket for schemas and guidance. Only current tools and grants apply.';
   return added;
+}
+
+function hasWorkspaceTools(tools: unknown) {
+  return (
+    Array.isArray(tools) &&
+    ['workspace_read', 'workspace_edit'].every((name) =>
+      tools.some((t) => record(t) && t.type === 'function' && t.name === name),
+    )
+  );
+}
+
+function recallSurface(body: Row, packet: Row) {
+  body.tools = recallTools(body.tools);
+  if (typeof body.instructions === 'string')
+    body.instructions = codingWorkspaceInstructions(body.instructions, packet);
 }
 
 /** One transport view per fitted suffix. Never mutate the immutable session
@@ -375,14 +461,7 @@ export function compactCodingWire(
 ): ProviderRequest {
   const native = request.native;
   if (native?.provider !== 'openai' || !Array.isArray(native.body.input)) return request;
-  const tools = native.body.tools;
-  if (
-    !Array.isArray(tools) ||
-    !['workspace_read', 'workspace_edit'].every((name) =>
-      tools.some((t) => record(t) && t.type === 'function' && t.name === name),
-    )
-  )
-    return request;
+  if (!hasWorkspaceTools(native.body.tools)) return request;
   const items: unknown[] = native.body.input;
   if (
     !items.length ||
@@ -414,13 +493,13 @@ export function compactCodingWire(
     prior.some(({ packet }) => (packet.workspaceAccess as Row).id !== ws.id)
   )
     return request;
-  const transcript = layout === 'transcript'||layout==='recall';
+  const transcript = layout === 'transcript' || layout === 'recall';
   const shorten = historicalCopies(current);
   const refs = new Set<string>();
   if (!prior.length) factorReads(current, ws, refs);
   // Keep the actual snapshot descriptors for validation. Never interpret
   // a pointer in the input as permission to read a file.
-  const grants=transcript?prior.map(u=>u.packet.projectSnapshotAccess):undefined;
+  const grants = transcript ? prior.map((u) => u.packet.projectSnapshotAccess) : undefined;
   prior.forEach((user, offset) => shorten(user.packet, offset, refs));
   // Keep the model-facing machine schemas ahead of per-turn metadata. They
   // remain user-level, never system instructions. A differing old protocol
@@ -461,29 +540,54 @@ export function compactCodingWire(
     Array.isArray(first.projectToolObservations) &&
     first.projectToolObservations.length === 0;
   if (incremental) {
-    const packets=grants?prior.map(({packet},i)=>({packet:{...packet,projectSnapshotAccess:grants[i]}})):prior;
-    factorHistoricalResults(current, packets, refs, fromStart ? items : [],
-      transcript ? { items, credit: fromStart ? credit : 0 } : undefined);
+    const packets = grants
+      ? prior.map(({ packet }, i) => ({ packet: { ...packet, projectSnapshotAccess: grants[i] } }))
+      : prior;
+    factorHistoricalResults(
+      current,
+      packets,
+      refs,
+      fromStart ? items : [],
+      transcript ? { items, credit: fromStart ? credit : 0 } : undefined,
+    );
     codingTail(current, prior);
     if (prior.length) for (const user of users) orderObservationIds(user.packet);
   }
-  const share = transcript && (prior.length ? prior.some(({packet}) =>
-    Array.isArray(packet.projectToolObservations) &&
-    packet.projectToolObservations.some(row=>record(row)&&row.contentReference==='currentPacket.projectToolObservations by requestId'))
-    : latest.singleCut);
-  for (const u of users){
-    const packet=orderedPacket(
-          u === latest && !split ? { ...header, ...current } : u.packet,
-          !prior.length,
-          fromStart,
-          transcript,
-        );
-    const compact=share&&u===latest?layoutObservations(packet,!prior.length):undefined;
-    const view=compact?.packet??packet;
-    const page=layout==='recall'&&!prior.length ? codingRecallLayout(view) : undefined;
+  const share =
+    transcript &&
+    (prior.length
+      ? prior.some(
+          ({ packet }) =>
+            Array.isArray(packet.projectToolObservations) &&
+            packet.projectToolObservations.some(
+              (row) =>
+                record(row) &&
+                row.contentReference === 'currentPacket.projectToolObservations by requestId',
+            ),
+        )
+      : latest.singleCut);
+  const body = { ...native.body, input };
+  for (const u of users) {
+    const packet = orderedPacket(
+      u === latest && !split ? { ...header, ...current } : u.packet,
+      !prior.length,
+      fromStart,
+      transcript,
+    );
+    // A standalone recall has already fixed its own window. Canonicalize
+    // eligible records together before considering the fallback split.
+    const page = layout === 'recall' && !prior.length ? codingRecallLayout(packet) : undefined;
+    if (page) recallSurface(body, packet);
+    const compact =
+      !page && share && u === latest ? layoutObservations(packet, !prior.length) : undefined;
+    const view = page ?? compact?.packet ?? packet;
     input[u.i] = {
       ...u.item,
-      content: u.encode(page??view, incremental && (prior.length > 0 || !!compact?.inline || !!page),transcript&&!prior.length&&u.singleCut),
+      content: u.encode(
+        view,
+        incremental && (prior.length > 0 || !!compact?.inline || !!page),
+        transcript && !prior.length && u.singleCut,
+      ),
     };
   }
   if (split) input.unshift({ role: 'user', content: JSON.stringify(header) });
@@ -492,7 +596,7 @@ export function compactCodingWire(
     Buffer.byteLength(JSON.stringify(items))
   )
     return request;
-  const result = { ...request, native: { ...native, body: { ...native.body, input } } };
+  const result = { ...request, native: { ...native, body } };
   if (refs.size) projected?.set(result, refs);
   return result;
 }
@@ -511,7 +615,7 @@ export function projectCodingTranscript(
   request: ProviderRequest,
   binding: Binding,
   projected?: WeakMap<ProviderRequest, Set<string>>,
-  recall=false,
+  recall = false,
 ) {
-  return compactCodingWire(request, binding, projected, recall?'recall':'transcript');
+  return compactCodingWire(request, binding, projected, recall ? 'recall' : 'transcript');
 }

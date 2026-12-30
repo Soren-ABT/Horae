@@ -1,4 +1,6 @@
 import { integrationTasks } from './integration-tasks.js';
+import { mcp } from './mcp.js';
+import { skills } from './skills.js';
 
 export const integrations: Record<string, string> = {
   默认工作身份: 'Default profile',
@@ -311,6 +313,8 @@ export const integrations: Record<string, string> = {
   '二级标题定义规则，三级及以下属于正文。always 每轮加载，when 可按 roles、modes、tools、paths、signals 匹配，reference 可在聊天中用 @agentmd(personal#review) 指定。条件类别之间同时满足，同类多个值满足其一即可。':
     'Level 2 headings define rules. Lower headings are part of the text. Use always to load a section every turn, when to match roles, modes, tools, paths or signals, and reference to request it with @agentmd(personal#review). All categories must match, with at least one matching value in each.',
   等待授权: 'Awaiting authorization',
+  '按向下键进入搜索结果，在首项按向上键返回搜索框。':
+    'Press Down to enter the results. Press Up on the first result to return to search.',
   需要刷新: 'Refresh required',
   待连接: 'Not connected',
   '授权完成。': 'Authorization complete.',
@@ -343,4 +347,6 @@ export const integrations: Record<string, string> = {
   撤回授权: 'Revoke access',
   允许使用: 'Allow access',
   ...integrationTasks,
+  ...mcp,
+  ...skills,
 };

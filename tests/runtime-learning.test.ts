@@ -166,9 +166,11 @@ describe('project experience and frozen policies', () => {
     expect(e.project.apply(e.task, null, 'unread', [action])).toMatchObject([
       { reason: 'EXPERIENCE_NOT_REVIEWED' },
     ]);
-    expect(e.project.apply(e.task, null, 'unread-reject', [
-      { ...action, action: 'REJECT', reason: 'No source was loaded' },
-    ])).toMatchObject([{ reason: 'EXPERIENCE_NOT_REVIEWED' }]);
+    expect(
+      e.project.apply(e.task, null, 'unread-reject', [
+        { ...action, action: 'REJECT', reason: 'No source was loaded' },
+      ]),
+    ).toMatchObject([{ reason: 'EXPERIENCE_NOT_REVIEWED' }]);
     e.store.putRecord('runtime-context-view', 'review', {
       taskId: 'task',
       scopeId: null,

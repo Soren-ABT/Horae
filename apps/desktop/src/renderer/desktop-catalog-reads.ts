@@ -16,7 +16,7 @@ type Ports = Pick<
   | 'setTaskStatuses'
   | 'setNextCursor'
   | 'setPageCursor'
-  | 'setProjectId'
+  | 'projectEpoch'
   | 'setConnections'
   | 'resourceInitialization'
   | 'setResources'
@@ -39,7 +39,7 @@ export function useDesktopCatalogReads({
   setTaskStatuses,
   setNextCursor,
   setPageCursor,
-  setProjectId,
+  projectEpoch,
   setConnections,
   resourceInitialization,
   setResources,
@@ -58,9 +58,10 @@ export function useDesktopCatalogReads({
             ...readSelection.current,
             ...(eventCursor.current === undefined ? {} : { afterEvent: eventCursor.current }),
           };
-          return desktopRead.read(input);
+          const epoch = projectEpoch.current;
+          return { ...(await desktopRead.read(input)), epoch };
         },
-        ({ input, page, reset }) => {
+        ({ input, page, reset, epoch }) => {
           if (shutdown.current) return;
           eventCursor.current = page.eventCursor;
           for (const notice of page.scheduledNotices ?? []) notifyScheduledRun(notice);
@@ -78,13 +79,13 @@ export function useDesktopCatalogReads({
             input.cursor?.offset === current.cursor?.offset &&
             input.cursor?.catalogHash === current.cursor?.catalogHash
           ) {
-            setNavigation(page.navigation);
+            // A desktop read that began before a project save can still
+            // publish its conversations. Keep the newer project directory.
+            if (epoch === projectEpoch.current) setNavigation(page.navigation);
+            else setNavigation((current) => ({ ...page.navigation, projects: current.projects }));
             setTaskStatuses(page.taskStatuses);
             setNextCursor(page.nextCursor);
             if (reset) setPageCursor(null);
-            setProjectId((old) =>
-              old && page.navigation.projects.some((item) => item.id === old) ? old : null,
-            );
           }
         },
       ),
@@ -110,7 +111,6 @@ export function useDesktopCatalogReads({
       void refresh().catch((e) => {
         if (!shutdown.current) setError(e instanceof Error ? e.message : '连接失败');
       });
-    update();
     const unsubscribe = window.horae?.onChange(update);
     const timer = setInterval(update, 5000);
     return () => {
@@ -119,10 +119,11 @@ export function useDesktopCatalogReads({
       clearInterval(timer);
       unsubscribe?.();
     };
-  }, [desktopRead, refresh]);
+  }, [desktopRead, refresh, projectEpoch]);
+  // This effect owns the initial refresh as well as navigation changes.
   useEffect(() => {
     void refresh().catch((failure) => {
       if (!shutdown.current) setError(failure instanceof Error ? failure.message : '读取失败');
     });
-  }, [selected, showArchived, pageCursor, refresh]);
+  }, [desktopRead, selected, showArchived, pageCursor, refresh]);
 }

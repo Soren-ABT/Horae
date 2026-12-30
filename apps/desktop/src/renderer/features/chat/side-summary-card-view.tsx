@@ -1,4 +1,4 @@
-import { navigateMenu } from '../../ui/menu-navigation.js';
+import { detailsMenuEvents, dismissDetailsMenu, menuOwnsKey } from '../../ui/menu-navigation.js';
 import { t } from '../../i18n.js';
 import { Icon } from '../../icons.js';
 import { AgentMark } from './agent-mark.js';
@@ -99,10 +99,10 @@ export function SideSummaryCardView({
       <aside
         id="workspace-summary"
         onKeyDown={(event) => {
-          if (event.key !== 'Escape' || event.defaultPrevented) return;
+          if (event.key !== 'Escape' || !menuOwnsKey(event)) return;
           event.preventDefault();
           event.stopPropagation();
-          dismiss();
+          if (!event.repeat) dismiss();
         }}
         className={'side-summary' + (expanded ? ' is-open' : '')}
         aria-label={t('侧栏摘要')}
@@ -190,30 +190,7 @@ function SummaryHeader({
     <header className="side-summary-head">
       <h2 className="side-summary-title">{t('任务摘要')}</h2>
       <div className="side-summary-head-actions">
-        <details
-          className="side-summary-menu"
-          onToggle={({ currentTarget }) => {
-            if (currentTarget.open) currentTarget.querySelector('button')?.focus();
-          }}
-          onBlur={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget))
-              event.currentTarget.open = false;
-          }}
-          onKeyDown={(event) => {
-            if (!event.currentTarget.open) {
-              if (event.key === 'ArrowDown') {
-                event.preventDefault();
-                event.currentTarget.open = true;
-              }
-              return;
-            }
-            if (event.key !== 'Escape') return navigateMenu(event);
-            event.preventDefault();
-            event.stopPropagation();
-            event.currentTarget.open = false;
-            event.currentTarget.querySelector('summary')?.focus();
-          }}
-        >
+        <details className="side-summary-menu" {...detailsMenuEvents}>
           <summary aria-haspopup="menu" aria-label={t('侧栏操作')} title={t('侧栏操作')}>
             <Icon name="more" size={16} />
           </summary>
@@ -221,9 +198,10 @@ function SummaryHeader({
             <button
               type="button"
               role="menuitem"
+              tabIndex={-1}
               onClick={(event) => {
-                event.currentTarget.closest('details')?.removeAttribute('open');
-                event.currentTarget.closest('details')?.querySelector('summary')?.focus();
+                const details = event.currentTarget.closest('details');
+                if (details) dismissDetailsMenu(details);
                 setRefreshKey((value) => value + 1);
               }}
             >
@@ -232,6 +210,7 @@ function SummaryHeader({
             <button
               type="button"
               role="menuitem"
+              tabIndex={-1}
               onClick={(event) => {
                 event.currentTarget.closest('details')?.removeAttribute('open');
                 dismiss();

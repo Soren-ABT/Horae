@@ -96,6 +96,20 @@
 .command-output pre[data-placeholder] {
   color: var(--text-secondary);
 }
+@media (forced-colors: active) {
+  :is(.command-output, .file-snapshot) pre:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .chat-column :is(.command-output, .file-snapshot) header button[aria-pressed='true'] {
+    forced-color-adjust: none;
+    color: HighlightText;
+    background: Highlight;
+    box-shadow: none;
+    outline-color: HighlightText;
+    outline-offset: -3px;
+  }
+}
 .command-caution {
   color: var(--warning);
   font-size: var(--text-sm);

@@ -6,8 +6,20 @@ import {
   requiresRssExtension,
 } from '../tools/lifecycle-stability-metrics.mjs';
 
-const protocol = JSON.parse(
-  readFileSync('research/lifecycle-architecture-audit-20261110/p08-resource-prereg.json', 'utf8'),
+// The four inputs used by the metrics are portable. Verify their provenance
+// against the frozen protocol in the full historical run.
+const protocol = JSON.parse(readFileSync('tests/fixtures/lifecycle-stability.json', 'utf8'));
+it.skipIf(process.env.HORAE_TEST_INPUTS === 'checkout')(
+  'matches the registered resource thresholds',
+  () => {
+    const original = JSON.parse(
+      readFileSync(
+        'research/lifecycle-architecture-audit-20261110/p08-resource-prereg.json',
+        'utf8',
+      ),
+    );
+    expect(original).toMatchObject(protocol);
+  },
 );
 function samples(heapSlope = 0) {
   return Array.from({ length: protocol.warmupCycles + protocol.measurementCycles }, (_, i) => ({

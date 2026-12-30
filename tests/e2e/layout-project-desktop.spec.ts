@@ -254,12 +254,16 @@ test('native layout preserves drafts while project CAS rejects stale sources and
     await draft.focus();
     await page.getByRole('menuitem', { name: '编辑菜单', exact: true }).click();
     await page.getByRole('menuitem', { name: '全部 Ctrl+A', exact: true }).click();
-    expect(
-      await draft.evaluate((element: HTMLTextAreaElement) => [
-        element.selectionStart,
-        element.selectionEnd,
-      ]),
-    ).toEqual([0, goal.length]);
+    await expect(draft).toBeFocused();
+    // The menu restores focus locally, then Electron applies selectAll over IPC.
+    await expect
+      .poll(() =>
+        draft.evaluate((element: HTMLTextAreaElement) => [
+          element.selectionStart,
+          element.selectionEnd,
+        ]),
+      )
+      .toEqual([0, goal.length]);
     await expect(draft).toHaveValue(goal);
     await page.getByRole('menuitem', { name: '应用菜单', exact: true }).click();
     await page.getByRole('menuitem', { name: '设置… Ctrl+,', exact: true }).click();
@@ -297,6 +301,19 @@ test('native layout preserves drafts while project CAS rejects stale sources and
     const sidebar = page.getByRole('complementary', { name: '任务导航', exact: true });
     const sidebarHandle = page.getByRole('separator', { name: '调整会话侧栏宽度', exact: true });
     const width = async (element: Locator) => (await element.boundingBox())!.width;
+    const scale = (value: number) =>
+      page.evaluate(
+        (zoom) => document.documentElement.style.setProperty('--app-ui-scale', String(zoom)),
+        value,
+      );
+    const drag = async (handle: Locator, dx: number) => {
+      const box = (await handle.boundingBox())!;
+      const x = box.x + box.width / 2;
+      const y = box.y + 100;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + dx, y, { steps: 5 });
+    };
     // Source of truth: the usePanelResize options in app.tsx
     // (min 240 / max 560 / default 312, shift step 40 in panel-resize.tsx).
     await expect.poll(() => width(sidebar)).toBeCloseTo(312, 0);
@@ -323,6 +340,28 @@ test('native layout preserves drafts while project CAS rejects stale sources and
     await page.mouse.move(handleBox.x + handleBox.width / 2 - 200, handleBox.y + 100, { steps: 5 });
     await page.mouse.up();
     await expect.poll(() => width(sidebar)).toBeCloseTo(320, 0);
+    await test.step('125% sidebar drag tracks pointer and preserves the collapse threshold', async () => {
+      await scale(1.25);
+      await expect.poll(() => width(sidebar)).toBeCloseTo(400, 0);
+      await drag(sidebarHandle, 80);
+      await expect.poll(() => width(sidebar)).toBeCloseTo(480, 0);
+      await expect(sidebarHandle).toHaveAttribute('aria-valuenow', '384');
+      await page.keyboard.press('Escape');
+      await page.mouse.up();
+      await expect.poll(() => width(sidebar)).toBeCloseTo(400, 0);
+      // 320 - 140/1.25 = 208 layout pixels. Stay above the 204 collapse point.
+      await drag(sidebarHandle, -140);
+      await expect(sidebarHandle).toHaveAttribute('aria-valuenow', '240');
+      await page.keyboard.press('Escape');
+      await page.mouse.up();
+      await scale(1);
+      await expect.poll(() => width(sidebar)).toBeCloseTo(320, 0);
+      expect(
+        await page.evaluate(
+          () => JSON.parse(localStorage.getItem('horae.sidebar-width.v4')!).width,
+        ),
+      ).toBe(320);
+    });
     await expect(draft).toHaveValue(goal);
     await page.getByRole('button', { name: '添加上下文', exact: true }).click();
     await page.getByRole('menuitem', { name: /目标与硬约束/ }).click();
@@ -349,6 +388,26 @@ test('native layout preserves drafts while project CAS rejects stale sources and
     await expect.poll(() => width(dock)).toBeCloseTo(520, 0);
     await page.keyboard.press('ArrowLeft');
     await expect.poll(() => width(dock)).toBeCloseTo(530, 0);
+    await test.step('90% right dock reserves its layout width and moves in the opposite direction', async () => {
+      await scale(0.9);
+      await expect.poll(() => width(dock)).toBeCloseTo(477, 0);
+      await drag(dockHandle, -72);
+      await expect.poll(() => width(dock)).toBeCloseTo(549, 0);
+      await expect(dockHandle).toHaveAttribute('aria-valuenow', '610');
+      await expect
+        .poll(() =>
+          dock.evaluate((panel) =>
+            getComputedStyle(panel.closest('.workspace')!)
+              .getPropertyValue('--workbench-width')
+              .trim(),
+          ),
+        )
+        .toBe('610px');
+      await page.keyboard.press('Escape');
+      await page.mouse.up();
+      await scale(1);
+      await expect.poll(() => width(dock)).toBeCloseTo(530, 0);
+    });
     handleBox = (await dockHandle.boundingBox())!;
     await page.mouse.move(handleBox.x + 3, handleBox.y + 100);
     await page.mouse.down();

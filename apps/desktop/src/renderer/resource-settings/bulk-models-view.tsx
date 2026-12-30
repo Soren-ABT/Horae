@@ -1,6 +1,6 @@
 import { t } from '../i18n.js';
 import { modelRecommendation } from '../../../../../packages/contracts/src/model-recommendation.js';
-import { useRef, useState } from 'react';
+import { useRef, useState, type KeyboardEvent } from 'react';
 import type {
   ApiConnectionSummary,
   ModelResourceCatalog,
@@ -8,11 +8,35 @@ import type {
 } from '../../../../../packages/contracts/src/model-resources.js';
 import { catalogMessage, useModelCatalog } from './model-catalog.js';
 import { focusResourceEditor, resourceError } from './resource-presentation.js';
+import { ResourceEditorForm } from './resource-editor-form.js';
+import { menuOwnsKey } from '../ui/menu-navigation.js';
 
 function addModelsLabel(count: number) {
   if (!count) return t('添加');
   return count === 1 ? t('添加 1 个模型') : t('添加 {count} 个模型', { count });
 }
+
+function useBulkFilter() {
+  const input = useRef<HTMLInputElement>(null);
+  const [value, setValue] = useState('');
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== 'Escape' || !value || !menuOwnsKey(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.repeat) return;
+    setValue('');
+    input.current?.focus();
+  };
+  return { input, value, setValue, onKeyDown };
+}
+
+type BulkModelsFormProps = {
+  connection: ApiConnectionSummary;
+  role: ResourceRole | null;
+  existing: string[];
+  onSave: (job: () => Promise<ModelResourceCatalog>) => Promise<ModelResourceCatalog>;
+  onClose: () => void;
+};
 
 export function BulkModelsForm({
   connection,
@@ -20,17 +44,11 @@ export function BulkModelsForm({
   existing,
   onSave,
   onClose,
-}: {
-  connection: ApiConnectionSummary;
-  role: ResourceRole | null;
-  existing: string[];
-  onSave: (job: () => Promise<ModelResourceCatalog>) => Promise<ModelResourceCatalog>;
-  onClose: () => void;
-}) {
+}: BulkModelsFormProps) {
   const { result, loading, refresh } = useModelCatalog(connection, true);
-  const [selected, setSelected] = useState<string[]>([]),
-    [filter, setFilter] = useState(''),
-    [manual, setManual] = useState('');
+  const [selected, setSelected] = useState<string[]>([]);
+  const [manual, setManual] = useState('');
+  const filter = useBulkFilter();
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('');
   const pending = useRef(false);
@@ -46,7 +64,8 @@ export function BulkModelsForm({
   ].filter((id) => role || !saved.has(id));
   const recommended = ids.filter((id) => !saved.has(id) && modelRecommendation(connection, id));
   const matches =
-    result?.models.filter((id) => id.toLowerCase().includes(filter.trim().toLowerCase())) ?? [];
+    result?.models.filter((id) => id.toLowerCase().includes(filter.value.trim().toLowerCase())) ??
+    [];
   const save = async () => {
     if (pending.current || !ids.length || ids.length > 64) return;
     pending.current = true;
@@ -70,7 +89,9 @@ export function BulkModelsForm({
     }
   };
   return (
-    <form
+    <ResourceEditorForm
+      busy={busy}
+      onExit={onClose}
       className="resource-form"
       aria-label={t('批量添加模型')}
       onSubmit={(e) => {
@@ -90,13 +111,15 @@ export function BulkModelsForm({
         {!!result?.models.length && (
           <>
             <input
+              ref={filter.input}
               type="search"
               aria-label={t('筛选 API 模型')}
               placeholder={t('搜索模型 ID')}
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
+              value={filter.value}
+              onChange={(event) => filter.setValue(event.target.value)}
+              onKeyDown={filter.onKeyDown}
             />
-            <div className="api-model-checklist">
+            <div className="api-model-checklist" onKeyDown={filter.onKeyDown}>
               {matches.map((id) => (
                 <label key={id}>
                   <input
@@ -158,6 +181,6 @@ export function BulkModelsForm({
           </p>
         )}
       </fieldset>
-    </form>
+    </ResourceEditorForm>
   );
 }

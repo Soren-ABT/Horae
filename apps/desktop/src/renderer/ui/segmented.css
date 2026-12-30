@@ -1,0 +1,71 @@
+/* Labels and the sliding surface share the same grid and inset, including at fractional zoom. */
+.segment-track {
+  --segment-padding: 3px;
+  --segment-radius: var(--radius-track);
+  position: relative;
+  isolation: isolate;
+  display: inline-grid;
+  grid-template-columns: repeat(var(--segment-count), minmax(0, 1fr));
+  align-items: stretch;
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--segment-padding);
+  border-radius: var(--segment-radius);
+  background: var(--surface-sunken);
+}
+.segment-indicator {
+  pointer-events: none;
+  position: absolute;
+  inset-block: var(--segment-padding);
+  inset-inline-start: var(--segment-padding);
+  width: calc((100% - 2 * var(--segment-padding)) / var(--segment-count));
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-control);
+  transform: translateX(calc(var(--segment-index) * 100%));
+  transition: transform var(--motion-slide) var(--ease-slide);
+}
+.segment-track > button,
+.segment-indicator {
+  border-radius: calc(var(--segment-radius) - var(--segment-padding));
+}
+.segment-track > button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 29px;
+  min-width: 0;
+  padding: 3px var(--space-3);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+  text-align: center;
+  transition: color var(--motion-fast) var(--ease-out);
+}
+.segment-track > button.is-selected,
+.segment-track > button:hover:not(:disabled) {
+  color: var(--text);
+  background: transparent;
+}
+.segment-track > button > svg {
+  flex: none;
+}
+.segment-track > button:focus-visible,
+.composer-options .segment-track > button:focus-visible {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: -1px;
+  background: transparent;
+}
+@media (forced-colors: active) {
+  .segment-indicator {
+    border: 2px solid Highlight;
+  }
+}
+@media (pointer: coarse) {
+  .segment-track > button {
+    min-height: 44px;
+  }
+}

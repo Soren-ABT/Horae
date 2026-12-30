@@ -27,7 +27,7 @@
   color: var(--text-inverse);
 }
 .hp-button--primary:hover:not(:disabled) {
-  background: #3a3d3f;
+  background: color-mix(in srgb, var(--text) 86%, var(--surface));
 }
 .hp-button--secondary {
   background: var(--surface);
@@ -222,9 +222,12 @@
   position: absolute;
   top: calc(100% + var(--space-1));
   right: 0;
-  min-width: 200px;
+  min-width: min(200px, calc(100dvw / var(--app-ui-scale, 1) - var(--space-4)));
+  max-height: calc(100dvh / var(--app-ui-scale, 1) - 96px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--space-1);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   border: 1px solid var(--line);
   background: var(--surface);
   box-shadow: var(--shadow-menu);
@@ -247,8 +250,7 @@
   color: var(--text);
   text-align: left;
 }
-.hp-menu-item:hover,
-.hp-menu-item[data-active='true'] {
+.hp-menu-item:enabled:is(:hover, :focus-visible) {
   background: var(--surface-sunken);
 }
 .hp-menu-item[data-danger='true'] {
@@ -263,24 +265,10 @@
   background: var(--line);
 }
 
-.hp-dialog-backdrop {
-  position: fixed;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(35, 38, 40, 0.28);
-  z-index: var(--z-dialog);
-}
 .hp-dialog {
-  width: min(520px, calc(100vw - 48px));
-  max-height: calc(100vh - 96px);
+  width: min(520px, 100%);
   display: flex;
   flex-direction: column;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--line);
-  background: var(--surface);
-  box-shadow: var(--shadow-overlay);
 }
 .hp-dialog-header {
   display: flex;
@@ -291,17 +279,25 @@
   border-bottom: 1px solid var(--line);
 }
 .hp-dialog-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: var(--text-lg);
   font-weight: 600;
 }
+.hp-dialog-header > .hp-icon-button {
+  flex: none;
+}
 .hp-dialog-body {
+  min-height: 0;
   padding: var(--space-5);
   overflow: auto;
+  overscroll-behavior: contain;
   font-size: var(--text-base);
   line-height: var(--leading-base);
 }
 .hp-dialog-footer {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--space-2);
   padding: var(--space-3) var(--space-5) var(--space-5);

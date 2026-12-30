@@ -79,9 +79,11 @@
   text-decoration: underline;
 }
 .summary-reader {
+  --reader-inset: max(48px, calc(env(titlebar-area-height, 42px) + var(--space-2)));
+  container: summary-reader / inline-size;
   box-sizing: border-box;
-  width: min(976px, calc(100vw - 48px));
-  height: min(820px, calc(100dvh - 72px));
+  width: min(976px, calc(100dvw / var(--app-ui-scale, 1) - 2 * var(--space-6)));
+  height: min(820px, calc(100dvh / var(--app-ui-scale, 1) - 2 * var(--reader-inset)));
   max-width: none;
   max-height: none;
   margin: auto;
@@ -100,7 +102,11 @@
   flex-direction: column;
 }
 .summary-reader::backdrop {
-  background: var(--scrim, #0004);
+  inset: max(42px, env(titlebar-area-height, 0px)) 0 0;
+  background: color-mix(in srgb, var(--text) 18%, transparent);
+}
+:root[data-color-scheme='dark'] .summary-reader::backdrop {
+  background: color-mix(in srgb, var(--text-inverse) 60%, transparent);
 }
 .summary-reader-head {
   flex: none;
@@ -194,9 +200,12 @@
   user-select: text;
 }
 .summary-reader-document {
+  --reader-gutter: clamp(24px, 4vw, 52px);
   box-sizing: border-box;
   max-width: 780px;
-  padding: 32px clamp(24px, 4vw, 52px) 70px;
+  padding: 32px var(--reader-gutter) 70px;
+  /* Reserve the jump button’s column even before measuring overflow. */
+  padding-inline-end: max(50px, var(--reader-gutter));
   margin-inline: auto;
   font: var(--chat-text-size)/1.82 var(--chat-font);
   color: var(--text);
@@ -228,7 +237,7 @@
 }
 .summary-reader-jump {
   position: absolute;
-  inset-inline-end: 18px;
+  inset-inline-end: 12px;
   inset-block-end: 16px;
   display: grid;
   place-items: center;
@@ -256,8 +265,11 @@
   font: inherit;
   color: var(--text);
   border: 0;
-  padding: 3px 0;
-  outline: none;
+  padding: 4px 6px;
+}
+.summary-find input[type='search']:focus-visible {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: -2px;
 }
 .summary-find input::-webkit-search-cancel-button {
   display: none;
@@ -276,11 +288,25 @@
   color: #171717;
   background: #ffbf47;
 }
+@media (forced-colors: active) {
+  .summary-reader .hp-icon-button[aria-pressed='true'],
+  .summary-reader-main nav button[aria-current] {
+    forced-color-adjust: none;
+    color: HighlightText;
+    background: Highlight;
+    outline-color: HighlightText;
+    outline-offset: -3px;
+  }
+  .summary-reader-view:focus-visible {
+    outline: 2px solid Highlight;
+  }
+}
 @media (max-width: 850px) {
   .summary-reader {
-    width: calc(100vw - 24px);
-    height: calc(100dvh - 30px);
+    width: calc(100dvw / var(--app-ui-scale, 1) - var(--space-6));
   }
+}
+@container summary-reader (max-width: 850px) {
   .summary-reader-main {
     flex-direction: column;
   }

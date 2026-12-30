@@ -1,5 +1,6 @@
 import { t } from '../../i18n.js';
 import { DocumentReader } from '../../document-reader.js';
+import { matchSelection } from './library-match.js';
 import type { useRegisteredTextBodyController } from './registered-knowledge-text-controller.js';
 export type RegisteredTextBodyViewProps = ReturnType<typeof useRegisteredTextBodyController>;
 export function RegisteredTextBodyView({
@@ -8,12 +9,14 @@ export function RegisteredTextBodyView({
   pageIndex,
   onPdfPage,
   offsets,
+  match,
   setOffsets,
   error,
   setRetry,
   current,
   pages,
 }: RegisteredTextBodyViewProps) {
+  const jumpToStart = !!match && offsets.length === 1 && offsets[0]! > 0;
   return (
     <section
       className="registered-text-reader"
@@ -46,6 +49,7 @@ export function RegisteredTextBodyView({
             ])}
             path={source.path}
             text={current.content}
+            {...matchSelection(current.content, match, current.offsetBytes)}
             format={source.mediaType === 'text/markdown' ? 'markdown' : 'text'}
             complete={current.offsetBytes === 0 && current.bytesRead === current.totalBytes}
             metadata={[
@@ -84,10 +88,10 @@ export function RegisteredTextBodyView({
       <div className="pdf-text-pagination">
         <button
           className="text-button"
-          disabled={offsets.length <= 1 || !current}
-          onClick={() => setOffsets((old) => old.slice(0, -1))}
+          disabled={(!jumpToStart && offsets.length <= 1) || !current}
+          onClick={() => setOffsets((old) => (jumpToStart ? [0] : old.slice(0, -1)))}
         >
-          {t('上一段文本')}
+          {jumpToStart ? t('从头阅读') : t('上一段文本')}
         </button>
         <span>
           {current

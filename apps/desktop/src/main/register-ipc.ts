@@ -60,7 +60,7 @@ export function registerDesktopIpc(
     ...researchHandlers(controller),
     ...reasoningHandlers(controller),
     ...knowledgeHandlers(controller),
-    ...integrationHandlers(window,controller),
+    ...integrationHandlers(window, controller),
     ...executionHandlers(controller),
     ...scheduledHandlers(controller),
     ...workspaceHandlers(controller),
@@ -96,9 +96,17 @@ export function registerDesktopIpc(
         } satisfies DesktopEnvelope;
       const call = DesktopCallSchema.parse(raw);
       const result = await invokeMainHandler(handlers, call);
-      const viewingAgentMd = call.method === 'agentMd' && ['get', 'read', 'preview', 'simulate'].includes(call.args.action);
-      const viewingMemory = call.method === 'globalMemory' && ['get', 'suggest'].includes(call.args.action);
-      if (!READ_ONLY_METHODS.includes(call.method) && !viewingAgentMd && !viewingMemory && !window.isDestroyed())
+      const viewingAgentMd =
+        call.method === 'agentMd' &&
+        ['get', 'read', 'preview', 'simulate'].includes(call.args.action);
+      const viewingMemory =
+        call.method === 'globalMemory' && ['get', 'suggest'].includes(call.args.action);
+      if (
+        !READ_ONLY_METHODS.includes(call.method) &&
+        !viewingAgentMd &&
+        !viewingMemory &&
+        !window.isDestroyed()
+      )
         window.webContents.send('horae:changed');
       return { ok: true, data: result } satisfies DesktopEnvelope;
     } catch (error) {

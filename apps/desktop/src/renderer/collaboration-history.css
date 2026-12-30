@@ -1,0 +1,136 @@
+.past-review > summary,
+.past-review-copy summary,
+.past-review-paging,
+.past-review-stages button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.past-review > summary,
+.past-review-copy summary {
+  width: 100%;
+  cursor: pointer;
+  list-style: none;
+}
+.past-review > summary small {
+  color: var(--text-secondary);
+  margin-inline-start: auto;
+  font-weight: 400;
+  font-size: var(--text-xs);
+}
+.past-review summary svg,
+.past-review-copy summary svg {
+  flex: none;
+  transition: transform var(--motion-base) var(--ease-out);
+}
+.past-review[open] > summary svg,
+.past-review-copy [open] > summary svg {
+  transform: rotate(90deg);
+}
+.past-review-pages,
+.past-review-copy {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  color: var(--text);
+  font-size: var(--text-sm);
+  line-height: var(--leading-base);
+  overflow-wrap: anywhere;
+}
+.past-review-pages {
+  padding-bottom: var(--space-3);
+}
+.past-review-note,
+.past-review-filters,
+.past-review-paging,
+.past-review-stages small,
+.past-review-copy summary,
+.past-review-copy dt {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+.past-review-pages [role='alert'],
+.past-review-copy [role='alert'] {
+  color: var(--danger);
+}
+.past-review-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.past-review-filters label {
+  flex: 1 1 125px;
+  min-width: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+.past-review-filters :is(input, select) {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  padding: var(--space-2);
+  min-width: 0;
+  width: 100%;
+  color: var(--text);
+}
+.past-review-paging {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.past-review-stages button {
+  width: 100%;
+  padding: var(--space-2);
+  justify-content: space-between;
+  text-align: start;
+  color: var(--text);
+  border-radius: var(--radius-md);
+}
+.past-review-stages button:hover {
+  background: var(--surface-soft);
+}
+.past-review-stages button span {
+  display: grid;
+  gap: var(--space-1);
+}
+.past-review-stages strong,
+.past-review-comment strong {
+  font-weight: 550;
+}
+.past-review-stages button svg {
+  color: var(--text-secondary);
+  flex: none;
+}
+.past-review-copy p:not(.past-review-note),
+.past-review-copy code {
+  user-select: text;
+  white-space: pre-wrap;
+}
+.past-review-comment {
+  padding: var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--surface-soft);
+}
+.past-review-comment p {
+  margin-top: var(--space-1);
+}
+.past-review-copy details {
+  border-top: 1px solid var(--line);
+  padding-top: var(--space-3);
+}
+.past-review-copy dl {
+  margin: 0;
+}
+.past-review-copy dt {
+  margin-top: var(--space-2);
+}
+.past-review-copy dd {
+  margin: 0;
+  font-size: var(--text-xs);
+}
+@media (prefers-reduced-motion: reduce) {
+  .past-review summary svg,
+  .past-review-copy summary svg {
+    transition: none;
+  }
+}

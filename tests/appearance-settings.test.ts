@@ -11,6 +11,11 @@ import {
 } from '../apps/desktop/src/renderer/features/settings/registry.js';
 
 describe('appearance preferences', () => {
+  it('only moves new chat drafts to the center when explicitly enabled', () => {
+    expect(normalizeAppearance({}).welcomeLayout).toBe('docked');
+    expect(normalizeAppearance({ welcomeLayout: 'center' }).welcomeLayout).toBe('docked');
+    expect(normalizeAppearance({ welcomeLayout: 'centered' }).welcomeLayout).toBe('centered');
+  });
   it('falls back to defaults for malformed storage payloads', () => {
     expect(normalizeAppearance(null)).toEqual(DEFAULT_APPEARANCE);
     expect(normalizeAppearance('nope')).toEqual(DEFAULT_APPEARANCE);

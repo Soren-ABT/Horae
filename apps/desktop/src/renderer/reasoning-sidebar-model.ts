@@ -140,10 +140,12 @@ function deliveredToConsumer(unit: ReasoningWorkUnit) {
 }
 
 function hasMatchingAnswer(data: UserReasoningView, unit: ReasoningWorkUnit) {
-  return data.deliveredAnswer?.taskId === unit.taskId &&
+  return (
+    data.deliveredAnswer?.taskId === unit.taskId &&
     data.unit.workUnitId === unit.workUnitId &&
     data.unit.dialogue?.reportArtifactHash === unit.dialogue?.reportArtifactHash &&
-    data.unit.dialogue?.deliveredTurnId === unit.dialogue?.deliveredTurnId;
+    data.unit.dialogue?.deliveredTurnId === unit.dialogue?.deliveredTurnId
+  );
 }
 
 export function dialogueDelivery(
@@ -160,7 +162,11 @@ export function dialogueDelivery(
     const returnToChat = !unit.consumer?.scopeId || unit.consumer.scopeId === 'root';
     const archived = unit.state === 'STALE';
     if (missingNumericAttribution(unit) && (!archived || hasMatchingAnswer(data, unit)))
-      return { label: t('答复与推理报告的数值是否一致，尚未确认。'), tone: 'warning', returnToChat };
+      return {
+        label: t('答复与推理报告的数值是否一致，尚未确认。'),
+        tone: 'warning',
+        returnToChat,
+      };
     const hasHistoricalAnswer = use && returnToChat && hasMatchingAnswer(data, unit);
     if (delivered && (!archived || hasHistoricalAnswer)) {
       const subject = archived ? t('当时的答复') : recipient;

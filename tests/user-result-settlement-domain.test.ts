@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { canonicalJson } from '../packages/contracts/src/index.js';
-import type { UserMessageRecord, UserNextTurnResult, UserTurnRecord } from '../packages/contracts/src/user-task.js';
+import type {
+  UserMessageRecord,
+  UserNextTurnResult,
+  UserTurnRecord,
+} from '../packages/contracts/src/user-task.js';
 import type { ModelResultFacts } from '../packages/kernel/src/engine.js';
 import { estimateReservation } from '../packages/providers/src/billing.js';
 import { branchFixture, proposal } from './helpers/backend-branches.js';
@@ -69,42 +73,69 @@ function snapshot(e: ReturnType<typeof branchFixture>) {
   };
 }
 describe('user result settlement authority transaction', () => {
-  it.each(['malformed text', 'invalid native stream'] as const)('records %s as an unexecuted tool, keeping the chat usable', (mode) => {
-    const { e, issued } = released();
-    const { input, facts } = completion(e, issued);
-    const raw = e.artifacts.put(['```json', JSON.stringify({
-      ...proposal('tool'), toolCall: { name: 'workspace.list', arguments: { limit: 101 } },
-    }), '```'].join('\n'));
-    const { candidateArtifactHash: _candidate, ...record } = input;
-    delete facts.candidateArtifactHash;
-    facts.responseArtifactHash = raw.hash;
-    if (mode === 'invalid native stream') {
-      facts.toolProtocolError = true;
-      facts.hasErrors = true;
-    }
-    e.engine.modelResult(record, facts);
-    const state = e.current();
-    expect(state.run).toMatchObject({ state: 'STOPPED', reason: 'MODEL_TOOL_PROTOCOL_ERROR' });
-    expect(state.view.task.status).toBe('READY');
-    expect(state.toolRequests).toHaveLength(0);
-    expect(state.messages.at(-1)).toMatchObject({ kind: 'invalid', excerpt: '这轮回复只给出了工具请求，工具没有执行。' });
-  });
+  it.each(['malformed text', 'invalid native stream'] as const)(
+    'records %s as an unexecuted tool, keeping the chat usable',
+    (mode) => {
+      const { e, issued } = released();
+      const { input, facts } = completion(e, issued);
+      const raw = e.artifacts.put(
+        [
+          '```json',
+          JSON.stringify({
+            ...proposal('tool'),
+            toolCall: { name: 'workspace.list', arguments: { limit: 101 } },
+          }),
+          '```',
+        ].join('\n'),
+      );
+      const { candidateArtifactHash: _candidate, ...record } = input;
+      delete facts.candidateArtifactHash;
+      facts.responseArtifactHash = raw.hash;
+      if (mode === 'invalid native stream') {
+        facts.toolProtocolError = true;
+        facts.hasErrors = true;
+      }
+      e.engine.modelResult(record, facts);
+      const state = e.current();
+      expect(state.run).toMatchObject({ state: 'STOPPED', reason: 'MODEL_TOOL_PROTOCOL_ERROR' });
+      expect(state.view.task.status).toBe('READY');
+      expect(state.toolRequests).toHaveLength(0);
+      expect(state.messages.at(-1)).toMatchObject({
+        kind: 'invalid',
+        excerpt: '这轮回复只给出了工具请求，工具没有执行。',
+      });
+    },
+  );
 
   it('projects the saved Keil reply and its run truthfully without rewriting or replaying history', () => {
     const { e, issued } = released();
     const { input, facts } = completion(e, issued);
     e.engine.modelResult(input, facts);
     const original = e.current();
-    const reply = e.store.getRecord<UserMessageRecord>('user-message', original.messages.at(-1)!.id)!;
+    const reply = e.store.getRecord<UserMessageRecord>(
+      'user-message',
+      original.messages.at(-1)!.id,
+    )!;
     const turn = e.store.getRecord<UserTurnRecord>('user-turn', issued.turn!.id)!;
-    const raw = e.artifacts.put(JSON.stringify({
-      ...proposal('tool'), toolCall: { name: 'workspace.list', arguments: { cursor: 0, limit: 100 } },
-    }));
+    const raw = e.artifacts.put(
+      JSON.stringify({
+        ...proposal('tool'),
+        toolCall: { name: 'workspace.list', arguments: { cursor: 0, limit: 100 } },
+      }),
+    );
     e.store.putRecord('user-message', reply.id, { ...reply, artifactHash: raw.hash });
-    e.store.putRecord('user-turn', turn.id, { ...turn, proposalKind: null, responseArtifactHash: raw.hash });
+    e.store.putRecord('user-turn', turn.id, {
+      ...turn,
+      proposalKind: null,
+      responseArtifactHash: raw.hash,
+    });
     const records = snapshot(e);
     const state = e.current();
-    expect(state.messages.at(-1)).toMatchObject({ kind: 'invalid', truncated: false, excerpt: '这轮回复只给出了工具请求，工具没有执行。' });
+    expect(state.messages.at(-1)).toMatchObject({
+      kind: 'invalid',
+      truncated: false,
+      excerpt: '这轮回复只给出了工具请求，工具没有执行。',
+    });
     expect(state.run?.reason).toBe('MODEL_TOOL_PROTOCOL_ERROR');
     expect(state.toolRequests).toHaveLength(0);
     expect(snapshot(e)).toEqual(records);
@@ -112,7 +143,10 @@ describe('user result settlement authority transaction', () => {
   it('delivers a literal native tool-envelope example as text without an action or a historical error', () => {
     const { e, issued } = released(true);
     const { input, facts } = completion(e, issued);
-    const text = JSON.stringify({ ...proposal('tool'), tool: { name: 'workspace.list', arguments: {} } });
+    const text = JSON.stringify({
+      ...proposal('tool'),
+      tool: { name: 'workspace.list', arguments: {} },
+    });
     const { candidateArtifactHash: _candidate, ...record } = input;
     delete facts.candidateArtifactHash;
     facts.responseArtifactHash = e.artifacts.put(text).hash;

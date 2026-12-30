@@ -77,11 +77,16 @@ it('delivers one declared answer and attributes only a matching sealed report', 
   expect(unattributed).toMatchObject({ kind: 'candidate', message: candidate.message });
   expect(unattributed).not.toHaveProperty('dialogueUse');
   expect(nativeReportReference(changed)).not.toBe(ref);
-  const rebound = { ...call, arguments: {
-    ...call.arguments, dialogueUse: { ...call.arguments.dialogueUse, reportRef: nativeReportReference(changed)! },
-  } };
+  const rebound = {
+    ...call,
+    arguments: {
+      ...call.arguments,
+      dialogueUse: { ...call.arguments.dialogueUse, reportRef: nativeReportReference(changed)! },
+    },
+  };
   expect(convert(changed, [rebound])).toMatchObject({
-    kind: 'candidate', message: candidate.message,
+    kind: 'candidate',
+    message: candidate.message,
     dialogueUse: { ...identity, reportArtifactHash: 'c'.repeat(64), ...disposition },
   });
   const companion = { ...call, id: 'read', providerId: 'read', name: 'agent_delegate' };

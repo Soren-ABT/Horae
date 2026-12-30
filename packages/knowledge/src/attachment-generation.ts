@@ -13,6 +13,7 @@ import { ParsedPdfDocumentSchema } from '../../contracts/src/pdf.js';
 import { ArtifactStore } from '../../storage/src/index.js';
 import { createPdfKnowledgeGeneration } from './pdf-generation.js';
 import { BLOCK_INDEX_VERSION } from './text-blocks.js';
+import { buildSparseIndex } from './sparse-index.js';
 
 const sha = (v: string | Uint8Array) => createHash('sha256').update(v).digest('hex');
 export const attachmentPrivateCollectionId = (requestId: string, kind: 'TEXT' | 'PDF') =>
@@ -70,6 +71,7 @@ export function createAttachmentGenerations(
         previousGenerationHash: null,
         consistency: 'per-file-capture',
         indexVersion: BLOCK_INDEX_VERSION,
+        sparseIndex: buildSparseIndex(artifacts, entries, undefined, true),
         sourceManifestHash,
         documents: texts.map((s) => ({
           id: sha(s.documentPath),

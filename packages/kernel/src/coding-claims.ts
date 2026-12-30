@@ -106,7 +106,7 @@ function caveat(before: string, hit: string, after: string, lead: string) {
   const context = before + hit;
   before = before
     .slice(0, before.length - lead.length)
-    .split(/\b(?:but|however|and|yet)\b|然后|但是|不过|然而|且|同时/iu)
+    .split(/\b(?:but|however|and|yet)\b|\ufffc[ \t]+then\b|然后|但是|不过|然而|且|同时/iu)
     .at(-1)!;
   if (question.test(before) || negative.test(before) || example.test(before) || zero.test(context))
     return true;
@@ -158,12 +158,28 @@ function caveat(before: string, hit: string, after: string, lead: string) {
   return false;
 }
 
-type Notice = (zh: boolean) => string;
+// Never cite the current head as evidence for a different revision.
+// Keep the explicit historical qualifier in the surrounding text.
+function historicResult(hit: string, before: string, after: string) {
+  if (!/\bpassed$/iu.test(hit)) return;
+  if (
+    /\b(?:on|for|at) (?:(?:the|an?) )?(?:previous|earlier|old|prior) (?:revision|commit|build|version),\s*$/iu.test(
+      before,
+    )
+  )
+    return 'earlier';
+  const tail =
+    /^\s+(?:(yesterday)\s+)?(?:on|for|at) (?:(?:the|an?) )?(?:previous|earlier|old|prior) (?:revision|commit|build|version)\b/iu.exec(
+      after,
+    );
+  if (tail) return tail[1] ? 'yesterday' : 'on';
+}
+type Notice = (zh: boolean, history?: ReturnType<typeof historicResult>) => string;
 type Limit = (span: string, replacement: string, zh: boolean) => string;
-function qualifyLine(line: string, notice: Notice, limit: Limit) {
+function qualifyLine(line: string, notice: Notice, limit: Limit, visibleFrom = 0) {
   const normalized = normalize(line);
   let out = '',
-    cursor = 0;
+    cursor = visibleFrom;
   for (const clause of normalized.matchAll(/[^!?。！？;；,，|\r\n.]+[.!?。！？]?/gu)) {
     const raw = clause[0];
     for (const match of raw.matchAll(assertions)) {
@@ -182,6 +198,9 @@ function qualifyLine(line: string, notice: Notice, limit: Limit) {
         continue;
       let start = clause.index + first - lead.length;
       let end = clause.index + last;
+      // A completed assertion in a previous public segment must never
+      // cause a lookup or rewrite a later period, space or Markdown suffix.
+      if (end <= visibleFrom) continue;
       const zh = /[\u3400-\u9fff]/u.test(match[0]);
       // Retain surrounding Markdown structure, and consume emphasis only
       // when it encloses the claim. Preserve trailing examples after a colon.
@@ -199,12 +218,18 @@ function qualifyLine(line: string, notice: Notice, limit: Limit) {
         /^(?:[ \t]+by construction)?(?:[ \t]*(?:[:：][ \t]*\d+\s*\/\s*\d+|[（(]\s*\d+\s*\/\s*\d+\s*[)）]))?(?:[ \t]*(?:✅|✔|✓|☑)\ufe0f?)?(?:[.!。！:：](?!\d)|,(?=\s*\d+\s+total\b))?/iu.exec(
           rest,
         )![0].length;
+      start = Math.max(start, visibleFrom);
       const left = line.slice(Math.max(cursor, start - 16), start);
       const join = /(?:\s+(?:and|but|so|yet|while)\s+|[ \t]*(?:并且|且|并|同时)[ \t]*)$/iu.exec(
         left,
       )?.[0];
       if (start < cursor) continue;
-      let replacement = (before.endsWith('\ufffa') ? ' — ' : '') + notice(zh);
+      const history = historicResult(
+        match[0],
+        normalized.slice(Math.max(0, clause.index - 80), clause.index),
+        after,
+      );
+      let replacement = (before.endsWith('\ufffa') ? ' — ' : '') + notice(zh, history);
       if (join) {
         start -= join.length;
         replacement = (zh ? '。' : '. ') + replacement;
@@ -232,6 +257,7 @@ export function qualifyNarrative(
   notice: Notice,
   maximum = Infinity,
   measure: (value: string) => number = Buffer.byteLength,
+  previous = '',
 ) {
   let fence = '';
   // Reserve all surrounding prose before spending any room on
@@ -245,21 +271,29 @@ export function qualifyNarrative(
     room -= measure(replacement);
     return replacement;
   };
+  // Recover Markdown state from verified public segments. Only the open
+  // line can contribute words to a claim, and only new bytes are charged.
+  const history = previous.split('\n');
+  const tail = history.pop()!;
+  const protectedLine = (line: string) => {
+    if (fence) {
+      if (line.trimStart().startsWith(fence) && /^ {0,3}(?:\x60+|~+)[\s]*$/u.test(line)) fence = '';
+      return true;
+    }
+    const marker = /^ {0,3}(\x60{3,}|~{3,})/u.exec(line)?.[1];
+    if (marker) {
+      fence = marker;
+      return true;
+    }
+    return /^(?:\s*>| {4}|\t)/u.test(line);
+  };
+  for (const line of history) protectedLine(line);
   return text
     .split('\n')
-    .map((line) => {
-      if (fence) {
-        if (line.trimStart().startsWith(fence) && /^ {0,3}(?:\x60+|~+)[\s]*$/u.test(line))
-          fence = '';
-        return line;
-      }
-      const marker = /^ {0,3}(\x60{3,}|~{3,})/u.exec(line)?.[1];
-      if (marker) {
-        fence = marker;
-        return line;
-      }
-      if (/^(?:\s*>| {4}|\t)/u.test(line)) return line;
-      return qualifyLine(line, notice, limit);
+    .map((part, i) => {
+      const line = i === 0 ? tail + part : part;
+      if (protectedLine(line)) return part;
+      return qualifyLine(line, notice, limit, i === 0 ? tail.length : 0);
     })
     .join('\n');
 }

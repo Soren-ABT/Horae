@@ -402,7 +402,11 @@ describe('real cluster supervisor and native SDKs over offline injected HTTP', (
           }
           if (p.reasoning) {
             localCalls.push(body.model);
-            return response('anthropic', body.model, proposal('candidate', 'Local intermediate result.', { reasoningReport: localReport }));
+            return response(
+              'anthropic',
+              body.model,
+              proposal('candidate', 'Local intermediate result.', { reasoningReport: localReport }),
+            );
           }
           ordinaryRootCalls++;
           return response(

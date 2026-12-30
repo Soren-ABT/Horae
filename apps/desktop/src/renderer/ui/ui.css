@@ -320,37 +320,6 @@
 }
 
 /* Segmented control: grey track, white selected pill. */
-.st-segmented {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 10px;
-  background: var(--hover, #f0f2f2);
-}
-
-.st-segmented button {
-  min-height: 28px;
-  padding: 0 12px;
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--muted, #6b6b6b);
-  transition:
-    background 120ms ease,
-    color 120ms ease;
-}
-
-.st-segmented button.is-selected {
-  background: var(--surface, #fff);
-  color: var(--text, #191a1d);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 10%);
-}
-
-.st-segmented button:not(.is-selected):hover {
-  color: var(--text, #191a1d);
-}
-
 /* Select: native control styled to the capture. */
 .st-select {
   position: relative;
@@ -575,21 +544,9 @@ html {
 html[data-motion='reduced'] *,
 html[data-motion='reduced'] *::before,
 html[data-motion='reduced'] *::after {
-  animation-duration: 0.01ms !important;
-  animation-iteration-count: 1 !important;
-  transition-duration: 0.01ms !important;
+  animation: none !important;
+  transition: none !important;
   scroll-behavior: auto !important;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  html[data-motion='system'] *,
-  html[data-motion='system'] *::before,
-  html[data-motion='system'] *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
-  }
 }
 
 pre,
@@ -603,7 +560,7 @@ pre code {
   bottom: 132px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 220;
+  z-index: var(--z-toast);
   display: flex;
   flex-direction: column;
   gap: 8px;

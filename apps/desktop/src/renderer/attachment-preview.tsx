@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { PreparedAttachmentItem } from '../../../../packages/contracts/src/attachments.js';
 import type { KnowledgeReaderScope } from './features/library/pdf-reader.js';
-import { KnowledgeDocumentPreview } from './features/library/knowledge-library.js';
+import { KnowledgeDocumentPreview } from './features/library/knowledge-document-preview.js';
 
 export type OpenAttachment = {
   item: PreparedAttachmentItem;

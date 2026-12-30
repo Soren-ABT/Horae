@@ -2,94 +2,49 @@ import { t } from './i18n.js';
 import { createAppRailCommands } from './app-rail-commands.js';
 import type { AppController } from './app.js';
 import { Icon } from './icons.js';
+import { useCollapsedNavigationFocus } from './navigation-sidebar-visibility.js';
 import { ProfileMenu } from './profile.js';
-import { navigateMenu } from './ui/menu-navigation.js';
+import { detailsMenuEvents, dismissDetailsMenu } from './ui/menu-navigation.js';
+
 type RailMoreMenuProps = {
   setScreen: AppController['setScreen'];
   setSearchOpen: AppController['setSearchOpen'];
   openSettings: AppController['openSettings'];
 };
 export function RailMoreMenu(props: RailMoreMenuProps) {
+  const actions = [
+    { icon: 'model', label: t('API 与模型'), run: () => props.openSettings('models') },
+    { icon: 'search', label: t('搜索与命令'), run: () => props.setSearchOpen(true) },
+    { icon: 'bell', label: t('通知设置'), run: () => props.openSettings('notifications') },
+    { icon: 'keyboard', label: t('键盘快捷键'), run: () => props.openSettings('shortcuts') },
+    { icon: 'info', label: t('关于 Horae'), run: () => props.openSettings('about') },
+  ] as const;
   return (
     <div role="menu" aria-label={t('更多导航')}>
-      <button
-        role="menuitem"
-        onClick={(event) => {
-          event.currentTarget.closest('details')?.removeAttribute('open');
-          props.openSettings('models');
-        }}
-      >
-        <Icon name="model" size={16} />
-        {t('API 与模型')}
-      </button>
-      <button
-        role="menuitem"
-        onClick={(event) => {
-          event.currentTarget.closest('details')?.removeAttribute('open');
-          props.setSearchOpen(true);
-        }}
-      >
-        <Icon name="search" size={16} />
-        {t('搜索与命令')} <kbd aria-hidden="true">Ctrl+K</kbd>
-      </button>
-      <button
-        role="menuitem"
-        onClick={(event) => {
-          event.currentTarget.closest('details')?.removeAttribute('open');
-          props.openSettings('notifications');
-        }}
-      >
-        <Icon name="bell" size={16} />
-        {t('通知设置')}
-      </button>
-      <button
-        role="menuitem"
-        onClick={(event) => {
-          event.currentTarget.closest('details')?.removeAttribute('open');
-          props.openSettings('shortcuts');
-        }}
-      >
-        <Icon name="keyboard" size={16} />
-        {t('键盘快捷键')}
-      </button>
-      <button
-        role="menuitem"
-        onClick={(event) => {
-          event.currentTarget.closest('details')?.removeAttribute('open');
-          props.openSettings('about');
-        }}
-      >
-        <Icon name="info" size={16} />
-        {t('关于 Horae')}
-      </button>
+      {actions.map(({ icon, label, run }) => (
+        <button
+          key={icon}
+          type="button"
+          role="menuitem"
+          tabIndex={-1}
+          onClick={(event) => {
+            const details = event.currentTarget.closest('details');
+            if (details) dismissDetailsMenu(details);
+            run();
+          }}
+        >
+          <Icon name={icon} size={16} />
+          {label}
+          {icon === 'search' && <kbd aria-hidden="true">Ctrl+K</kbd>}
+          {icon === 'keyboard' && <kbd aria-hidden="true">Ctrl+/</kbd>}
+        </button>
+      ))}
     </div>
   );
 }
-type RailMoreProps = {
-  setScreen: AppController['setScreen'];
-  setSearchOpen: AppController['setSearchOpen'];
-  openSettings: AppController['openSettings'];
-};
-export function RailMore(props: RailMoreProps) {
+export function RailMore(props: RailMoreMenuProps) {
   return (
-    <details
-      className="rail-more"
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
-      }}
-      onToggle={({ currentTarget }) => {
-        if (currentTarget.open) currentTarget.querySelector('button')?.focus();
-      }}
-      onKeyDown={(event) => {
-        if (!event.currentTarget.open) return;
-        if (event.key === 'Escape') {
-          event.preventDefault();
-          event.stopPropagation();
-          event.currentTarget.open = false;
-          event.currentTarget.querySelector('summary')?.focus();
-        } else navigateMenu(event);
-      }}
-    >
+    <details className="rail-more" {...detailsMenuEvents}>
       <summary
         className="sidebar-action"
         aria-label={t('更多')}
@@ -105,6 +60,7 @@ export function RailMore(props: RailMoreProps) {
 }
 type AppRailProps = {
   screen: AppController['screen'];
+  sidebar: AppController['sidebar'];
   newChat: AppController['newChat'];
   setScreen: AppController['setScreen'];
   setSidebar: AppController['setSidebar'];
@@ -118,9 +74,19 @@ type AppRailProps = {
 };
 export function AppRail(props: AppRailProps) {
   const commands = createAppRailCommands(props);
+  const inTitlebar =
+    !props.sidebar &&
+    (props.screen === 'library' || props.screen === 'scheduled' || props.screen === 'settings');
+  useCollapsedNavigationFocus(props.sidebar, inTitlebar);
 
   return (
-    <nav className="app-rail" aria-label={t('主要导航')}>
+    <nav
+      className="app-rail"
+      aria-label={t('主要导航')}
+      data-in-titlebar={inTitlebar || undefined}
+      inert={!props.sidebar && !inTitlebar}
+      aria-hidden={(!props.sidebar && !inTitlebar) || undefined}
+    >
       <ProfileMenu
         compact={props.screen === 'chat'}
         name={props.displayName}

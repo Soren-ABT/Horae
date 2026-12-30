@@ -184,12 +184,14 @@ function stageRuntime(directory) {
   cpSync(node, join(directory, 'node', nodeName));
   writeFileSync(join(directory, 'package.json'), JSON.stringify({ private: true, type: 'module' }));
   const files = Object.fromEntries(
-    [...entryPoints, 'node/' + nodeName, 'tex/' + (windows ? 'tectonic.exe' : 'tectonic')].map((file) => [
-      file,
-      createHash('sha256')
-        .update(readFileSync(join(directory, file)))
-        .digest('hex'),
-    ]),
+    [...entryPoints, 'node/' + nodeName, 'tex/' + (windows ? 'tectonic.exe' : 'tectonic')].map(
+      (file) => [
+        file,
+        createHash('sha256')
+          .update(readFileSync(join(directory, file)))
+          .digest('hex'),
+      ],
+    ),
   );
   writeFileSync(
     join(directory, runtimeManifest),

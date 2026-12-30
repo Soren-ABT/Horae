@@ -4,7 +4,9 @@ import { t } from './i18n.js';
 import { Icon } from './icons.js';
 import { AgentMark } from './features/chat/agent-mark.js';
 import { useSideAgents } from './features/chat/use-side-agents.js';
+import { quickWorkspaceTools } from './features/chat/workspace-tools.js';
 import { sourceItems } from './features/chat/side-sources.js';
+import { focusMenuItem, menuOwnsKey, type MenuStart } from './ui/menu-navigation.js';
 import { usePopupMenu } from './ui/popup-menu.js';
 import type { WorkspaceToolTab } from './workspace-presentation.js';
 import { statusLabels } from './presentation.js';
@@ -53,15 +55,15 @@ export function RunIndicator({
     setTools(false);
   });
   const list = useRef<HTMLDivElement>(null);
-  const pendingFocus = useRef<'button' | '[data-tools]' | null>(null);
+  const pendingFocus = useRef<MenuStart | null>(null);
   useLayoutEffect(() => {
-    if (open && pendingFocus.current)
-      list.current?.querySelector<HTMLButtonElement>(pendingFocus.current)?.focus();
+    if (open && list.current && pendingFocus.current)
+      focusMenuItem(list.current, pendingFocus.current);
     pendingFocus.current = null;
   }, [open, tools]);
   const { label, tone } = describeRun(task.view.task.status, task.run, awaitingApproval);
   const changeLevel = (next: boolean) => {
-    pendingFocus.current = next ? 'button' : '[data-tools]';
+    pendingFocus.current = next ? 'first' : 'last';
     setTools(next);
   };
   const select: OpenPanel = (tab) => {
@@ -82,13 +84,7 @@ export function RunIndicator({
         aria-controls={open ? id : undefined}
         title={t('工作信息') + ' · ' + t(label)}
         onClick={() => (open ? menu.dismiss() : setOpen(true))}
-        onKeyDown={(event) => {
-          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-            event.preventDefault();
-            pendingFocus.current = event.key === 'ArrowUp' ? '[data-tools]' : 'button';
-            setOpen(true);
-          }
-        }}
+        onKeyDown={(event) => menu.onTriggerKeyDown(event, () => setOpen(true))}
       >
         <Icon name="overview" size={18} />
         <span aria-hidden="true">{t(label)}</span>
@@ -102,17 +98,20 @@ export function RunIndicator({
           data-task-overview-open
           className="task-overview-popover work-inspector-menu"
           onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-            if (event.key === 'Tab') return menu.dismiss();
+            if (!menuOwnsKey(event)) return;
             if (tools && (event.key === 'Escape' || event.key === 'ArrowLeft')) {
               event.preventDefault();
               event.stopPropagation();
-              changeLevel(false);
+              if (!event.repeat) changeLevel(false);
             } else menu.onMenuKeyDown(event);
           }}
         >
           {tools ? (
-            <InspectorTools select={select} onBack={() => changeLevel(false)} />
+            <InspectorTools
+              mode={task.view.task.mode}
+              select={select}
+              onBack={() => changeLevel(false)}
+            />
           ) : (
             <>
               <InspectorProgress task={task} label={t(label)} tone={tone} select={select} />
@@ -120,13 +119,13 @@ export function RunIndicator({
                 type="button"
                 role="menuitem"
                 tabIndex={-1}
-                data-tools
+                aria-haspopup="menu"
                 onClick={() => changeLevel(true)}
                 onKeyDown={(event) => {
-                  if (event.key === 'ArrowRight') {
+                  if (menuOwnsKey(event) && event.key === 'ArrowRight') {
                     event.preventDefault();
                     event.stopPropagation();
-                    changeLevel(true);
+                    if (!event.repeat) changeLevel(true);
                   }
                 }}
               >
@@ -258,15 +257,15 @@ function InspectorProgress({
   );
 }
 
-const shortcuts: [WorkspaceToolTab, string, string?][] = [
-  ['explorer', '文件', 'Ctrl+P'],
-  ['terminal', '终端', 'Ctrl+`'],
-  ['sidechat', '侧边聊天', 'Ctrl+Alt+S'],
-  ['context', '上下文与权限'],
-  ['launcher', '新标签页', 'Ctrl+Shift+B'],
-];
-
-function InspectorTools({ select, onBack }: { select: OpenPanel; onBack: () => void }) {
+function InspectorTools({
+  mode,
+  select,
+  onBack,
+}: {
+  mode: UserTaskView['view']['task']['mode'];
+  select: OpenPanel;
+  onBack: () => void;
+}) {
   return (
     <>
       <button type="button" role="menuitem" tabIndex={-1} onClick={onBack}>
@@ -274,10 +273,10 @@ function InspectorTools({ select, onBack }: { select: OpenPanel; onBack: () => v
         <span>{t('返回工作信息')}</span>
       </button>
       <section role="group" aria-label={t('常用工具')}>
-        {shortcuts.map(([tab, name, shortcut]) => (
-          <button type="button" role="menuitem" tabIndex={-1} key={tab} onClick={() => select(tab)}>
-            <Icon name={toolIcons[tab]} size={16} />
-            <span>{t(name)}</span>
+        {quickWorkspaceTools(mode).map(({ id, title, icon, shortcut }) => (
+          <button type="button" role="menuitem" tabIndex={-1} key={id} onClick={() => select(id)}>
+            <Icon name={icon} size={16} />
+            <span>{t(title)}</span>
             {shortcut && <small>{shortcut}</small>}
           </button>
         ))}

@@ -57,6 +57,9 @@ async function runWorkbench(mode: DomainMode) {
     env: {
       ...process.env,
       HORAE_E2E: '1',
+      // Chromium's offscreen compositor does not forward real pointer events
+      // to the cross-origin PDF frame. Exercise the ordinary hidden window.
+      HORAE_E2E_OFFSCREEN: '0',
       HORAE_ELECTRON_USER_DATA: join(root, 'profile'),
       HORAE_DATA_DIR: e.directory,
       ...(!packaged && { HORAE_NODE_PATH: process.execPath }),

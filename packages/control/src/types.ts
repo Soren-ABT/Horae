@@ -477,7 +477,9 @@ export interface DesktopApi extends DesktopReadApi {
     input: z.input<typeof QueryProjectFileNamesInputSchema>,
   ): Promise<ProjectFileNamesPage>;
   getUserApprovals(input: z.input<typeof GetUserApprovalsInputSchema>): Promise<UserApprovalView>;
-  getApprovalEditPreview(input: z.input<typeof GetApprovalEditPreviewInputSchema>): Promise<ApprovalEditPreview>;
+  getApprovalEditPreview(
+    input: z.input<typeof GetApprovalEditPreviewInputSchema>,
+  ): Promise<ApprovalEditPreview>;
   queryUserMessages(
     input: z.input<typeof QueryUserMessagesInputSchema>,
   ): Promise<UserMessageSearchPage>;
@@ -643,7 +645,9 @@ export interface DesktopApi extends DesktopReadApi {
   stopUserTask(input: z.input<typeof StopUserTaskInputSchema>): Promise<TaskView>;
   getUserInbox(input: z.input<typeof GetUserInboxInputSchema>): Promise<UserInboxPage>;
   sessionGoal(input: DesktopGoalCommand): Promise<SessionGoal | null>;
-  editUserInboxQueue(input: z.input<typeof EditUserInboxQueueInputSchema>): Promise<UserInboxQueueView>;
+  editUserInboxQueue(
+    input: z.input<typeof EditUserInboxQueueInputSchema>,
+  ): Promise<UserInboxQueueView>;
   getUserSubmission(
     input: z.input<typeof GetUserSubmissionInputSchema>,
   ): Promise<UserSubmissionResult | null>;

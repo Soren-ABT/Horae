@@ -93,9 +93,17 @@ async function handleResourcesCommand(
       case 'preferences.save':
         value = ports.resources.savePreferences(input.input);
         break;
-      case 'materialize':
-        value = ports.resources.materialize(input.input.modelEntryId);
+      case 'materialize': {
+        const model = ports.resources.model(input.input.modelEntryId);
+        if (!model || model.deleted || model.revision !== input.input.expectedRevision)
+          throw new Error('RESOURCE_VERSION_CONFLICT');
+        value = ports.resources.materialize(
+          model.id,
+          undefined,
+          model.capabilities.embedding ? 'EMBEDDING' : false,
+        );
         break;
+      }
       case 'snapshot':
         value = ports.resources.snapshot(String(input.input));
         break;

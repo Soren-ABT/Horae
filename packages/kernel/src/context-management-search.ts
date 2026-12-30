@@ -1,10 +1,12 @@
 import { toolSurfacePolicy } from '../../contracts/src/runtime-learning.js';
 
-import { canonicalJson, HoraeError, type Task } from '../../contracts/src/index.js';
+import { HoraeError, type Task } from '../../contracts/src/index.js';
 import { type ManagerRead, type ContextJob } from '../../contracts/src/context-management.js';
 
 import type { ArtifactStore, Store } from '../../storage/src/index.js';
 import { KnowledgeCorpus } from '../../knowledge/src/corpus.js';
+import { FUSION_VERSION } from '../../knowledge/src/hybrid-ranking.js';
+import { knowledgeRanking } from './knowledge-state.js';
 
 import { HarnessPolicyAuthority } from './harness-policy.js';
 
@@ -20,6 +22,7 @@ import {
   projectKnowledgeDirectory,
   projectKnowledgeSnippets,
   appendVisualSnippets,
+  supplementKnowledgeSearch,
 } from './context-management-search-projection.js';
 /** Owns granted knowledge search, reopening and exact snippet accounting. */
 export class ContextManagementSearch {
@@ -28,7 +31,12 @@ export class ContextManagementSearch {
     private artifacts: ArtifactStore,
     private state: Pick<ContextManagementState, 'limits' | 'checkKnowledge' | 'charge'>,
   ) {}
-  read(task: Task, job: ContextJob, request: Extract<ManagerRead, { kind: 'KNOWLEDGE_SEARCH' }>) {
+  read(
+    task: Task,
+    job: ContextJob,
+    request: Extract<ManagerRead, { kind: 'KNOWLEDGE_SEARCH' }>,
+    lastInBatch = true,
+  ) {
     const limits = this.state.limits(job);
 
     const bindings = job.knowledgeBindings.filter(
@@ -50,6 +58,7 @@ export class ContextManagementSearch {
       job,
       binding,
       request,
+      request.gapId ? Infinity : request.limit,
     );
     const visualHits = new ContextDocumentAuthority(this.store, this.artifacts).search(
       job,
@@ -82,16 +91,21 @@ export class ContextManagementSearch {
           }),
       )
       .slice(0, request.limit - visualHits.length);
-    const blockKey = (id: string) =>
-      'knowledge:' + contextDigest([binding.collectionId, binding.generationHash, id]).slice(0, 48);
+    // Equal text can have different paths and PDF originals. A projected reference
+    // belongs to the specific authorized document, even when its vector is shared.
+    const blockKey = (documentId: string, id: string) =>
+      'knowledge:' +
+      contextDigest([binding.collectionId, binding.generationHash, documentId, id]).slice(0, 48);
     const included = new Set(
-      hits
-        .flatMap((h) => [h.blockId, h.parentId, h.previousId, h.nextId, ...h.relatedIds])
-        .filter(Boolean),
+      hits.flatMap((h) =>
+        [h.blockId, h.parentId, h.previousId, h.nextId, ...h.relatedIds].flatMap((id) =>
+          id ? [h.documentId + id] : [],
+        ),
+      ),
     );
     if (reopening && hits.length === 0)
       for (const block of result.blocks.filter(unseen).slice(0, request.limit))
-        included.add(block.blockId);
+        included.add(block.documentId + block.blockId);
     const directory = projectKnowledgeDirectory(corpus, binding, result.blocks, included, blockKey);
     const snippets = projectKnowledgeSnippets(job, hits, directory, blockKey);
     appendVisualSnippets(this.artifacts, job, visualHits, directory, snippets);
@@ -101,15 +115,53 @@ export class ContextManagementSearch {
         'CONTEXT_READ_LIMIT',
         'Search snippets exceed the remaining read budget',
       );
-    this.state.charge(
+    const search = {
+      indexVersion: result.indexVersion,
+      ranking: knowledgeRanking(task.mode, !!corpus.generation.sparseIndex),
+      ...(request.mode === 'HYBRID' ? { fusionVersion: FUSION_VERSION } : {}),
+      mode: request.mode ?? 'LEXICAL',
+      ...(request.mode === 'LEXICAL' && job.feedback?.startsWith('KNOWLEDGE_LEXICAL_FALLBACK:')
+        ? { fallbackReason: job.feedback.slice('KNOWLEDGE_LEXICAL_FALLBACK:'.length) }
+        : {}),
+      totalMatches: result.totalMatches,
+      ...(reopening ? { reopened: true, broadenedDirectory: hits.length === 0 } : {}),
+      hits: hits.map((h) => ({
+        blockId: blockKey(h.documentId, h.blockId),
+        score: h.score,
+        offsetBytes: h.excerptOffsetBytes,
+      })),
+      visualHits: visualHits.map((h) => ({
+        blockId: h.blockId,
+        pageIndex: h.pageIndex,
+        score: h.score,
+        assurance: 'MODEL_TRANSCRIPTION',
+      })),
+    };
+    const projection = supplementKnowledgeSearch({
+      store: this.store,
+      artifacts: this.artifacts,
       task,
-      Buffer.byteLength(canonicalJson({ directory, snippets })),
-      result.scannedBytes,
-    );
-    for (const block of directory)
+      job,
+      limits,
+      lastInBatch,
+      corpus,
+      binding,
+      query: request.query,
+      hits,
+      blocks: result.blocks,
+      seen,
+      directory,
+      snippets,
+      blockKey,
+      search,
+      total,
+      scannedBytes: result.scannedBytes,
+    });
+    this.state.charge(task, projection.resultBytes, projection.scannedBytes);
+    for (const block of projection.directory)
       if (!job.blocks.some((b) => b.blockId === block.blockId)) job.blocks.push(block);
-    job.readBytes += total;
-    for (const receipt of snippets) {
+    job.readBytes += projection.total;
+    for (const receipt of projection.snippets) {
       if (!job.reads.some((r) => r.id === receipt.id)) job.reads.push(receipt);
       this.store.putRecord('context-read-receipt', receipt.id, {
         ...receipt,
@@ -118,24 +170,6 @@ export class ContextManagementSearch {
         authorizationVersion: job.authorizationVersion,
       });
     }
-    job.feedback = canonicalJson({
-      search: {
-        indexVersion: result.indexVersion,
-        totalMatches: result.hits.length,
-        ...(reopening ? { reopened: true, broadenedDirectory: hits.length === 0 } : {}),
-        hits: hits.map((h) => ({
-          blockId: blockKey(h.blockId),
-          score: h.score,
-          offsetBytes: h.excerptOffsetBytes,
-        })),
-        directory,
-        visualHits: visualHits.map((h) => ({
-          blockId: h.blockId,
-          pageIndex: h.pageIndex,
-          score: h.score,
-          assurance: 'MODEL_TRANSCRIPTION',
-        })),
-      },
-    });
+    job.feedback = projection.feedback;
   }
 }

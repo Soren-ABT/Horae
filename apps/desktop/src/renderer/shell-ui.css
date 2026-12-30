@@ -1,15 +1,27 @@
+/* Only opening and closing are animated. Resizing the window, changing UI
+   scale and dragging a divider must move the column and both rows together. */
+@property --sidebar-open {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 1;
+}
 .app-shell {
+  --sidebar-open: 1;
+  --sidebar-track: var(--sidebar-width, 312px);
   display: grid;
   overflow: hidden;
-  grid-template-columns: var(--sidebar-width, 312px) minmax(0, 1fr);
+  grid-template-columns: calc(var(--sidebar-track) * var(--sidebar-open)) minmax(0, 1fr);
   grid-template-rows: 42px minmax(0, 1fr);
   width: 100%;
   height: 100%;
   padding: 0;
-  transition: grid-template-columns 0.2s ease;
+  transition: --sidebar-open var(--motion-base) var(--ease-out);
 }
 .app-shell.sidebar-hidden {
-  grid-template-columns: 0 minmax(0, 1fr);
+  --sidebar-open: 0;
+}
+.app-shell:has(> .sidebar > .panel-resize-handle:focus-visible) {
+  transition: none;
 }
 .app-rail {
   grid-row: 2;
@@ -90,8 +102,6 @@
   z-index: 1;
   display: flex;
   flex-direction: column;
-  width: var(--sidebar-width, 312px);
-  justify-self: start;
   min-width: 0;
   min-height: 0;
   overflow: visible;
@@ -102,18 +112,17 @@
     inset 0 0 0 1px #ececea,
     -6px 0 12px rgb(0 0 0 / 2%);
   padding: 12px 12px 10px;
-  transition:
-    margin-left 0.2s ease,
-    visibility 0s linear;
 }
-/* Keep content at its original width while the whole navigation slides away. */
-.sidebar-hidden .sidebar {
-  margin-left: calc(-1 * var(--sidebar-width, 312px));
+/* One moving grid edge keeps rows aligned even when the user reverses mid-slide. */
+.sidebar,
+.app-rail:not([data-in-titlebar]) {
+  width: var(--sidebar-track, var(--sidebar-width, 312px));
+  justify-self: unsafe end;
+  transition: visibility var(--motion-base) linear;
+}
+.sidebar-hidden :is(.sidebar, .app-rail[inert]) {
   visibility: hidden;
   pointer-events: none;
-  transition:
-    margin-left 0.2s ease,
-    visibility 0s linear 0.2s;
 }
 .sidebar-brand {
   display: flex;
@@ -144,8 +153,7 @@
   background: var(--surface-soft);
 }
 .sidebar-mode-menu .mode-menu-panel {
-  top: calc(100% + 6px);
-  width: 340px;
+  width: min(304px, calc(100dvw / var(--app-ui-scale, 1) - 42px));
 }
 .brand-actions {
   display: flex;
@@ -707,24 +715,35 @@
   left: 0;
   top: calc(100% + 6px);
   z-index: 55;
-  width: 340px;
-  padding: 8px;
-  border: 1px solid #e6e6e6;
-  border-radius: 16px;
-  background: #fff;
-  box-shadow: 0 18px 44px #00000018;
+  max-height: calc(100dvh / var(--app-ui-scale, 1) - 120px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-popup);
+  background: var(--surface);
+  box-shadow: var(--shadow-menu);
+  transform-origin: top left;
+  animation: mode-options-in var(--motion-base) var(--ease-out);
 }
-.mode-menu-above {
-  top: auto;
-  bottom: calc(100% + 6px);
+.mode-menu-note {
+  padding: var(--space-2) var(--space-3);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+@keyframes mode-options-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
 }
 .mode-menu-option {
   display: flex;
   align-items: center;
   gap: 12px;
   width: 100%;
-  padding: 11px 12px;
-  border-radius: 11px;
+  padding: 9px 12px;
+  border-radius: calc(var(--radius-popup) - 6px);
   text-align: left;
 }
 .mode-menu-option:hover,
@@ -734,6 +753,19 @@
 .mode-menu-option[aria-checked='true'] strong {
   font-weight: 600;
 }
+.mode-menu-option[aria-checked='true']::after {
+  content: '';
+  width: 5px;
+  height: 10px;
+  margin-inline: 6px;
+  border: solid var(--accent-strong);
+  border-width: 0 1.8px 1.8px 0;
+  transform: rotate(45deg);
+}
+.mode-menu-option:focus-visible {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: -2px;
+}
 .mode-menu-option-copy {
   flex: 1;
   display: flex;
@@ -742,15 +774,15 @@
   min-width: 0;
 }
 .mode-menu-option-copy strong {
-  font-size: 15px;
+  font-size: var(--text-base);
   font-weight: 500;
-  color: #1f1f1f;
+  color: var(--text);
   line-height: 22px;
 }
 .mode-menu-option-copy small {
-  font-size: 13px;
-  color: #8a8a8a;
-  line-height: 18px;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  line-height: 1.45;
 }
 .profile-anchor {
   position: relative;

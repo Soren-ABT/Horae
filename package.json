@@ -1,6 +1,6 @@
 {
   "name": "horae",
-  "version": "0.0.1",
+  "version": "0.1.0-preview.1",
   "private": true,
   "license": "Apache-2.0",
   "repository": {
@@ -16,10 +16,11 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/build-context-manager.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p apps/desktop/tsconfig.json",
-    "test": "pnpm build && vitest run",
-    "check": "pnpm typecheck && pnpm architecture && pnpm boundaries && pnpm test && pnpm format:check && pnpm evidence:verify",
+    "test": "pnpm build && node scripts/test-source.mjs",
+    "test:all": "pnpm build && vitest run",
+    "check": "pnpm typecheck && pnpm architecture && pnpm boundaries && pnpm test:all && pnpm format:check && pnpm evidence:verify",
     "check:public": "pnpm typecheck && pnpm architecture && pnpm boundaries && pnpm build && node scripts/check-public.mjs",
-    "desktop:test:public": "pnpm desktop:test session-goal-desktop.spec.ts context-window-desktop.spec.ts file-creation-recovery.spec.ts native-write-recovery.spec.ts permission-request.spec.ts streaming-workspace-tool.spec.ts tool-protocol-recovery.spec.ts",
+    "desktop:test:public": "pnpm desktop:test session-goal-desktop.spec.ts context-window-desktop.spec.ts file-creation-recovery.spec.ts native-write-recovery.spec.ts permission-request.spec.ts streaming-workspace-tool.spec.ts tool-protocol-recovery.spec.ts knowledge-library-content.spec.ts knowledge-desktop.spec.ts pdf-knowledge-desktop.spec.ts",
     "architecture": "node scripts/check-architecture.mjs",
     "boundaries": "node scripts/check-import-boundaries.mjs --strict",
     "capability:check": "node scripts/capability-check.mjs",

@@ -12,7 +12,7 @@ import {
   write,
 } from './helpers/coding-chat-fixture.js';
 
-function streamedEdit(deltas: unknown[], finish: 'length' | 'tool_calls') {
+function streamedEdit(deltas: unknown[], finish: 'length' | 'tool_calls' | 'stop') {
   const base = {
     id: 'offline-stream',
     model: 'offline-coding',
@@ -40,8 +40,82 @@ function streamedEdit(deltas: unknown[], finish: 'length' | 'tool_calls') {
   });
 }
 
-function interrupted() {
-  const [fragment] = JSON.stringify(write('@1', '@1', 'UNFINISHED_CONTENT<CUT>')).split('<CUT>');
+it.each([
+  ['Updated the parser and fixtures. All 14 tests pas', 'sed.', true],
+  ['Updated the parser and fixtures. I cannot confirm that ', 'all 14 tests passed.', false],
+  [
+    'I kept the following output as an example only.\n~~~text\n',
+    'All 14 tests passed.\n~~~',
+    false,
+  ],
+] as const)('checks only the new prose after the public cutoff %j', async (draft, last, flag) => {
+  const { wires, result } = await runScripted((history) => {
+    const first = history.length === 1;
+    return streamedEdit(
+      [{ role: 'assistant', content: first ? draft : last }],
+      first ? 'length' : 'stop',
+    );
+  }, 'Explain the remaining verification work in English. Do not edit files.');
+  expect(wires).toHaveLength(2);
+  expect(result.toolRequests).toHaveLength(0);
+  const answers = result.messages.filter((m) => m.role === 'assistant').map((m) => m.excerpt);
+  expect(answers[0]).toBe(draft);
+  expect(answers).toHaveLength(2);
+  expect(answers[1]).not.toContain(draft);
+  if (flag) expect(answers[1]).toContain('No run receipt for this revision.');
+  else expect(answers[1]).toBe(last);
+});
+
+it('resumes one exact Unicode draft before a pinned write without replaying its tail as user text', async () => {
+  const draft = '核对当前文件。' + '🔧'.repeat(480);
+  const { wires, saved, result } = await runScripted((history) => {
+    const current = history.at(-1)!;
+    const i = history.length;
+    if (i === 1 || i === 4)
+      return reply(i, 'workspace_read', { path, offsetBytes: 0, maxBytes: 8192 });
+    if (i === 2) return streamedEdit([{ role: 'assistant', content: draft }], 'length');
+    if (i === 3) {
+      const source = receipt(history[1]!);
+      expect(source.sourceRefs).toEqual([{ artifactHash: hash(original) }]);
+      const [partial, delta] = current.messages.slice(-2);
+      expect(partial).toMatchObject({ role: 'assistant', content: draft });
+      expect(delta?.role).toBe('user');
+      expect(JSON.parse(delta!.content)).toMatchObject({
+        continuationPoint: {
+          messageId: expect.any(String),
+          publicTail: { from: 'preceding assistant message', lastCodePoints: 480 },
+        },
+      });
+      expect(delta!.content).not.toContain('🔧');
+      return reply(
+        i,
+        'workspace_edit',
+        write(packet(current).workspaceAccess.revisionHash, hash(original), final),
+      );
+    }
+    return reply(i);
+  });
+  expect(saved).toBe(final);
+  expect(result.run.reason).toBe('DELIVERED');
+  expect(wires).toHaveLength(5);
+  expect(result.toolRequests.map((row) => [row.call.name, row.resultStatus])).toEqual([
+    ['workspace.read', 'OK'],
+    ['workspace.edit', 'OK'],
+    ['workspace.read', 'OK'],
+  ]);
+  for (const [i, next] of wires.slice(1).entries()) {
+    const before = wires[i]!;
+    expect(next.tools).toEqual(before.tools);
+    expect(next.messages.slice(0, before.messages.length)).toEqual(before.messages);
+  }
+  expect(receipt(wires[4]!)).toMatchObject({ payload: { path, text: final } });
+  expect(wires[4]!.messages.filter((m) => m.content?.includes('🔧'))).toHaveLength(1);
+});
+
+function interrupted(revision = '@1', file = '@1') {
+  const [fragment] = JSON.stringify(write(revision, file, 'UNFINISHED_CONTENT<CUT>')).split(
+    '<CUT>',
+  );
   const call = {
     index: 0,
     id: 'offline-cut-edit',
@@ -53,6 +127,56 @@ function interrupted() {
   };
   return streamedEdit([{ role: 'assistant', tool_calls: [call] }], 'length');
 }
+
+const drafting = '先核对文件导出的当前值，再写入需要的常量并读回检查，不改动工作区中的其他文件。';
+
+it('rechecks the unchanged file after consecutive prose and native write cutoffs', async () => {
+  const { wires, result, saved } = await runScripted((history) => {
+    const i = history.length;
+    if ([1, 4, 6].includes(i))
+      return reply(i, 'workspace_read', { path, offsetBytes: 0, maxBytes: 16384 });
+    if (i === 2)
+      return streamedEdit([{ role: 'assistant', content: drafting.repeat(14) }], 'length');
+    if (i === 3)
+      return interrupted(packet(history[0]!).workspaceAccess.revisionHash, hash(original));
+    if (i === 5) {
+      const check = receipt(history.at(-1)!);
+      expect(check.payload).toMatchObject({ path, text: original });
+      expect(check.revisionHash).toBe(packet(history[0]!).workspaceAccess.revisionHash);
+      return reply(
+        i,
+        'workspace_edit',
+        write(check.revisionHash, check.sourceRefs[0].artifactHash, final),
+      );
+    }
+    return reply(i);
+  });
+  expect(result.run.reason).toBe('DELIVERED');
+  expect(wires).toHaveLength(7);
+  expect(saved).toBe(final);
+  expect(result.toolRequests.map((r) => [r.call.name, r.resultStatus])).toEqual([
+    ['workspace.read', 'OK'],
+    ['workspace.read', 'OK'],
+    ['workspace.edit', 'OK'],
+    ['workspace.read', 'OK'],
+  ]);
+  expect(receipt(wires[6]!)).toMatchObject({ payload: { path, text: final } });
+  expect(JSON.stringify(wires.slice(3))).not.toMatch(/UNFINISHED_CONTENT|offline-cut-edit/);
+});
+
+it('stops if the interrupted edit after a partial answer used a pin that was never issued', async () => {
+  const { wires, result, saved } = await runScripted((history) => {
+    if (history.length === 1)
+      return reply(1, 'workspace_read', { path, offsetBytes: 0, maxBytes: 16384 });
+    if (history.length === 2)
+      return streamedEdit([{ role: 'assistant', content: drafting }], 'length');
+    return interrupted();
+  });
+  expect(wires).toHaveLength(3);
+  expect(saved).toBe(original);
+  expect(result.run.reason).toBe('MODEL_OUTPUT_TRUNCATED');
+  expect(result.toolRequests.map((r) => r.call.name)).toEqual(['workspace.read']);
+});
 
 it('keeps the exact streamed text, call identity and argument spelling at a split JSON escape', async () => {
   const prose = '  修改为 42，再读回核对。\n';

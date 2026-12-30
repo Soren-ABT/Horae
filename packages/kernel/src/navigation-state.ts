@@ -237,7 +237,8 @@ export class NavigationAuthority {
         fail('NAVIGATION_VERSION_CONFLICT', 'Preset changed or was deleted');
       const primary = this.freezeSlot(input.primary);
       let collaboration: FrozenPresetCollaboration;
-      if (input.collaboration.kind === 'SINGLE' || input.collaboration.kind === 'PAIRED') collaboration = { kind: 'SINGLE' };
+      if (input.collaboration.kind === 'SINGLE' || input.collaboration.kind === 'PAIRED')
+        collaboration = { kind: 'SINGLE' };
       else {
         if (
           !input.permissions.workspaceEdits &&
@@ -262,8 +263,8 @@ export class NavigationAuthority {
       }
       const secondary =
         collaboration.kind === 'DELEGATED' || collaboration.kind === 'ULTRA'
-            ? collaboration.cluster.roles.map((role) => role.slot)
-            : [];
+          ? collaboration.cluster.roles.map((role) => role.slot)
+          : [];
       if (secondary.some((slot) => slot.priceProfile.unit !== primary.priceProfile.unit))
         fail('BUDGET_UNIT_MISMATCH', 'All preset models must share one accounting unit');
       if (input.purpose === 'REASONING' && this.preferences().defaultPresetId === input.id)

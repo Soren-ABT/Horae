@@ -95,4 +95,8 @@ export async function configureLocalModelProject(
   await create.getByRole('button', { name: '添加源文件夹', exact: true }).click();
   await expect(create.locator('.project-root-row')).toHaveCount(1);
   await create.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(create).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '选择项目', exact: true })).toContainText(
+    projectName,
+  );
 }

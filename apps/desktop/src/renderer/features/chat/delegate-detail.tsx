@@ -6,7 +6,7 @@ import { Icon } from '../../icons.js';
 import { budgetAmount, displayDate } from '../../presentation.js';
 import { delegateStatus } from '../../subagent-history.js';
 import { formatDuration } from './activity-format.js';
-import { ChatContent } from './chat-ui.js';
+import { ChatContent } from './chat-content.js';
 
 function DelegateAnswer({
   hash,

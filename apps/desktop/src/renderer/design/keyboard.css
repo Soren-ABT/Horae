@@ -38,10 +38,13 @@
     a[href],
     [role='button'],
     [role='menuitem'],
+    [role='menuitemcheckbox'],
     [role='menuitemradio']
   ):focus-visible {
-    forced-color-adjust: none;
-    color: HighlightText;
-    background: Highlight;
+    /* A component may override its background. Keep foreground and fill in the
+       same system palette and distinguish focus separately from selection. */
+    forced-color-adjust: auto;
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 }

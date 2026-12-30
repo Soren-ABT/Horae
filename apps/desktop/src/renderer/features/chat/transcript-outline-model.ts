@@ -85,9 +85,17 @@ export function outlineOf(column: Element) {
   return result;
 }
 
+/** A jump and its active marker share one reading line. Nearby headings and
+ * tables must not immediately steal the marker of the block just selected. */
+export function outlineInset(height: number) {
+  return Math.min(34, height * 0.1);
+}
+
 export function currentLandmark(view: HTMLElement, items: Landmark[]) {
   if (view.scrollHeight - view.clientHeight - view.scrollTop <= 2) return items.length - 1;
-  const line = view.getBoundingClientRect().top + Math.min(110, view.clientHeight * 0.22);
+  const line =
+    view.getBoundingClientRect().top +
+    (outlineInset(view.clientHeight) + 1) * (view.currentCSSZoom || 1);
   let left = 0,
     right = items.length;
   while (left < right) {

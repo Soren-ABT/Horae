@@ -106,11 +106,20 @@ test('resource roles save separate model parameters without prices and execute D
           body,
           apiKey: new Headers(init?.headers).get('authorization')?.replace(/^Bearer /, '') ?? null,
         });
-        const prompt =
-          typeof body.messages?.[0]?.content === 'string'
-            ? body.messages[0].content
-            : JSON.stringify(body.messages?.[0]?.content);
-        if (!prompt.includes('BEGIN_TASK_PACKET')) {
+        // Native requests send the current JSON packet as the final user
+        // message. Legacy requests wrap it in the text prompt.
+        const content = body.messages?.at(-1)?.content;
+        const prompt = typeof content === 'string' ? content : JSON.stringify(content);
+        const wrapped = prompt.split('\nBEGIN_TASK_PACKET\n')[1]?.split('\nEND_TASK_PACKET\n')[0];
+        const user = prompt.startsWith('{') ? JSON.parse(prompt) : null;
+        const value = user?.currentPacket ?? user;
+        const native = typeof value === 'string' ? JSON.parse(value) : value;
+        const packet = wrapped
+          ? JSON.parse(wrapped)
+          : native?.mode && native?.agentMd
+            ? native
+            : null;
+        if (!packet) {
           const raw = prompt.startsWith('{')
             ? prompt
             : prompt.slice(prompt.lastIndexOf('\n\n') + 2);
@@ -127,9 +136,6 @@ test('resource roles save separate model parameters without prices and execute D
             );
           return response(body.model, 'OK');
         }
-        const packet = JSON.parse(
-          prompt.split('\nBEGIN_TASK_PACKET\n')[1].split('\nEND_TASK_PACKET\n')[0],
-        );
         const handoff = packet.dialogueReports?.[0];
         const message = handoff
           ? '根据两席讨论，对独占设备串行调度。'
@@ -218,6 +224,9 @@ test('resource roles save separate model parameters without prices and execute D
       await form.getByLabel('模型 ID', { exact: true }).fill(model);
       await form.getByLabel('显示名称', { exact: true }).fill(label);
       await form.locator('summary').click();
+      const output = form.getByLabel('输出 token 上限', { exact: true });
+      await expect(output).toHaveValue('32768');
+      if (thinking) await output.fill('8192');
       await form.getByLabel('Temperature', { exact: true }).fill(thinking ? '0.4' : '0.2');
       await form.getByLabel('Top-K', { exact: true }).fill('20');
       await form
@@ -240,6 +249,8 @@ test('resource roles save separate model parameters without prices and execute D
     const main = catalog.models.find((m) => m.model === 'deepseek-flash')!;
     const advisor = catalog.models.find((m) => m.model === 'deepseek-v4-pro')!;
     expect(main.apiConnectionId).not.toBe(advisor.apiConnectionId);
+    expect(main.maxOutputTokens).toBe(8192);
+    expect(advisor.maxOutputTokens).toBe(32768);
     expect(main.parameters).toMatchObject({
       temperature: 0.4,
       thinking: 'enabled',

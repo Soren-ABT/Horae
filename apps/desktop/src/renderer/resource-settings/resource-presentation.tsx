@@ -34,7 +34,8 @@ const roleDescriptions: Record<ResourceRole, string> = {
   COMMANDER: '负责 Ultra 的分工、汇总和最终回复。',
   REASONING: '深入推理可选独立求解或双助手讨论。两位助手可以使用同一模型。',
   CONTEXT: '开启按需管理后，辅助选择和整理相关资料。',
-  EMBEDDING: '用向量查找相关内容。需要支持 Embeddings 的 OpenAI 兼容连接。',
+  EMBEDDING:
+    '只配聊天 API 即可在本机做全文检索。混合检索会将资料片段和查询发送到所选向量服务。聊天使用的片段仍会发给聊天模型。',
   VISION: '读取文档中的图片、表格和公式。需要支持图片输入。',
 };
 export const roleDescription = (role: ResourceRole) => t(roleDescriptions[role]);
@@ -48,7 +49,7 @@ const issueMessages: Record<ResourceRoleIssue, string> = {
   EMBEDDING_PROVIDER_UNSUPPORTED: '需要 OpenAI 兼容的向量接口',
   VISION_PROVIDER_UNSUPPORTED: '此连接不支持图片输入',
   STRUCTURED_TEXT_REQUIRED: '需要支持文本回复',
-  EMBEDDING_CAPABILITY_REQUIRED: '请在模型参数中确认支持 Embeddings',
+  EMBEDDING_CAPABILITY_REQUIRED: '请选择支持 Embeddings 的模型',
   VISION_CAPABILITY_REQUIRED: '请在模型参数中确认支持图片输入',
 };
 export const roleIssueLabel = (issue: ResourceRoleIssue) => t(issueMessages[issue]);

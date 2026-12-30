@@ -116,7 +116,9 @@ export const ScheduledTemplateSchema = z.strictObject({
 });
 export type ScheduledTemplate = z.infer<typeof ScheduledTemplateSchema>;
 
-export function scheduledSearchProvider(value: ScheduledTemplate['webSearch']): WebSearchProvider | null {
+export function scheduledSearchProvider(
+  value: ScheduledTemplate['webSearch'],
+): WebSearchProvider | null {
   if (value === false) return null;
   return value === true || value === undefined ? 'public' : value;
 }
@@ -270,12 +272,14 @@ export const SetScheduledTaskStateInputSchema = z.strictObject({
 });
 export type SetScheduledTaskStateInput = z.infer<typeof SetScheduledTaskStateInputSchema>;
 
-export const RunScheduledTaskInputSchema = z.strictObject({
-  id: Id,
-  requestId: Id,
-  missedRunId: Id.optional(),
-  retryRunId: Id.optional(),
-}).refine((input) => !(input.missedRunId && input.retryRunId));
+export const RunScheduledTaskInputSchema = z
+  .strictObject({
+    id: Id,
+    requestId: Id,
+    missedRunId: Id.optional(),
+    retryRunId: Id.optional(),
+  })
+  .refine((input) => !(input.missedRunId && input.retryRunId));
 export type RunScheduledTaskInput = z.infer<typeof RunScheduledTaskInputSchema>;
 
 export const DeleteScheduledTaskInputSchema = z.strictObject({

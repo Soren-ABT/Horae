@@ -1,5 +1,5 @@
 import { t } from './i18n.js';
-import { Activity } from 'react';
+import { Activity, useEffect } from 'react';
 import {
   createChatRouteContentCommands,
   createLegacyTaskViewCommands,
@@ -7,11 +7,12 @@ import {
 import type { AppController } from './app.js';
 import { ModelPlan } from './model-task.js';
 import { canReconcileModel } from './presentation.js';
-import { UserTaskWorkspace } from './user-workspace.js';
 import { EventLog } from './views.js';
 import { ChatWelcome } from './welcome.js';
 import { TaskTimeline } from './workspace.js';
 import { WorkspaceBrowserPages } from './workspace-browser-pages.js';
+
+import { prepareWorkspace, UserTaskWorkspace } from './workspace-loader.js';
 type LegacyTaskViewProps = {
   modelPlan: AppController['modelPlan'];
   view: AppController['view'];
@@ -141,6 +142,9 @@ type ChatRouteContentProps = {
   modelPlan: AppController['modelPlan'];
 };
 export function ChatRouteContent(props: ChatRouteContentProps) {
+  useEffect(() => {
+    if (props.selected) prepareWorkspace();
+  }, [props.selected]);
   const commands = createChatRouteContentCommands(props);
 
   const { resources, project, view, modelPlan } = props;

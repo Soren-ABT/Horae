@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { messageSearchTarget } from './message-navigation.js';
+import { viewportOffset } from './scroll-geometry.js';
 import type { UserWorkspaceController } from './user-workspace.js';
 type Ports = Pick<
   UserWorkspaceController,
@@ -70,9 +71,8 @@ export function useWorkspaceMessageNavigation({
       const target = messageSearchTarget(scroll.current, searchJump.source);
       if (!target || !scroll.current) return;
       locatedSearchJump.current = searchJump.id;
-      const bounds = target.getBoundingClientRect(),
-        container = scroll.current.getBoundingClientRect();
-      scroll.current.scrollTop += bounds.top - container.top - 30;
+      scroll.current.scrollTop +=
+        viewportOffset(scroll.current, target.getBoundingClientRect().top) - 30;
       if (searchJump.reportWorkUnitId) target.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);

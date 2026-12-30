@@ -43,7 +43,9 @@ export function nativeCurrentPacket(native: NonNullable<ProviderRequest['native'
   if (!user) return;
   // Compaction wraps the actual task packet alongside retired-turn notes.
   const raw = 'currentPacket' in user ? parseRecord(user.currentPacket) : user;
-  const view = raw && provider==='openai' && raw.mode==='coding' ? restoreRecallLayout(raw) : raw;
-  const packet = view && provider==='openai' && view.mode==='coding' ? restoreObservations(view) : view;
+  const view =
+    raw && provider === 'openai' && raw.mode === 'coding' ? restoreRecallLayout(raw) : raw;
+  const packet =
+    view && provider === 'openai' && view.mode === 'coding' ? restoreObservations(view) : view;
   if (packet) return { instructions, packet };
 }

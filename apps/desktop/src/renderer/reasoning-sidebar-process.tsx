@@ -16,12 +16,14 @@ import type {
   DialogueRound,
   DialogueVerificationResult,
 } from '../../../../packages/contracts/src/reasoning-dialogue.js';
-import { ChatContent, ChatDictationButton, ChatInput } from './features/chat/chat-ui.js';
+import { ChatDictationButton, ChatInput } from './features/chat/chat-ui.js';
+import { ChatContent } from './features/chat/chat-content.js';
 import { shouldSubmitOnEnter } from './features/settings/preferences.js';
 import { Icon } from './icons.js';
 import { ReasoningMessageContent } from './reasoning-answer-disclosure.js';
 import type { ReasoningDetailViewModel } from './reasoning-detail-controller.js';
 import { dialoguePhaseLabels } from './reasoning-labels.js';
+import { viewportOffset } from './scroll-geometry.js';
 
 type ArtifactAction = (hash: string) => void;
 type ComposerProps = Pick<
@@ -371,14 +373,11 @@ function useConversationScroll(
     const inset = composer
       ? getComputedStyle(composer).bottom
       : getComputedStyle(dock).paddingBottom;
-    const visibleBottom =
-      dock.getBoundingClientRect().top + dock.clientHeight - (parseFloat(inset) || 0);
-    return (
-      (end.current?.getBoundingClientRect().bottom ?? visibleBottom) -
-      visibleBottom +
-      (composer?.offsetHeight ?? 0) +
-      8
-    );
+    const visibleBottom = dock.clientHeight - (parseFloat(inset) || 0);
+    const position = end.current
+      ? viewportOffset(dock, end.current.getBoundingClientRect().bottom)
+      : visibleBottom;
+    return position - visibleBottom + (composer?.offsetHeight ?? 0) + 8;
   }, []);
   const jumpToLatest = useCallback(() => {
     const dock = section.current?.closest<HTMLElement>('.dock-panel-body');
@@ -399,7 +398,7 @@ function useConversationScroll(
       (parseFloat(getComputedStyle(dock).paddingTop) || 0) +
       8;
     dock.scrollBy({
-      top: target.getBoundingClientRect().top - dock.getBoundingClientRect().top - offset,
+      top: viewportOffset(dock, target.getBoundingClientRect().top) - offset,
     });
   };
   useLayoutEffect(() => {

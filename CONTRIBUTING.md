@@ -23,7 +23,8 @@ pnpm desktop:test:public
 
 - [Public checks](scripts/check-public.mjs) cover types and import boundaries via the package script, verify staged resource bytes, then run selected Vitest suites. The [Windows workflow](.github/workflows/verify.yml) also runs the desktop scenarios.
 - Run a focused test after building, for example `pnpm exec vitest run tests/tool-lifecycle-continuity.test.ts` or `pnpm desktop:test permission-request.spec.ts`.
-- The broader `pnpm test` and `pnpm check` commands include historical comparisons or evidence checks that depend on unpublished `research/` snapshots. A public checkout has everything needed for the commands in the block above.
+- Use `pnpm test` for the broader suite available from a public checkout. The [test configuration](vitest.config.ts) lists the eight suites that load frozen applications. Individual tests in mixed suites also identify when they require historical inputs. The checkout still exercises live storage restore, application recovery, local HTTP and the current task runtime.
+- With the original versioned snapshots and evaluation inputs in `research/`, use `pnpm test:all` to include the comparisons. The maintainer command `pnpm check` also verifies internal evidence. Neither command substitutes current source for a frozen baseline. Keep private snapshots and local run reports out of commits.
 - Use deterministic fixtures and local test servers. Keep paid calls, credentials and production messaging endpoints out of automated checks. [G0](evals/g0/README.md) describes the demo tasks and their limits.
 
 ## Where to make a change

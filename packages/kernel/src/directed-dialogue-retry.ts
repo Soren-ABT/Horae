@@ -54,7 +54,10 @@ function correction(error: unknown) {
         if (/^replies\.\d+$/.test(path) && issue.keys.includes('sources'))
           return path + ' 的 sources 应放在对应的 checks 条目内';
         if (/^points\.\d+$/.test(path))
-          return path + ' 有未声明的字段。用 text 写观点，适用条件或 no_gain 的核查范围列入 conditions 数组';
+          return (
+            path +
+            ' 有未声明的字段。用 text 写观点，适用条件或 no_gain 的核查范围列入 conditions 数组'
+          );
         return path + ' 有未声明的字段';
       }
       if (issue.code === 'invalid_value') return path + ' 的取值超出本轮选项';

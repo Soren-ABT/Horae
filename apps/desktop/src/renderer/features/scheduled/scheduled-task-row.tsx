@@ -43,40 +43,51 @@ function ScheduledTaskMenu({
       onKeyDown={onKeyDown}
     >
       {task.canResume && (
-        <button role="menuitem" onClick={() => onAction('resume')}>
+        <button role="menuitem" tabIndex={-1} onClick={() => onAction('resume')}>
           <Glyph path={icons.play} size={16} />
           {t('恢复')}
         </button>
       )}
       {task.state === 'ACTIVE' && (
-        <button role="menuitem" onClick={() => onAction('pause')}>
+        <button role="menuitem" tabIndex={-1} onClick={() => onAction('pause')}>
           <Glyph path={icons.pause} size={16} />
           {t('暂停')}
         </button>
       )}
       {task.canRunNow && (
-        <button role="menuitem" onClick={() => onAction('run')}>
+        <button role="menuitem" tabIndex={-1} onClick={() => onAction('run')}>
           <Glyph path={icons.play} size={16} />
           {t('立即运行')}
         </button>
       )}
       {task.state !== 'DELETED' && (
-        <button role="menuitem" onClick={onEdit}>
+        <button role="menuitem" tabIndex={-1} aria-haspopup="dialog" onClick={onEdit}>
           <Glyph path={icons.edit} size={16} />
           {t('编辑')}
         </button>
       )}
-      <button role="menuitem" type="button" onClick={onHistory}>
+      <button
+        role="menuitem"
+        tabIndex={-1}
+        type="button"
+        aria-haspopup="dialog"
+        onClick={onHistory}
+      >
         <Glyph path={icons.history} size={16} />
         {t('运行历史')}
       </button>
       {task.state === 'DELETED' ? (
-        <button role="menuitem" onClick={() => onAction('restore')}>
+        <button role="menuitem" tabIndex={-1} onClick={() => onAction('restore')}>
           <Glyph path={icons.play} size={16} />
           {t('恢复')}
         </button>
       ) : (
-        <button role="menuitem" className="is-danger" onClick={() => onAction('delete')}>
+        <button
+          role="menuitem"
+          tabIndex={-1}
+          className="is-danger"
+          onClick={() => onAction('delete')}
+        >
           <Glyph path={icons.trash} size={16} />
           {t('删除')}
         </button>
@@ -184,12 +195,7 @@ export function ScheduledTaskRow({
         ref={menu.trigger}
         aria-haspopup="menu"
         aria-controls={menuOpen ? 'scheduled-actions-' + task.id : undefined}
-        onKeyDown={(event) => {
-          if (!menuOpen && event.key === 'ArrowDown') {
-            event.preventDefault();
-            onToggleMenu();
-          }
-        }}
+        onKeyDown={(event) => menu.onTriggerKeyDown(event, onToggleMenu)}
         aria-label={t('{title} 菜单', { title: task.title })}
         aria-expanded={menuOpen}
         onClick={onToggleMenu}

@@ -96,6 +96,8 @@ interface SessionTurn {
   advertisedTools?: string[];
 }
 interface NativeSession {
+  /** Only sessions using this projection from the first issue can opt in. */
+  readbackProjection?: true;
   clearRevision?: number;
   id: string;
   taskId: string;
@@ -360,6 +362,7 @@ export class NativeSessionAuthority {
             target,
             views: messageViews,
             editGuide: editGuide(this.store, this.artifacts, input.task.id, runId),
+            readbackProjection: !session.turns.length || session.readbackProjection === true,
             memorySourcesClear: codingSourcesWithoutMemory(
               exchanges,
               this.store.getRecord<RuntimeContextView>('runtime-context-view', input.operationId),
@@ -559,6 +562,9 @@ export class NativeSessionAuthority {
       this.store.putRecord('native-session', id, session);
       compactions.end(lock);
     }
+    // Preserve references to any raw result IDs disclosed by older or fallback requests.
+    if (!chat) delete session.readbackProjection;
+    else if (!session.turns.length) session.readbackProjection = true;
     const promptHash = this.artifacts.put(currentUser(start, fitted.notes)).hash;
     this.store.putRecord('native-session', id, session);
     this.store.putRecord('native-pending', input.operationId, {

@@ -40,6 +40,30 @@ export class ContextManagementObservation {
     private reader: Pick<ContextManagementReads, 'read'>,
     private publication: Pick<ContextManagementPublication, 'publish'>,
   ) {}
+  private lexicalFallback(job: ContextJob, code: string) {
+    const read = job.pendingReads?.[0];
+    const auxiliary = job.auxiliary;
+    if (
+      read?.kind !== 'KNOWLEDGE_SEARCH' ||
+      read.mode !== 'HYBRID' ||
+      !auxiliary ||
+      auxiliary.kind === 'PDF_VISION' ||
+      auxiliary.metadata.memory
+    )
+      return false;
+    new ContextRetrievalAuthority(this.store, this.artifacts).interrupted(
+      auxiliary,
+      'FALLBACK',
+      code,
+    );
+    read.mode = 'LEXICAL';
+    job.feedback = 'KNOWLEDGE_LEXICAL_FALLBACK:' + code;
+    job.operationId = null;
+    job.auxiliary = undefined;
+    job.state = 'MODEL_READY';
+    this.state.put(job);
+    return true;
+  }
   observe(task: Task, operationId: string, job?: ContextJob) {
     const execution = this.store.getRecord<ModelExecutionRecord>('model-execution', operationId);
     if (
@@ -79,6 +103,7 @@ export class ContextManagementObservation {
     if (['ADMITTED', 'DISPATCHED'].includes(op.status)) return;
     const artifact = contextJobResultHash(this.store, job);
     if (op.status !== 'SUCCEEDED' || !artifact) {
+      if (op.status === 'FAILED' && this.lexicalFallback(job, 'MODEL_FAILED')) return;
       this.state.finish(job, 'FALLBACK', 'MODEL_FAILED');
       return;
     }
@@ -107,6 +132,12 @@ export class ContextManagementObservation {
         job.state = 'MODEL_READY';
         this.state.put(job);
       } catch (error) {
+        if (
+          error instanceof HoraeError &&
+          /^(EMBEDDING_|SEMANTIC_INDEX_)/.test(error.code) &&
+          this.lexicalFallback(job, error.code)
+        )
+          return;
         this.state.finish(job, 'FALLBACK', this.state.code(error));
       }
       return;
@@ -134,9 +165,12 @@ export class ContextManagementObservation {
             (read.kind === 'MEMORY_QUERY' && read.mode === 'HYBRID') ||
             (read.kind === 'PDF_PAGE' && read.mode === 'VISION'),
         );
-        for (const read of delayed < 0 ? reply.reads : reply.reads.slice(0, delayed)) {
+        for (const [i, read] of (delayed < 0
+          ? reply.reads
+          : reply.reads.slice(0, delayed)
+        ).entries()) {
           const before = job.reads.length;
-          this.reader.read(task, job, read);
+          this.reader.read(task, job, read, i === reply.reads.length - 1);
           new ContextResearchAuthority(this.store, this.artifacts).searched(job, read, before);
         }
         if (delayed >= 0) job.pendingReads = reply.reads.slice(delayed);

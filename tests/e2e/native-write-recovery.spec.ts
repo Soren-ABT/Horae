@@ -1,3 +1,4 @@
+import { listenHttpFixture } from '../helpers/loopback-http.js';
 import { expect, test } from '@playwright/test';
 import { createServer, type ServerResponse } from 'node:http';
 import { type AddressInfo } from 'node:net';
@@ -101,11 +102,16 @@ test('native streaming recovers a missing call, interrupted edits and prose with
         ),
       ).toBe(true);
       expect(JSON.stringify(body)).not.toContain('HALF_WRITE');
-      const content = body.messages.at(-1).content;
+      const content = body.messages.findLast((m: { role: string }) => m.role === 'user').content;
       const outer = JSON.parse(typeof content === 'string' ? content : content[0].text);
       const packet = outer.currentPacket ? JSON.parse(outer.currentPacket) : outer;
-      const revision = packet.workspaceAccess.revisionHash;
       const results = body.messages.filter((m: { role: string }) => m.role === 'tool');
+      // In coding-transcript-v1 the immutable opening grant is followed by
+      // compact tool receipts. Only the latest successful edit pins this file.
+      const result = results.length ? JSON.parse(results.at(-1).content) : null;
+      const compact = result?.nextRevisionHash !== undefined;
+      const revision = compact ? result.nextRevisionHash : packet.workspaceAccess.revisionHash;
+      expect(revision).toMatch(compact ? /^@\d+$/ : /^[a-f0-9]{64}$/);
       const args = (edit: object) =>
         JSON.stringify({ expectedRevisionHash: revision, edits: [edit] });
       if (turn <= 4) {
@@ -138,12 +144,24 @@ test('native streaming recovers a missing call, interrupted edits and prose with
               ? ['edit-4', 'edit-6']
               : ['edit-4', 'edit-6', 'edit-7'],
         );
-        const result = JSON.parse(results.at(-1).content);
         const expected = turn <= 6 ? doc : turn === 7 ? revised : completed;
-        expect(result.payload).toMatchObject({
-          nextRevisionHash: revision,
-          changes: [{ path: file, afterHash: hash(expected) }],
-        });
+        if (compact) {
+          expect(
+            body.messages.some(
+              (m: { role: string; content: string }) =>
+                m.role === 'user' && m.content.includes('coding-transcript-v1'),
+            ),
+          ).toBe(true);
+          expect(result).toMatchObject({
+            status: 'OK',
+            nextRevisionHash: '@' + (results.length - 1),
+            updated: [file],
+          });
+        } else
+          expect(result.payload).toMatchObject({
+            nextRevisionHash: revision,
+            changes: [{ path: file, afterHash: hash(expected) }],
+          });
         expect(readFileSync(target, 'utf8')).toBe(expected);
         expect(readFileSync(original, 'utf8')).toBe(source);
         if (turn === 9) {
@@ -154,7 +172,7 @@ test('native streaming recovers a missing call, interrupted edits and prose with
           const replacement = args({
             op: 'replace',
             path: file,
-            expectedHash: hash(doc),
+            expectedHash: compact ? revision : hash(doc),
             oldText: '% NEXT',
             newText: turn === 5 ? 'HALF_WRITE_NEXT' : section,
           });
@@ -168,7 +186,12 @@ test('native streaming recovers a missing call, interrupted edits and prose with
             res,
             turn,
             turn === 7
-              ? args({ op: 'append', path: file, expectedHash: hash(revised), content: suffix })
+              ? args({
+                  op: 'append',
+                  path: file,
+                  expectedHash: compact ? revision : hash(revised),
+                  content: suffix,
+                })
               : undefined,
           );
       } else throw new Error('extra request');
@@ -178,7 +201,7 @@ test('native streaming recovers a missing call, interrupted edits and prose with
       res.end();
     }
   });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  await listenHttpFixture(server);
   const app = await launchProjectDesktop(
     test.info().outputPath('runtime'),
     test.info().outputPath('profile'),
@@ -236,6 +259,7 @@ test('native streaming recovers a missing call, interrupted edits and prose with
       .poll(async () => issues[0] ?? (await state())?.state, { timeout: 60000 })
       .toBe('STOPPED');
     const settled = await state();
+    expect(issues).toEqual([]);
     expect(settled).toMatchObject({
       reason: 'DELIVERED',
       steps: 9,

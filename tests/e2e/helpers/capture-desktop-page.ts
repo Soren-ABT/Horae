@@ -10,7 +10,10 @@ export async function captureDesktopPage(
   suite: string,
   name: string,
 ) {
-  const dark = await page.evaluate(async () => {
+  const offscreen = await desktop.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0]!.webContents.isOffscreen(),
+  );
+  const dark = await page.evaluate(async (waitForPaint) => {
     await document.fonts.ready;
     // Hidden windows can pause a transition, even after the control has disappeared.
     // Leave the repeating progress indicators running.
@@ -18,8 +21,14 @@ export async function captureDesktopPage(
       if (motion.playbackRate && Number.isFinite(motion.effect?.getComputedTiming().endTime))
         motion.finish();
     }
+    // On an offscreen resize the previous viz surface can disappear before
+    // a frame of the new size is available to capture.
+    if (waitForPaint)
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
     return getComputedStyle(document.documentElement).colorScheme === 'dark';
-  });
+  }, offscreen);
   if (name.endsWith('dark') && !dark) throw Error('Expected dark theme for ' + name);
   const data = await desktop.evaluate(async ({ BrowserWindow }, expectDark) => {
     const win = BrowserWindow.getAllWindows()[0]!;
@@ -27,8 +36,20 @@ export async function captureDesktopPage(
     // capturePage may initially return the frame from before a theme switch.
     for (let attempt = 0; attempt < 5; attempt++) {
       win.webContents.invalidate();
-      await win.capturePage(undefined, { stayHidden: true });
-      const frame = await win.capturePage(undefined, { stayHidden: true });
+      const capture = () => win.capturePage(undefined, { stayHidden: true });
+      const frame = await capture()
+        .then(capture)
+        .catch(async (error: unknown) => {
+          if (
+            attempt === 4 ||
+            !(error instanceof Error) ||
+            !error.message.includes('UnknownVizError')
+          )
+            throw error;
+          await new Promise((resolve) => setTimeout(resolve, 32));
+          return null;
+        });
+      if (!frame) continue;
       const [b, g, r] = frame.resize({ width: 1, height: 1 }).toBitmap();
       const frameIsDark = (r! + g! + b!) / 3 < 128;
       if (frameIsDark === expectDark)

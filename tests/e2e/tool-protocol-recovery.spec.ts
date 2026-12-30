@@ -1,3 +1,4 @@
+import { listenHttpFixture } from '../helpers/loopback-http.js';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { existsSync, writeFileSync } from 'node:fs';
@@ -107,7 +108,7 @@ async function runProtocolRecovery(truncated: boolean) {
       res.end();
     }
   });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  await listenHttpFixture(server);
   const url = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
   let instance: ElectronApplication | undefined;
   try {

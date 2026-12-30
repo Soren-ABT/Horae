@@ -19,7 +19,7 @@ import { ActivityInline } from './features/chat/activity-inline.js';
 import { activityNote } from './features/chat/activity-format.js';
 import { transcriptChangeRows, useTranscriptChanges } from './features/chat/change-inline.js';
 import { replyEditAnchor } from './features/chat/change-evidence.js';
-import { ChatContent } from './features/chat/chat-ui.js';
+import { ChatContent } from './features/chat/chat-content.js';
 import { ReplyRunActivity } from './features/chat/reply-run-activity.js';
 import { ReasoningRequestActivity } from './features/chat/reasoning-request-activity.js';
 import { readyDialogueReport, settlingDialogueCall } from './reasoning-sidebar-model.js';

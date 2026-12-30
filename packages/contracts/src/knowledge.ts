@@ -16,7 +16,13 @@ const Id = z
 const Count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 export const KNOWLEDGE_PROFILE = 'builtin-knowledge-mcp-v1' as const;
 /** Chosen by the task actor, never part of model-supplied search arguments. */
-export const KnowledgeRankingSchema = z.enum(['standard-v1', 'research-v1', 'research-v2']);
+export const KnowledgeRankingSchema = z.enum([
+  'standard-v1',
+  'research-v1',
+  'research-v2',
+  'standard-v2',
+  'research-v3',
+]);
 export type KnowledgeRanking = z.infer<typeof KnowledgeRankingSchema>;
 export const KNOWLEDGE_PROTOCOL = '2026-07-28' as const;
 export const KNOWLEDGE_LIMITS = Object.freeze({
@@ -55,6 +61,21 @@ export const KnowledgeDocumentSchema = z.union([
   PdfKnowledgeDocumentSchema,
 ]);
 export type KnowledgeDocument = z.infer<typeof KnowledgeDocumentSchema>;
+// Segments refer to distinct immutable sources, never paths, grants or model credentials.
+// An omitted segment is covered by the original scan. Old generations have no directory.
+export const SparseIndexSchema = z.strictObject({
+  version: z.literal(1),
+  segments: z
+    .array(
+      z.strictObject({
+        hash: Hash,
+        size: Count.positive().max(24 * 1024 * 1024),
+        sources: z.array(Hash).min(1).max(256),
+      }),
+    )
+    .max(KNOWLEDGE_LIMITS.documents),
+});
+export type SparseIndex = z.infer<typeof SparseIndexSchema>;
 const generationFields = {
   kind: z.literal('knowledge-generation'),
   collectionId: Id,
@@ -63,6 +84,7 @@ const generationFields = {
   previousGenerationHash: Hash.nullable(),
   consistency: z.literal('per-file-capture'),
   indexVersion: z.enum(['unicode-bm25-v1', 'unicode-block-bm25-v2', 'unicode-block-bm25-v3']),
+  sparseIndex: SparseIndexSchema.optional(),
   totalBytes: Count.max(KNOWLEDGE_LIMITS.totalBytes),
   excludedCount: Count,
   partial: z.boolean(),
@@ -83,6 +105,17 @@ export const KnowledgeGenerationSchema = z
     }),
   ])
   .superRefine((v, ctx) => {
+    if (v.sparseIndex) {
+      const remaining = new Set(v.documents.map((doc) => doc.artifactHash));
+      let bytes = 0;
+      for (const segment of v.sparseIndex.segments) {
+        bytes += segment.size;
+        if (bytes > 128 * 1024 * 1024 || segment.sources.some((hash) => !remaining.delete(hash))) {
+          ctx.addIssue({ code: 'custom', message: 'Invalid sparse index coverage or size' });
+          break;
+        }
+      }
+    }
     if (v.documents.reduce((n, d) => n + d.size, 0) !== v.totalBytes)
       ctx.addIssue({ code: 'custom', message: 'Knowledge byte total mismatch' });
     if (
@@ -182,6 +215,7 @@ export const KnowledgeToolResultSchema = z
               artifactHash: Hash,
               score: z.number().finite().nonnegative(),
               excerpt: z.string().max(512),
+              unmatchedIdentifiers: z.array(z.string().min(1).max(256)).max(64).optional(),
               startLine: Count.min(1),
               endLine: Count.min(1),
               origin: PdfTextProvenanceShape.origin.optional(),

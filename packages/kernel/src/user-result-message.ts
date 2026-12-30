@@ -5,6 +5,7 @@ import type { Store, ArtifactStore } from '../../storage/src/index.js';
 import type { UserResultContext, UserResultPort, ModelResultFacts } from './user-result-types.js';
 import { recoveryNotices } from './tool-recovery.js';
 import { verifiedCodingReply } from './coding-verification.js';
+import { publicAnswerPrefix } from './coding-answer-context.js';
 import { modelFailureMessage } from '../../contracts/src/model-execution.js';
 import { unexecutedToolMessage } from './text-tool-proposal.js';
 
@@ -13,9 +14,20 @@ function projectText(
   host: UserResultPort,
   store: Store,
   artifacts: ArtifactStore,
+  answer = false,
 ) {
   return (text: string, maxCharacters?: number) => {
-    const verified = verifiedCodingReply(store, artifacts, host, ctx, text, maxCharacters);
+    const previous = answer ? publicAnswerPrefix(store, artifacts, ctx) : undefined;
+    if (previous) ctx.continuedAnswer = true;
+    const verified = verifiedCodingReply(
+      store,
+      artifacts,
+      host,
+      ctx,
+      text,
+      maxCharacters,
+      previous,
+    );
     if (!verified) return text;
     ctx.verification = verified.evidence;
     return verified.text;
@@ -35,7 +47,7 @@ export function resultFrontier(
   if (ctx.task.mode !== 'coding') return frontier;
   const project = projectText(ctx, host, store, artifacts);
   const field = (text: string) =>
-    ctx.messageId && text === message && ctx.responseText.length <= 8192
+    ctx.messageId && !ctx.continuedAnswer && text === message && ctx.responseText.length <= 8192
       ? ctx.responseText
       : project(text, 8192);
   if (goalProgress)
@@ -57,7 +69,7 @@ export function resultMessage(
   if (ctx.fileCheck) return ctx.fileCheck.notice;
   // Only the public message is projected. Never rewrite the model artifact,
   // tool arguments, receipt, or a locally generated recovery notice.
-  const publicText = projectText(ctx, host, store, artifacts);
+  const publicText = projectText(ctx, host, store, artifacts, true);
   if (parsed || degraded || recovery === 'answer') {
     ctx.responseText = publicText(responseText);
     return ctx.responseText;

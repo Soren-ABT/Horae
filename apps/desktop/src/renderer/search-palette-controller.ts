@@ -1,7 +1,8 @@
 import { t } from './i18n.js';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { filterCommands } from './command-registry.js';
-import { useSearchPaletteInteraction } from './search-palette-interaction.js';
+import { enterTarget } from './search-palette-keyboard.js';
+import { searchOrigin, useSearchPaletteInteraction } from './search-palette-interaction.js';
 import { SearchQueryDriver } from './search-query-driver.js';
 import {
   domains,
@@ -119,7 +120,9 @@ function searchResults(
       key: `command:${command.id}`,
       label: command.label,
       detail:
-        command.enabled === false ? (command.reason ?? t('当前不可用')) : (command.shortcut ?? ''),
+        command.enabled === false
+          ? (command.reason ?? t('当前不可用'))
+          : (command.shortcut ?? command.detail ?? ''),
       icon: command.icon ?? 'keyboard',
       chip: !!command.shortcut && command.enabled !== false,
       disabled: command.enabled === false,
@@ -165,14 +168,14 @@ function searchResults(
 
 export function useSearchPaletteController(props: SearchPaletteProps) {
   const [query, setQuery] = useState('');
-  const [category, setCategory] = useState<Category>('all');
+  const [category, setCategory] = useState<Category>(props.initialCategory ?? 'all');
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const [commandLimit, setCommandLimit] = useState(8);
+  const [commandLimit, setCommandLimit] = useState(category === 'all' ? 8 : 20);
   const [messageRole, setMessageRole] = useState<SearchQueryContext['role']>('all');
   const [messageHistory, setMessageHistory] = useState<SearchQueryContext['history']>('all');
   const panel = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
-  const previousFocus = useRef(document.activeElement as HTMLElement | null);
+  const [previousFocus] = useState(searchOrigin);
   const closed = useRef(false);
   const generation = useRef(0);
   const callbacks = useRef(props);
@@ -197,14 +200,19 @@ export function useSearchPaletteController(props: SearchPaletteProps) {
     setCommandLimit(category === 'all' ? 8 : 20);
   }, [context.requestKey, category]);
   const changeQuery = (value: string) => {
-    if (value.trim() !== context.search) generation.current++;
+    if (value.trim() !== context.search) {
+      generation.current++;
+      setSelectedKey(null);
+    }
     setQuery(value);
   };
+  const results = searchResults(props, context, reads, commandLimit);
   return {
     ...context,
     ...reads,
     ...interaction,
-    ...searchResults(props, context, reads, commandLimit),
+    ...results,
+    highlighted: enterTarget(results.enabledRows, selectedKey),
     panel,
     input,
     id,
@@ -225,6 +233,7 @@ export function useSearchPaletteController(props: SearchPaletteProps) {
       if (category === value) return;
       generation.current++;
       setCategory(value);
+      props.onCategory?.(value);
       setSelectedKey(null);
     },
     changeRole: (value: SearchQueryContext['role']) => {

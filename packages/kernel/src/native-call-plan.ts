@@ -1,4 +1,9 @@
-import { disjointEdits, siblingModes, siblingVersion, type SiblingVersion } from './coding-chat-siblings.js';
+import {
+  disjointEdits,
+  siblingModes,
+  siblingVersion,
+  type SiblingVersion,
+} from './coding-chat-siblings.js';
 import { createHash } from 'node:crypto';
 import { canonicalJson, HoraeError } from '../../contracts/src/index.js';
 import type { UserToolRequest, WorkProposal } from '../../contracts/src/user-task.js';
@@ -16,9 +21,14 @@ const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 
 // Keep V2's decoded-call hash byte-for-byte. V3 also binds the provider
 // and original items, including call ids and unexpanded pin spellings.
-function atomicSourceHash({ provider, items, calls }: NativeCompletion, version:2|SiblingVersion) {
-  if(version===2)return hash(canonicalJson(calls));
-  return hash(canonicalJson(version===3?{provider,items,calls}:{version,provider,items,calls}));
+function atomicSourceHash(
+  { provider, items, calls }: NativeCompletion,
+  version: 2 | SiblingVersion,
+) {
+  if (version === 2) return hash(canonicalJson(calls));
+  return hash(
+    canonicalJson(version === 3 ? { provider, items, calls } : { version, provider, items, calls }),
+  );
 }
 
 type Entry = { wireIndex: number; callId: string } & (
@@ -67,7 +77,7 @@ export function recordNativeCalls(
     (disjoint || completion.toolBatchMode === 'atomic-replacements-v1') &&
     proposal.kind === 'tool'
   ) {
-    const combined = disjoint ? disjointEdits(calls,disjoint) : atomicReplacements(calls);
+    const combined = disjoint ? disjointEdits(calls, disjoint) : atomicReplacements(calls);
     if (
       !combined ||
       !advertised.includes('workspace.edit') ||
@@ -140,12 +150,14 @@ export function replayNativeCalls(
     // Each version has a distinct frozen transform. Check the original
     // relation without consulting the grants of a later turn.
     const combined =
-      plan.version === 2 ? atomicReplacements(completion.calls) : disjointEdits(completion.calls,plan.version);
+      plan.version === 2
+        ? atomicReplacements(completion.calls)
+        : disjointEdits(completion.calls, plan.version);
     if (!combined || hash(canonicalJson(combined)) !== plan.transactionHash) conflict();
   } else if (
     siblingVersion(completion.toolBatchMode) ||
     (completion.toolBatchMode === 'atomic-replacements-v1' &&
-    plan.entries.some((entry) => 'batchIndex' in entry))
+      plan.entries.some((entry) => 'batchIndex' in entry))
   )
     conflict();
   let next = 0;

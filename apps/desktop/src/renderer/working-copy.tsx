@@ -1,6 +1,6 @@
 import { t } from './i18n.js';
 import { useEffect, useRef, useState } from 'react';
-import { isFrontReader } from './reader-layer.js';
+import { panelOwnsEscape } from './reader-layer.js';
 import { isMarkdownPath } from './document-format.js';
 import type {
   UserTaskView,
@@ -502,12 +502,7 @@ function ComparisonDialog({
     const previous = comparison.trigger;
     const element = dialog.current;
     const escape = (event: KeyboardEvent) => {
-      if (
-        event.key === 'Escape' &&
-        !event.defaultPrevented &&
-        !document.querySelector('[data-search-palette-open]') &&
-        isFrontReader(element)
-      ) {
+      if (panelOwnsEscape(event, element)) {
         event.preventDefault();
         event.stopPropagation();
         onClose();

@@ -28,8 +28,9 @@ export const scholarlyTools = {
     schema: PaperReviewSchema.extend({ searchId }),
   },
   check_paper: {
-    description:'Cross-check one paper against independent bibliographic services and other authorized search results. Distinguish matching identifiers, possible versions and topical overlap. Report query terms found in title or abstract, then assess relevance to the actual goal with review_papers.',
-    schema:z.strictObject({searchId,ordinal:z.number().int().min(1).max(40)}),
+    description:
+      'Cross-check one paper against independent bibliographic services and other authorized search results. Distinguish matching identifiers, possible versions and topical overlap. Report query terms found in title or abstract, then assess relevance to the actual goal with review_papers.',
+    schema: z.strictObject({ searchId, ordinal: z.number().int().min(1).max(40) }),
   },
   search_library: {
     description:

@@ -523,7 +523,7 @@ it('hands a last-speaker objection and pending check back at a one-round cap', (
   expect(bundle.executionSources[0]?.turns.some((t) => t.id === parent.turn!.id)).toBe(true);
   for (const change of [
     { reasoningWorkUnitId: unitId },
-    { operationId: "another-operation" },
+    { operationId: 'another-operation' },
     { contractVersion: stored.contractVersion + 1 },
     { artifactHash: '0'.repeat(64) },
   ]) {
@@ -543,41 +543,66 @@ it('distinguishes an exhausted call allowance from the round cap', () => {
   expect(e.issue().turn?.dialogueReportWorkUnitId).toBe(unitId);
 });
 
-it.each(['complete', 'truncated'] as const)('shows a report reply ending in %s without issuing a replacement call', (ending) => {
-  const e = setup(false, { native: true });
-  route(e, 'DIAGNOSE');
-  completeRound(e, 1, 0);
-  const parent = e.issue();
-  const before = e.current().turns.length;
-  settleReportWithoutReceipt(e, parent, ending);
-  const current = e.current();
-  const messages = current.messages.filter((m) => m.turnId === parent.turn!.id);
-  expect(messages).toHaveLength(1);
-  expect(messages[0]!.excerpt).toContain(ending === 'complete' ? '只交回正文' : '输出上限');
-  expect(current.run).toMatchObject({ state: 'STOPPED', reason: ending === 'complete' ? 'DELIVERED' : 'MODEL_OUTPUT_TRUNCATED' });
-  expect(current.view.task.status).toBe('READY');
-  expect(work(e).dialogue?.deliveredTurnId).toBe(ending === 'complete' ? parent.turn!.id : undefined);
-  expect(work(e).dialogue?.directed?.use).toBeUndefined();
-  expect(e.issue().turn).toBeNull();
-  expect(e.current().turns).toHaveLength(before);
-});
+it.each(['complete', 'truncated'] as const)(
+  'shows a report reply ending in %s without issuing a replacement call',
+  (ending) => {
+    const e = setup(false, { native: true });
+    route(e, 'DIAGNOSE');
+    completeRound(e, 1, 0);
+    const parent = e.issue();
+    const before = e.current().turns.length;
+    settleReportWithoutReceipt(e, parent, ending);
+    const current = e.current();
+    const messages = current.messages.filter((m) => m.turnId === parent.turn!.id);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]!.excerpt).toContain(ending === 'complete' ? '只交回正文' : '输出上限');
+    expect(current.run).toMatchObject({
+      state: 'STOPPED',
+      reason: ending === 'complete' ? 'DELIVERED' : 'MODEL_OUTPUT_TRUNCATED',
+    });
+    expect(current.view.task.status).toBe('READY');
+    expect(work(e).dialogue?.deliveredTurnId).toBe(
+      ending === 'complete' ? parent.turn!.id : undefined,
+    );
+    expect(work(e).dialogue?.directed?.use).toBeUndefined();
+    expect(e.issue().turn).toBeNull();
+    expect(e.current().turns).toHaveLength(before);
+  },
+);
 
-it.each(['missing', 'different'] as const)('publishes the answer when optional report attribution is %s', (attribution) => {
-  const e = setup();
-  route(e, 'DIAGNOSE');
-  completeRound(e, 1, 0);
-  const first = e.issue();
-  const text = '按现有条件可以继续。';
-  send(e, first, { ...proposal('candidate', text), ...(attribution === 'different' && {
-    dialogueUse: { workUnitId: unitId, reportArtifactHash: '0'.repeat(64), decision: 'USED', refs: [], reason: '另一个报告' },
-  }) });
-  expect(e.current().messages.filter((m) => m.turnId === first.turn!.id).map(m => m.excerpt)).toEqual([text]);
-  expect(e.current().run?.reason).toBe('DELIVERED');
-  expect(work(e).dialogue?.deliveredTurnId).toBe(first.turn!.id);
-  expect(work(e).dialogue?.directed?.use).toBeUndefined();
-  expect(e.issue().turn).toBeNull();
-  expect(planArtifactRetention(e.store, e.artifacts).blockers).toEqual([]);
-});
+it.each(['missing', 'different'] as const)(
+  'publishes the answer when optional report attribution is %s',
+  (attribution) => {
+    const e = setup();
+    route(e, 'DIAGNOSE');
+    completeRound(e, 1, 0);
+    const first = e.issue();
+    const text = '按现有条件可以继续。';
+    send(e, first, {
+      ...proposal('candidate', text),
+      ...(attribution === 'different' && {
+        dialogueUse: {
+          workUnitId: unitId,
+          reportArtifactHash: '0'.repeat(64),
+          decision: 'USED',
+          refs: [],
+          reason: '另一个报告',
+        },
+      }),
+    });
+    expect(
+      e
+        .current()
+        .messages.filter((m) => m.turnId === first.turn!.id)
+        .map((m) => m.excerpt),
+    ).toEqual([text]);
+    expect(e.current().run?.reason).toBe('DELIVERED');
+    expect(work(e).dialogue?.deliveredTurnId).toBe(first.turn!.id);
+    expect(work(e).dialogue?.directed?.use).toBeUndefined();
+    expect(e.issue().turn).toBeNull();
+    expect(planArtifactRetention(e.store, e.artifacts).blockers).toEqual([]);
+  },
+);
 
 it('keeps a manual report on its original page when a later ordinary answer has the same text', () => {
   const e = setup();
@@ -711,13 +736,19 @@ it.each(
     expect(parent.turn?.dialogueReportWorkUnitId).toBe(unitId);
     settleReportWithoutReceipt(e, parent, response, boundary);
     const unexhausted = boundary === 'budget' || boundary === 'steps';
-    const expectedReason = unexhausted ? (response === 'complete' ? 'DELIVERED' : 'MODEL_OUTPUT_TRUNCATED') : reason;
+    const expectedReason = unexhausted
+      ? response === 'complete'
+        ? 'DELIVERED'
+        : 'MODEL_OUTPUT_TRUNCATED'
+      : reason;
     expect(e.current().run).toMatchObject({ state, reason: expectedReason });
     expect(work(e).dialogue?.directed?.outputRetryTurnId).toBeUndefined();
     expect(work(e).dialogue?.directed?.receiptRetryTurnId).toBeUndefined();
     const visible = e.current().messages.filter((m) => m.turnId === parent.turn!.id);
     expect(visible).toHaveLength(boundary === 'source' || boundary === 'interrupt' ? 0 : 1);
-    expect(work(e).dialogue?.deliveredTurnId).toBe(expectedReason === 'DELIVERED' ? parent.turn!.id : undefined);
+    expect(work(e).dialogue?.deliveredTurnId).toBe(
+      expectedReason === 'DELIVERED' ? parent.turn!.id : undefined,
+    );
     expect(e.issue().turn).toBeNull();
   },
 );

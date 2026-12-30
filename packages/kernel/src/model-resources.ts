@@ -1,11 +1,11 @@
-import { freezeTaskPool, storeTaskSnapshot } from './resource-chat-snapshot.js';
+import * as pools from './resource-chat-snapshot.js';
 import { createHash, randomInt } from 'node:crypto';
 import { plainOpenAI } from '../../contracts/src/model-backend.js';
-import { resourceRoleIssue } from '../../contracts/src/resource-eligibility.js';
+import { resourceRoleIssue, supportsEmbedding } from '../../contracts/src/resource-eligibility.js';
 import { directChatModel } from '../../contracts/src/chat-models.js';
 import { modelRecommendation } from '../../contracts/src/model-recommendation.js';
 import { legacyModelEntry } from './legacy-model-entry.js';
-import { readResourceCredential } from './resource-credential.js';
+import { readResourceCredential, resourceIds, sameEmbeddingSpace } from './resource-credential.js';
 import { canonicalJson, HoraeError, type Operation } from '../../contracts/src/index.js';
 import { ConnectionRecordSchema, type ConnectionRecord } from '../../contracts/src/connections.js';
 import { CollaborationSlotSchema } from '../../contracts/src/collaboration.js';
@@ -53,6 +53,7 @@ function fail(code: string): never {
   throw new HoraeError(code, code);
 }
 const normalized = (s: string) => new URL(s).href.replace(/\/$/, '');
+const roleShapes = { EMBEDDING: 'embedding-v1', VISION: 'vision-text-v1' } as const;
 /** Actor-owned resources. No plaintext credential ever enters this authority. */
 export class ModelResourceAuthority {
   constructor(
@@ -212,6 +213,8 @@ export class ModelResourceAuthority {
     const old = this.model(id),
       api = this.api(i.apiConnectionId);
     if (!api || api.deleted) fail('API_CONNECTION_UNAVAILABLE');
+    if (i.capabilities.embedding?.sendInputType && !supportsEmbedding(api, true))
+      fail('EMBEDDING_PROVIDER_UNSUPPORTED');
     if (old && (old.revision !== i.expectedRevision || old.deleted))
       fail('RESOURCE_VERSION_CONFLICT');
     if (!old && i.expectedRevision !== undefined) fail('RESOURCE_VERSION_CONFLICT');
@@ -489,15 +492,11 @@ export class ModelResourceAuthority {
     const m = this.model(modelId),
       a = m && this.api(m.apiConnectionId);
     if (!m || m.deleted || !a || a.deleted) fail('MODEL_ENTRY_UNAVAILABLE');
-    if (textOnly === 'EMBEDDING' && (a.provider !== 'openai' || !m.capabilities.embedding))
+    const spec = m.capabilities.embedding;
+    if (textOnly === 'EMBEDDING' && (!spec || !supportsEmbedding(a, spec.sendInputType)))
       fail('EMBEDDING_CAPABILITY_REQUIRED');
     if (textOnly === 'VISION' && !m.capabilities.vision) fail('VISION_CAPABILITY_REQUIRED');
-    const requestShape =
-      textOnly === 'EMBEDDING'
-        ? ('embedding-v1' as const)
-        : textOnly === 'VISION'
-          ? ('vision-text-v1' as const)
-          : undefined;
+    const requestShape = typeof textOnly === 'string' ? roleShapes[textOnly] : undefined;
     const parameters = resolveModelParameters(m.parameters, overrides);
     if (modelParameterIssue(a.provider, parameters)) fail('INVALID_MODEL_PARAMETERS');
     if (
@@ -506,15 +505,15 @@ export class ModelResourceAuthority {
       (parameters.thinkingBudgetTokens ?? 2048) >= m.maxOutputTokens
     )
       fail('INVALID_MODEL_PARAMETERS');
-    const identity = hash({
-      api: a.id,
+    const ref: ResourceBindingReference = {
+      apiConnectionId: a.id,
       apiRevision: a.revision,
-      model: m.id,
-      revision: m.revision,
-      parameters,
-      ...(textOnly ? { consumerProfile: requestShape ?? 'context-text-v1' } : {}),
-    });
-    const connectionId = `resource-${identity.slice(0, 48)}`;
+      modelEntryId: m.id,
+      modelRevision: m.revision,
+      quotaGroupId: a.quotaGroupId,
+    };
+    const consumerProfile = textOnly ? (requestShape ?? 'context-text-v1') : undefined;
+    const { connectionId, priceProfileId } = resourceIds(ref, parameters, consumerProfile);
     const connection = ConnectionRecordSchema.parse({
       id: connectionId,
       label: m.label,
@@ -530,13 +529,6 @@ export class ModelResourceAuthority {
     });
     this.store.putRecord('connection', connection.id, connection);
     this.store.putRecord('connection-history', `${connection.id}:1`, connection);
-    const ref: ResourceBindingReference = {
-      apiConnectionId: a.id,
-      apiRevision: a.revision,
-      modelEntryId: m.id,
-      modelRevision: m.revision,
-      quotaGroupId: a.quotaGroupId,
-    };
     this.store.putRecord('resource-binding', `${connection.id}:1`, {
       ...ref,
       connectionId,
@@ -544,11 +536,13 @@ export class ModelResourceAuthority {
     });
     const nativeTools =
       !textOnly && a.backend?.kind !== 'copilot' && m.capabilities.nativeTools === true;
+    // Embeddings have input usage only. The common request contract reserves at least one token.
+    const maxOutputTokens = textOnly === 'EMBEDDING' ? 1 : m.maxOutputTokens;
     const profile = createCallProfile({
-      id: `calls-${identity.slice(0, 32)}`,
+      id: priceProfileId,
       provider: a.provider,
       model: m.model,
-      maxOutputTokens: m.maxOutputTokens,
+      maxOutputTokens,
       inputTokenCeiling: m.capabilities.contextTokens,
       nativeTools,
       ...(requestShape ? { requestShape } : {}),
@@ -562,15 +556,13 @@ export class ModelResourceAuthority {
         connectionRevision: 1,
         endpoint: normalized(a.endpoint),
         parameters,
-        adapterProfile:
-          requestShape ??
-          (nativeTools ? 'native-client-tools-v1' : 'text-single-standard-no-tools-v1'),
+        adapterProfile: profile.requestShape,
         priceProfileId: profile.id,
         priceProfileRevision: 1,
         priceProfileHash: estimateReservation(profile).profileHash,
       },
       priceProfile: profile,
-      maxOutputTokens: m.maxOutputTokens,
+      maxOutputTokens,
     });
     return {
       ...ref,
@@ -634,16 +626,21 @@ export class ModelResourceAuthority {
       },
       ...(chosen && { directChatModelId: chosen.id }),
       pools: ResourceRoleSchema.options.map((role) =>
-        freezeTaskPool(this, role, preferences, chosen?.id),
+        pools.freezeTaskPool(this, role, preferences, chosen?.id),
       ),
     };
-    return storeTaskSnapshot(this.store, this.artifacts, body);
+    return pools.storeTaskSnapshot(this.store, this.artifacts, body);
   }
   available(c: FrozenResourceCandidate) {
     const profile = c.slot.modelBinding.adapterProfile;
     const role =
       profile === 'embedding-v1' ? 'EMBEDDING' : profile === 'vision-text-v1' ? 'VISION' : 'CHAT';
-    return !resourceRoleIssue(role, this.model(c.modelEntryId), this.api(c.apiConnectionId));
+    const model = this.model(c.modelEntryId);
+    if (resourceRoleIssue(role, model, this.api(c.apiConnectionId))) return false;
+    return (
+      role !== 'EMBEDDING' ||
+      sameEmbeddingSpace(c.capabilities?.embedding, model?.capabilities.embedding)
+    );
   }
   route(
     i: {
@@ -664,9 +661,9 @@ export class ModelResourceAuthority {
         TaskResourceSnapshot,
         'artifactHash'
       >;
-      const frozen = original.pools
-        .find((p) => p.role === i.role)
-        ?.members.find((member) => member.modelEntryId === old.modelEntryId);
+      const prior = original.pools.find((p) => p.role === i.role);
+      const frozen =
+        prior && pools.routeMembers(prior).find((m) => m.modelEntryId === old.modelEntryId);
       if (
         old.id !== id ||
         old.taskId !== i.taskId ||
@@ -683,6 +680,8 @@ export class ModelResourceAuthority {
         old.modelEntryId !== (i.pinnedModelEntryId || i.requestedModelEntryId)
       )
         fail('ROUTE_ALREADY_COMMITTED');
+      if (i.role === 'EMBEDDING' && !pools.currentEmbedding(this, old.candidate))
+        fail('RESOURCE_REVOKED');
       return old;
     }
     const pool = snapshot.pools.find((p) => p.role === i.role) ?? fail('ROLE_POOL_UNAVAILABLE');
@@ -692,10 +691,7 @@ export class ModelResourceAuthority {
       i.scopeId === 'root'
         ? snapshot.directChatModelId
         : undefined;
-    const liveMembers = new Set(this.pool(i.role).members.map((m) => m.modelEntryId));
-    const authorized = pool.members.filter(
-      (c) => this.available(c) && (c.modelEntryId === direct || liveMembers.has(c.modelEntryId)),
-    );
+    const authorized = pools.authorizedMembers(this, pool, direct);
     const selectedId = i.pinnedModelEntryId ?? i.requestedModelEntryId;
     if (selectedId && !authorized.some((candidate) => candidate.modelEntryId === selectedId))
       fail('LOCKED_MODEL_UNAVAILABLE');

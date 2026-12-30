@@ -54,6 +54,20 @@ describe('streaming Markdown presentation', () => {
     expect(markdownBatches(text + '结果如下').slice(0, -1)).toEqual(batches.slice(0, -1));
   });
 
+  it.each(['\n', '\r\n'])('previews a link label after a line break (%#)', (separator) => {
+    const lead = '第一行。' + separator + '第二行 ';
+    const target = '[查看结果](https://example.org/report';
+    for (const pending of [target.slice(0, 10), target, target + '.']) {
+      const preview = render(lead + pending);
+      expect(preview).toContain('第二行 <span class="stream-link-label">查看结果</span>');
+      expect(preview).not.toContain('href=');
+    }
+    expect(render(lead + target + ')')).toEqual(render(lead + target + ')', false));
+    expect(render(lead + '\\' + target)).not.toContain('stream-link-label');
+    expect(render(lead + '`' + target)).not.toContain('stream-link-label');
+    expect(render(lead + '&amp; ' + target)).not.toContain('stream-link-label');
+  });
+
   const long = '测试内容。'.repeat(210);
   it.each([
     '````c++\n' + long + '\n```\n\n**原样保留**\n````',

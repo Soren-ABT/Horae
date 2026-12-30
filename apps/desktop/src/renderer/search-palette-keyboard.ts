@@ -8,6 +8,9 @@ export interface PaletteKeyboardPorts {
   selectedKey: string | null;
   focusRow: (key: string) => void;
 }
+export function enterTarget(enabledRows: readonly ResultRow[], selectedKey: string | null) {
+  return enabledRows.find((item) => item.key === selectedKey) ?? enabledRows[0];
+}
 export function searchPaletteKeyDown(
   event: KeyboardEvent<HTMLDivElement>,
   { panel, input, dismiss, enabledRows, selectedKey, focusRow }: PaletteKeyboardPorts,
@@ -54,11 +57,20 @@ export function searchPaletteKeyDown(
   if (event.key === 'Enter' && !event.repeat) {
     event.preventDefault();
     event.stopPropagation();
-    const row = enabledRows.find((item) => item.key === selectedKey) ?? enabledRows[0];
+    const row = enterTarget(enabledRows, selectedKey);
     if (row) dismiss(row.invoke);
   } else if (event.key === 'Enter') {
     event.preventDefault();
     event.stopPropagation();
+  } else if (event.ctrlKey || event.metaKey || event.altKey) {
+    return;
+  } else if (
+    isRow &&
+    ((event.key.length === 1 && event.key !== ' ') || event.key === 'Backspace')
+  ) {
+    // Chromium dispatches the text edit to the focused control after keydown.
+    // Preserve native selection, keyboard layouts and undo history.
+    input.current?.focus({ preventScroll: true });
   } else if (
     ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) &&
     !(isInput && ['Home', 'End'].includes(event.key))

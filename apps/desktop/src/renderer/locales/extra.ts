@@ -3,9 +3,44 @@ export const extra: Record<string, string> = {
   '请填写有效的 API 地址。': 'Enter a valid API endpoint.',
   '请检查 API 地址和连接参数。': 'Check the API endpoint and connection parameters.',
   'API 连接配置': 'API connection settings',
+  '放弃未保存的更改？': 'Discard unsaved changes?',
+  '退出编辑后，刚才填写的内容会丢失。': 'Leaving this editor will discard your changes.',
+  继续编辑: 'Keep editing',
+  放弃编辑: 'Discard changes',
   '编辑 API': 'Edit API',
   '连接 API': 'Connect API',
   'API 服务': 'Provider',
+  常用服务: 'Popular providers',
+  本机服务: 'Local server',
+  'OpenAI 兼容': 'OpenAI-compatible',
+  '本机服务使用 OpenAI 兼容协议。请填写服务的 /v1 地址和专用令牌。请勿使用云端密钥。':
+    'Local servers use the OpenAI-compatible protocol. Enter the server’s /v1 address and dedicated token. Do not use a cloud API key.',
+  '选择服务或添加自定义 API，再填写模型 ID。只配聊天 API 即可在本机做知识库全文检索。':
+    'Choose a provider or add a custom API, then enter a model ID. A chat API alone is enough for local full-text search in your knowledge base.',
+  '已保存 API 连接': 'API connection saved',
+  '选择下方的“添加模型”，从服务读取模型列表或手动填写模型 ID。':
+    'Use “Add model” below to load the provider’s models or enter an ID manually.',
+  '在“模型角色池”中补齐 Ultra 配置。': 'Finish configuring Ultra in Model role pools.',
+  '请检查连接和模型能力，聊天需要可用的文本回复模型。':
+    'Check your connection and model capabilities. Chat requires a model that supports text replies.',
+  新会话还没有默认模型: 'No default model for new chats',
+  新会话默认模型: 'Default for new chats',
+  '新会话 · {role}': 'New chats · {role}',
+  '当前会话 · {action}': 'This chat · {action}',
+  '在下方为新会话设置默认模型，也可以回到输入框选择。':
+    'Set a default for new chats below or choose a model in the composer.',
+  '新会话使用 Ultra · {name}': 'New chats use Ultra · {name}',
+  '新会话使用 {name}': 'New chats use {name}',
+  '当前只有一个聊天模型。设为默认后，新增模型时仍会优先使用它。':
+    'This is your only chat model. Set it as the default to keep using it when you add more models.',
+  '{connections} 个连接 · {models} 个模型': 'Connections ({connections}) · Models ({models})',
+  新会话改用单执行者: 'Use Single for new chats',
+  测试: 'Test',
+  '正在测试…': 'Testing…',
+  '从 {count} 个模型中选择': 'Choose from {count} models',
+  '{model}（当前选择）': '{model} (current selection)',
+  '匹配 {count} 个模型': 'Matching models ({count})',
+  '匹配 {count} 个模型，按方向键选择': 'Matches ({count}) · Use the arrow keys to choose',
   'OpenAI 兼容 · Chat Completions': 'OpenAI-compatible · Chat Completions',
   '可选，默认使用服务域名': 'Optional. Defaults to the provider domain',
   保存连接: 'Save connection',
@@ -71,6 +106,26 @@ export const extra: Record<string, string> = {
   '此模型提供 Embeddings 接口': 'Supports embeddings',
   向量维度: 'Dimensions',
   向量模型版本: 'Embedding model version',
+  '区分文档和查询（仅用于支持 input_type 的本地服务）':
+    'Distinguish documents from queries (only for local servers that support input_type)',
+  向量接口测试通过: 'Embeddings test passed',
+  '向量响应无效，请核对模型 ID 和维度':
+    'Invalid embedding response. Check the model ID and dimension.',
+  '测试向量接口 {name}': 'Test embeddings for {name}',
+  '仅发送一段固定测试文字，检查向量接口和维度':
+    'Send a fixed test phrase to check the embeddings endpoint and dimension.',
+  测试向量: 'Test embeddings',
+  '向量 · {dimensions} 维 · 版本 {version}':
+    'Embeddings · {dimensions} dimensions · Version {version}',
+  填写服务实际返回的维度: 'Use the dimension returned by the server',
+  '维度须与模型输出一致。更换同名模型的权重后请更新版本，以重新构建向量索引。':
+    'Match the model’s output dimension. If you change the weights under the same model name, update the version to rebuild the vector index.',
+  '保存后，可在“模型角色池”中将模型加入“语义检索”。':
+    'After saving, open Model role pools and add this model to Semantic search.',
+  '请填写 1 到 3072 之间的整数维度。':
+    'Enter an integer from 1 to 3072 for the embedding dimension.',
+  '请填写 1 到 100 个字符的向量模型版本。':
+    'Enter an embedding model version of 1 to 100 characters.',
   完成设置: 'Finish setup',
   '添加 API': 'Add API',
   '按用途选择模型。新增模型只对新会话生效，已有会话可手动更新。':
@@ -93,8 +148,8 @@ export const extra: Record<string, string> = {
     'Choose a single solver or two assistants for deep reasoning. Both assistants can use the same model.',
   '开启按需管理后，辅助选择和整理相关资料。':
     'Helps select and organize relevant material when on-demand context management is enabled.',
-  '用向量查找相关内容。需要支持 Embeddings 的 OpenAI 兼容连接。':
-    'Finds relevant content by vector similarity. Requires an OpenAI-compatible embeddings API.',
+  '只配聊天 API 即可在本机做全文检索。混合检索会将资料片段和查询发送到所选向量服务。聊天使用的片段仍会发给聊天模型。':
+    'A chat API is enough for local full-text search. Hybrid search sends passages and queries to the selected embedding service. Passages used in chat still go to the chat model.',
   '读取文档中的图片、表格和公式。需要支持图片输入。':
     'Reads images, tables and formulas in documents. Requires image input.',
   模型已停用: 'Model disabled',
@@ -102,7 +157,7 @@ export const extra: Record<string, string> = {
   '需要 OpenAI 兼容的向量接口': 'Requires an OpenAI-compatible embeddings API',
   此连接不支持图片输入: 'This connection does not support images',
   需要支持文本回复: 'Text replies required',
-  '请在模型参数中确认支持 Embeddings': 'Confirm embedding support in model settings',
+  '请选择支持 Embeddings 的模型': 'Choose a model that supports embeddings',
   请在模型参数中确认支持图片输入: 'Confirm image input support in model settings',
   '此模型无法用于该角色，请检查连接和模型能力。':
     'This model cannot serve that role. Check the connection and model capabilities.',

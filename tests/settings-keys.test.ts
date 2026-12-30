@@ -50,6 +50,9 @@ describe('settings key registry', () => {
   });
 
   it('normalizes a partial patch into the canonical shape', () => {
+    const centered = AppearanceSettingsSchema.parse({ welcomeLayout: 'centered' });
+    expect(normalizeAppearance(centered).welcomeLayout).toBe('centered');
+    expect(AppearanceSettingsSchema.safeParse({ welcomeLayout: 'bad' }).success).toBe(false);
     const parsed = AppearanceSettingsSchema.parse({ codeSize: 15 });
     expect(parsed).toEqual({ ...DEFAULT_APPEARANCE, codeSize: 15 });
     // Whatever the registry stores must still be a value the renderer can read.

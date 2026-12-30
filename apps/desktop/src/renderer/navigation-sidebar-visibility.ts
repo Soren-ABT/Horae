@@ -28,11 +28,17 @@ export function useNavigationSidebar(inSettings: boolean) {
     },
     [inSettings, roomy],
   );
+  return { visible, setVisible, setSettingsVisible };
+}
+
+/** A collapsed secondary page keeps its navigation buttons in the titlebar. */
+export function useCollapsedNavigationFocus(visible: boolean, inTitlebar: boolean) {
   useLayoutEffect(() => {
-    if (!visible && document.getElementById('task-sidebar')?.contains(document.activeElement))
+    if (visible) return;
+    const hiddenRail = inTitlebar ? '.app-rail .profile-anchor' : '.app-rail';
+    if (document.activeElement?.closest(`#task-sidebar, ${hiddenRail}`))
       document
         .querySelector<HTMLElement>('[aria-controls="task-sidebar"]')
         ?.focus({ preventScroll: true });
-  }, [visible]);
-  return { visible, setVisible, setSettingsVisible };
+  }, [visible, inTitlebar]);
 }

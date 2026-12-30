@@ -39,7 +39,7 @@ export class ContextManagementReads {
       'limits' | 'sourceDirectory' | 'checkKnowledge' | 'charge' | 'put'
     >,
   ) {}
-  read(task: Task, job: ContextJob, request: ManagerRead) {
+  read(task: Task, job: ContextJob, request: ManagerRead, lastInBatch = true) {
     const limits = this.state.limits(job);
     if (job.readCalls >= limits.maxReadCalls)
       throw new HoraeError('CONTEXT_READ_LIMIT', 'Management read limit reached');
@@ -62,6 +62,7 @@ export class ContextManagementReads {
           task,
           job,
           request,
+          lastInBatch,
         );
         break;
       case 'MEMORY_QUERY':

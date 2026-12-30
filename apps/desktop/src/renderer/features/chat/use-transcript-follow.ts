@@ -1,6 +1,7 @@
-import { useLayoutEffect, type RefObject } from 'react';
-import { locateReadingLine, restoreReadingLine } from './reading-anchor.js';
-import { createTranscriptMotion, readingSelection } from './transcript-motion.js';
+import { useLayoutEffect, useRef, type RefObject } from 'react';
+import { trackReadingLine, type ReadingPlace } from './reading-anchor.js';
+import { createTranscriptMotion } from './transcript-motion.js';
+import { bindTranscriptReturn } from './transcript-return.js';
 
 const inlineTrigger =
   'summary.flow-head,summary.tool-card-head,.live-activity-trigger,.summary-toggle,.activity-inline-head,.activity-read-trigger,.command-trigger,.read-sequence-toggle';
@@ -10,7 +11,7 @@ function disclosureHeight(control: HTMLElement) {
   const id = control.getAttribute('aria-controls');
   const region =
     control.tagName === 'SUMMARY' ? control.parentElement : id && document.getElementById(id);
-  return region ? region.getBoundingClientRect().height : 0;
+  return region ? region.getBoundingClientRect().height / (control.currentCSSZoom || 1) : 0;
 }
 
 type Disclosure = { control: HTMLElement; height: number; top: number };
@@ -19,7 +20,9 @@ type Disclosure = { control: HTMLElement; height: number; top: number };
 // one without skipping its title. A wrap or code fold keeps its own position.
 function revealTop(element: HTMLElement, opening: Disclosure, height: number, end: number) {
   const { control, top } = opening;
-  const below = element.getBoundingClientRect().bottom - control.getBoundingClientRect().bottom;
+  const below =
+    (element.getBoundingClientRect().bottom - control.getBoundingClientRect().bottom) /
+    (element.currentCSSZoom || 1);
   const room = Math.max(0, element.clientHeight - control.offsetHeight - 42);
   const reveal = control.matches('.live-activity-trigger')
     ? Math.min(room, height + 56)
@@ -35,6 +38,13 @@ function willExpand(control: HTMLElement) {
     : (control.getAttribute('aria-expanded') ?? control.getAttribute('aria-pressed')) === 'false';
 }
 
+function clickedDisclosure(event: MouseEvent) {
+  return (
+    event.target instanceof Element &&
+    event.target.closest<HTMLElement>('summary, button[aria-expanded], ' + wrapTrigger)
+  );
+}
+
 /** Keep the tail in view through streaming, line wrapping and composer resizing.
  * Scrolling back gives the reader control until they reach the tail again. */
 export function useTranscriptFollow(
@@ -43,48 +53,50 @@ export function useTranscriptFollow(
   onFollowChange: (following: boolean) => void,
   latest = true,
 ) {
+  const retained = useRef<ReadingPlace | undefined>(undefined);
   useLayoutEffect(() => {
     const element = viewport.current;
     const content = element?.firstElementChild;
+    const previous = retained.current;
+    retained.current = undefined;
     if (!element || !content || !latest) return;
     let lastTop = element.scrollTop;
     let viewportWidth = element.clientWidth;
     let columnWidth = content.clientWidth;
     let viewportHeight = element.clientHeight;
     let wrapFrame = 0;
-    let readingFrame = 0;
-    let anchor: ReturnType<typeof locateReadingLine>;
-    const rememberLine = () => {
-      if (readingFrame || following.current) return;
-      readingFrame = requestAnimationFrame(() => {
-        readingFrame = 0;
-        if (!following.current && element.clientWidth === viewportWidth)
-          anchor = locateReadingLine(element);
-      });
-    };
+    const reading = trackReadingLine(element, () => !following.current, previous);
     let opening: Disclosure | undefined;
+    let announced: boolean | undefined;
     const update = (follow: boolean) => {
+      const changed = announced !== follow || following.current !== follow;
       following.current = follow;
-      if (follow) anchor = undefined;
+      if (follow) reading.clear();
       else {
         motion.stop();
-        rememberLine();
+        reading.remember();
       }
-      onFollowChange(follow);
+      if (changed) {
+        announced = follow;
+        onFollowChange(follow);
+      }
     };
-    const motion = createTranscriptMotion(
-      element,
-      (top) => {
-        lastTop = top;
-      },
-      () => update(false),
-    );
+    const controls = bindTranscriptReturn(element, (top) => {
+      opening = undefined;
+      motion.stop();
+      lastTop = top;
+      update(true);
+    });
+    const moved = (top: number) => {
+      lastTop = top;
+    };
+    const motion = createTranscriptMotion(element, moved, () => update(false), controls.selecting);
     const onDisclosure = (event: MouseEvent) => {
-      const control =
-        event.target instanceof Element &&
-        event.target.closest<HTMLElement>('summary, button[aria-expanded], ' + wrapTrigger);
+      const control = clickedDisclosure(event);
       if (!control || control.hasAttribute('aria-haspopup')) return;
       motion.stop();
+      // An explicit reveal or collapse owns its position for this change.
+      reading.clear();
       const inline = control.matches(inlineTrigger);
       opening =
         willExpand(control) && (following.current || inline)
@@ -122,8 +134,7 @@ export function useTranscriptFollow(
         else opening.height = height;
       }
       if (!following.current) {
-        // Plain appends must never replay a stale point from the previous scroll frame.
-        if (!opening && reflow) restoreReadingLine(element, anchor);
+        if (!opening) reading.restore(end);
         // Collapsing details can expose the end without firing a scroll event.
         // Keep the actual subscription and the jump button in sync.
         lastTop = element.scrollTop;
@@ -132,14 +143,16 @@ export function useTranscriptFollow(
       }
       // A selection can span the handoff to a saved reply or a composer resize.
       // Both can grow the page even after the streaming attribute disappears.
-      if (end - element.scrollTop > 2 && readingSelection(element)) {
+      const movedUp = !resizing && element.scrollTop < lastTop - 0.25;
+      if (end - element.scrollTop > 2 && (movedUp || controls.selecting())) {
+        lastTop = element.scrollTop;
         update(false);
         return;
       }
       const live = !opening && !resizing && !!content.querySelector('article[data-streaming]');
       motion.follow(end, live);
       if (opening) opening.top = lastTop;
-      onFollowChange(true);
+      update(true);
     };
     const onScroll = () => {
       if (!element.clientHeight) return;
@@ -154,7 +167,7 @@ export function useTranscriptFollow(
       if (remaining <= 2) {
         update(true);
       } else if (
-        top < lastTop - 1 &&
+        top < lastTop - 0.25 &&
         element.clientWidth === viewportWidth &&
         element.clientHeight === viewportHeight
       ) {
@@ -164,7 +177,7 @@ export function useTranscriptFollow(
         update(false);
       }
       lastTop = top;
-      rememberLine();
+      reading.remember();
     };
     const observer = new ResizeObserver(align);
     observer.observe(element);
@@ -174,9 +187,10 @@ export function useTranscriptFollow(
     align();
     return () => {
       motion.stop();
+      controls.unbind();
       observer.disconnect();
       cancelAnimationFrame(wrapFrame);
-      cancelAnimationFrame(readingFrame);
+      retained.current = reading.pause();
       element.removeEventListener('click', onDisclosure, true);
       element.removeEventListener('scroll', onScroll);
     };

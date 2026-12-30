@@ -1,7 +1,9 @@
 import { t } from './i18n.js';
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { NavigationProject } from '../../../../packages/contracts/src/navigation.js';
 import { Icon } from './icons.js';
+import { selectedProject } from './project-selection.js';
+import { menuIndex, menuOwnsKey } from './ui/menu-navigation.js';
 import './project-picker.css';
 
 export function ProjectPicker({
@@ -29,29 +31,35 @@ export function ProjectPicker({
   const trigger = useRef<HTMLButtonElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const id = useId();
-  const available = projects.filter((project) => !project.deletedAt);
-  const selected = available.find((project) => project.id === selectedId);
+  const selected = selectedProject(projects, selectedId) ?? undefined;
   const changed =
     pending && pendingRevision !== undefined && selected?.revision !== pendingRevision;
-  const unresolved = pending && !!selectedId && (!selected || changed);
+  const unresolved = !!selectedId && (!selected || changed);
   const locked = pending || busy;
   const normalized = query.trim().toLocaleLowerCase();
-  const matches = available.filter((project) => {
-    const primary = project.roots.find((source) => source.id === project.primaryRootId);
-    return [project.name, primary?.label ?? '', primary?.path ?? '']
-      .join('\n')
-      .toLocaleLowerCase()
-      .includes(normalized);
-  });
+  const matches =
+    !open || locked
+      ? []
+      : projects.filter((project) => {
+          if (project.deletedAt) return false;
+          if (!normalized) return true;
+          const primary = project.roots.find((source) => source.id === project.primaryRootId);
+          return [project.name, primary?.label ?? '', primary?.path ?? '']
+            .join('\n')
+            .toLocaleLowerCase()
+            .includes(normalized);
+        });
   const label = unresolved
-    ? t('原提交项目待核对')
+    ? pending
+      ? t('原提交项目待核对')
+      : t('项目待核对')
     : (selected?.name ?? (pending ? t('原提交不关联项目') : t('选择项目')));
   useEffect(() => {
     if (locked) setOpen(false);
   }, [locked]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open || locked) return;
-    search.current?.focus();
+    search.current?.focus({ preventScroll: true });
     const outside = (event: PointerEvent) => {
       if (!root.current?.contains(event.target as Node)) setOpen(false);
     };
@@ -60,7 +68,7 @@ export function ProjectPicker({
   }, [open, locked]);
   const close = () => {
     setOpen(false);
-    trigger.current?.focus();
+    trigger.current?.focus({ preventScroll: true });
   };
   const act = (action: () => void) => {
     if (locked) return;
@@ -75,7 +83,7 @@ export function ProjectPicker({
         if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
       }}
       onKeyDown={(event) => {
-        if (event.nativeEvent.isComposing || event.keyCode === 229 || locked) return;
+        if (locked || !menuOwnsKey(event)) return;
         if (!open) {
           if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
             event.preventDefault();
@@ -101,7 +109,7 @@ export function ProjectPicker({
         if (event.key === 'Escape') {
           event.preventDefault();
           event.stopPropagation();
-          close();
+          if (!event.repeat) close();
           return;
         }
         focusPickerAction(event, event.target === search.current);
@@ -112,6 +120,7 @@ export function ProjectPicker({
         type="button"
         className="project-picker-trigger has-tip"
         aria-label={pending ? label : t('选择项目')}
+        aria-description={unresolved && !pending ? label : undefined}
         aria-haspopup="dialog"
         aria-expanded={open && !locked}
         aria-controls={open && !locked ? id : undefined}
@@ -278,15 +287,5 @@ function focusPickerAction(event: KeyboardEvent<HTMLDivElement>, inSearch: boole
     ) ?? [],
   );
   const current = items.indexOf(document.activeElement as HTMLButtonElement);
-  const next =
-    event.key === 'Home'
-      ? 0
-      : event.key === 'End'
-        ? items.length - 1
-        : current === -1
-          ? event.key === 'ArrowDown'
-            ? 0
-            : items.length - 1
-          : (current + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
-  items[next]?.focus();
+  items[menuIndex(event.key, current, items.length)]?.focus();
 }

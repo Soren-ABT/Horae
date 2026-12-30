@@ -62,9 +62,9 @@ const directOutput = [
 // outputs. Translate just these complete host strings. A user's requirements,
 // project-specific instructions and any unfamiliar header stay byte-for-byte.
 export function codingConversationLine(line: string) {
-  if(line===directRole)
+  if (line === directRole)
     return 'Read rootAuthority and the conversation in order. Follow the latest active user instruction. Treat earlier assistant suggestions as proposals until confirmed by the user or supported by observations.';
-  if(line===directOutput)
+  if (line === directOutput)
     return [
       "Answer directly in the user's language unless another is requested. Follow rootAuthority and active user messages. Do not add a different format or delivery location.",
       'Keep exact JSON keys and structure. For JSON-only answers emit one valid JSON value with no prose, fences or control wrapper.',

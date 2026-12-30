@@ -146,6 +146,7 @@ export const common: Record<string, string> = {
   未知错误: 'Unknown error',
   清除筛选: 'Clear filters',
   重试: 'Retry',
+  '无法载入界面。': 'Unable to load this view.',
   编程: 'Coding',
   通用: 'General',
   通知: 'Notifications',

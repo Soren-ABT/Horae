@@ -1,24 +1,22 @@
 import { t } from '../i18n.js';
-import { apiDefaults, focusResourceEditor } from './resource-presentation.js';
+import { focusResourceEditor } from './resource-presentation.js';
+import { ResourceEditorForm } from './resource-editor-form.js';
+import { connectionServices } from './connection-services.js';
 import {
   backendUsesVault,
   plainOpenAI,
 } from '../../../../../packages/contracts/src/model-backend.js';
-import { modelEndpointAllowed } from '../../../../../packages/contracts/src/endpoints.js';
+import {
+  LoopbackEndpointSchema,
+  modelEndpointAllowed,
+} from '../../../../../packages/contracts/src/endpoints.js';
 import type { useApiConnectionEditorController } from './api-connection-editor-controller.js';
 export type ApiConnectionEditorViewProps = ReturnType<typeof useApiConnectionEditorController>;
-
-const services = [
-  { label: '自定义', protocol: 'openai-chat', endpoint: '' },
-  { label: 'DeepSeek', protocol: 'anthropic', endpoint: 'https://api.deepseek.com/anthropic' },
-  { label: 'OpenAI', protocol: 'openai', endpoint: apiDefaults.openai },
-  { label: 'Anthropic', protocol: 'anthropic', endpoint: apiDefaults.anthropic },
-  { label: 'Google', protocol: 'google', endpoint: apiDefaults.google },
-] as const;
 
 export function ApiConnectionEditorView(props: ApiConnectionEditorViewProps) {
   const {
     initial,
+    embeddingRole,
     busy,
     error,
     label,
@@ -30,10 +28,17 @@ export function ApiConnectionEditorView(props: ApiConnectionEditorViewProps) {
     setApiKey,
   } = props;
   const active =
-    services.find((s) => s.endpoint && s.endpoint === endpoint && s.protocol === provider)?.label ??
-    t('自定义');
+    connectionServices.find(
+      (s) => s.endpoint && s.endpoint === endpoint && s.protocol === provider,
+    ) ?? connectionServices[0];
+  const loopback = LoopbackEndpointSchema.safeParse(endpoint.trim()).success;
+  const services = embeddingRole
+    ? connectionServices.filter((s) => s.protocol === 'openai' || s.protocol === 'openai-chat')
+    : connectionServices;
   return (
-    <form
+    <ResourceEditorForm
+      busy={busy}
+      onExit={props.onCancel}
       className="resource-form resource-connection-form"
       aria-label={t('API 连接配置')}
       onSubmit={(e) => {
@@ -42,7 +47,7 @@ export function ApiConnectionEditorView(props: ApiConnectionEditorViewProps) {
       }}
     >
       <fieldset disabled={busy}>
-        <h2 ref={focusResourceEditor} tabIndex={-1}>
+        <h2 ref={props.service ? undefined : focusResourceEditor} tabIndex={-1}>
           {initial ? t('编辑 API') : t('连接 API')}
         </h2>
         {!initial && (
@@ -52,16 +57,17 @@ export function ApiConnectionEditorView(props: ApiConnectionEditorViewProps) {
                 key={service.label}
                 type="button"
                 className="connection-service"
-                aria-pressed={active === service.label}
+                data-editor-change={active !== service || undefined}
+                aria-pressed={active === service}
                 onClick={() => {
-                  if (active === service.label) return;
+                  if (active === service) return;
                   setProvider(service.protocol);
                   setEndpoint(service.endpoint);
-                  setLabel(service.endpoint ? service.label : '');
+                  setLabel(service.endpoint ? t(service.label) : '');
                   setApiKey('');
                 }}
               >
-                {service.label}
+                {t(service.label)}
               </button>
             ))}
           </div>
@@ -72,18 +78,19 @@ export function ApiConnectionEditorView(props: ApiConnectionEditorViewProps) {
             aria-label={t('协议')}
             value={provider}
             disabled={
-              !!initial &&
-              (!plainOpenAI(initial.provider, initial.backend) ||
-                !modelEndpointAllowed(initial.endpoint))
+              loopback ||
+              (!!initial &&
+                (!plainOpenAI(initial.provider, initial.backend) ||
+                  !modelEndpointAllowed(initial.endpoint)))
             }
             onChange={(e) => setProvider(e.target.value as typeof provider)}
           >
             <option value="openai-chat">{t('OpenAI 兼容 · Chat Completions')}</option>
             <option value="openai">OpenAI Responses</option>
-            {(!initial || initial.provider === 'anthropic') && (
+            {(!initial ? !embeddingRole : initial.provider === 'anthropic') && (
               <option value="anthropic">Anthropic Messages</option>
             )}
-            {(!initial || initial.provider === 'google') && (
+            {(!initial ? !embeddingRole : initial.provider === 'google') && (
               <option value="google">Google Gemini</option>
             )}
           </select>
@@ -101,11 +108,17 @@ export function ApiConnectionEditorView(props: ApiConnectionEditorViewProps) {
             onChange={(e) => setEndpoint(e.target.value)}
           />
         </label>
+        {loopback && backendUsesVault(initial?.backend) && (
+          <small className="resource-status">
+            {t('本机服务使用 OpenAI 兼容协议。请填写服务的 /v1 地址和专用令牌。请勿使用云端密钥。')}
+          </small>
+        )}
         {backendUsesVault(initial?.backend) && (
           <label>
             API Key
             <input
               type="password"
+              autoFocus={!!props.service?.endpoint && !initial}
               autoComplete="off"
               value={props.apiKey}
               maxLength={16384}
@@ -138,7 +151,7 @@ export function ApiConnectionEditorView(props: ApiConnectionEditorViewProps) {
           {error}
         </p>
       )}
-    </form>
+    </ResourceEditorForm>
   );
 }
 type ApiConnectionEditorFormColumnsProps = Pick<

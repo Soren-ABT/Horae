@@ -6,15 +6,23 @@ import {
   type TestConnectionInput,
 } from '../../contracts/src/connections.js';
 import { createAdapter } from '../../providers/src/adapter.js';
+import { embeddingUsage } from '../../providers/src/embedding.js';
 import { collectModelEvidence } from '../../providers/src/evidence.js';
 import { responseScopeMatches } from '../../providers/src/response-scope.js';
-import type { ConnectionConfig, ProviderEvent } from '../../providers/src/types.js';
+import type {
+  ConnectionConfig,
+  ProviderEvent,
+  ProviderRequest,
+} from '../../providers/src/types.js';
 import type { NativeTransport } from '../../providers/src/types.js';
 import { endpointProfileFor } from '../../providers/src/types.js';
 import { hasModelCredentials } from '../../contracts/src/model-backend.js';
+import { supportsEmbedding } from '../../contracts/src/resource-eligibility.js';
+import type { ModelEntry } from '../../contracts/src/model-resources.js';
 
 interface Probe {
   input: TestConnectionInput;
+  request: ProviderRequest;
   controller: AbortController;
   abortCode: ConnectionProbeCode;
   result: Promise<ConnectionProbeResult>;
@@ -29,6 +37,7 @@ interface Options {
   timeoutMs?: number;
   begin?: (
     record: ConnectionRecord,
+    request: ProviderRequest,
   ) => Promise<{ apiKey: string; finish: (rateLimited: boolean) => Promise<void> } | null>;
 }
 
@@ -42,13 +51,29 @@ export class ConnectionProbeCoordinator {
     if (!Number.isSafeInteger(this.timeoutMs) || this.timeoutMs < 1 || this.timeoutMs > 10000)
       throw new Error('INVALID_CONNECTION_PROBE_TIMEOUT');
   }
-  test(raw: unknown): Promise<ConnectionProbeResult> {
+  // The actor supplies dimensions from a saved resource. IPC callers cannot supply probe content.
+  test(
+    raw: unknown,
+    embedding?: ModelEntry['capabilities']['embedding'],
+  ): Promise<ConnectionProbeResult> {
     const input = TestConnectionInputSchema.parse(raw);
+    const request: ProviderRequest =
+      embedding === undefined
+        ? { prompt: 'Connection check. Reply with OK only.', maxOutputTokens: 512 }
+        : {
+            prompt: 'Embedding check',
+            maxOutputTokens: 1,
+            embedding: {
+              input: ['Embedding check'],
+              dimensions: embedding.dimensions,
+              ...(embedding.sendInputType ? { inputType: 'document' } : {}),
+            },
+          };
     const start = Date.now();
     const result = (code: ConnectionProbeCode): ConnectionProbeResult => ({
       connectionId: input.connectionId,
       revision: input.expectedRevision,
-      profile: 'short-text-connectivity-v1',
+      profile: request.embedding ? 'embedding-v1' : 'short-text-connectivity-v1',
       status: code === 'CANCELLED' ? 'CANCELLED' : 'FAILED',
       code,
       elapsedMs: Math.max(0, Date.now() - start),
@@ -57,13 +82,16 @@ export class ConnectionProbeCoordinator {
     });
     const pending = this.active.get(input.connectionId);
     if (pending)
-      return pending.input.expectedRevision === input.expectedRevision
+      return pending.input.expectedRevision === input.expectedRevision &&
+        pending.request.embedding?.dimensions === request.embedding?.dimensions &&
+        pending.request.embedding?.inputType === request.embedding?.inputType
         ? pending.result
         : Promise.resolve(result('CONNECTION_CHANGED'));
     if (this.stopped || !this.options.available()) return Promise.resolve(result('UNAVAILABLE'));
     const controller = new AbortController();
     const probe: Probe = {
       input,
+      request,
       controller,
       abortCode: 'CANCELLED',
       result: undefined!,
@@ -130,10 +158,12 @@ export class ConnectionProbeCoordinator {
     if (!record || record.deleted || record.revision !== probe.input.expectedRevision)
       return result('CONNECTION_CHANGED');
     if (probe.controller.signal.aborted) return result(probe.abortCode);
-    const lease = await this.options.begin(record);
+    if (probe.request.embedding && !supportsEmbedding(record, !!probe.request.embedding.inputType))
+      return result('INVALID_REQUEST');
+    const lease = await this.options.begin(record, probe.request);
     let rateLimited = false;
     try {
-      const response = await this.performRequest(probe, result, lease?.apiKey);
+      const response = await this.performRequest(probe, result, lease?.apiKey, record);
       rateLimited = response.code === 'RATE_LIMIT';
       return response;
     } finally {
@@ -144,12 +174,17 @@ export class ConnectionProbeCoordinator {
     probe: Probe,
     result: (code: ConnectionProbeCode) => ConnectionProbeResult,
     providedKey?: string,
+    reserved?: ConnectionRecord,
   ): Promise<ConnectionProbeResult> {
     const { input, controller } = probe;
     const record = await this.options.read(input.connectionId);
     if (controller.signal.aborted) return result(probe.abortCode);
     if (!record || record.deleted || record.revision !== input.expectedRevision)
       return result('CONNECTION_CHANGED');
+    if (reserved && reserved.credentialRef !== record.credentialRef)
+      return result('CONNECTION_CHANGED');
+    if (probe.request.embedding && !supportsEmbedding(record, !!probe.request.embedding.inputType))
+      return result('INVALID_REQUEST');
     if (!hasModelCredentials(record)) return result('CREDENTIAL_UNAVAILABLE');
     let key: string;
     try {
@@ -159,7 +194,11 @@ export class ConnectionProbeCoordinator {
     }
     const current = await this.options.read(input.connectionId);
     if (controller.signal.aborted) return result(probe.abortCode);
-    if (current?.deleted || current?.revision !== record.revision)
+    if (
+      current?.deleted ||
+      current?.revision !== record.revision ||
+      current.credentialRef !== record.credentialRef
+    )
       return result('CONNECTION_CHANGED');
     // This tests transport/model identity with a short reply, not the saved reasoning setup.
     const {
@@ -186,7 +225,7 @@ export class ConnectionProbeCoordinator {
         ...(record.provider === 'openai' ? {} : { thinking: 'disabled' as const }),
       },
     };
-    const transport = this.options.transport?.(config);
+    const transport = probe.request.embedding ? undefined : this.options.transport?.(config);
     const adapter = createAdapter(config, {
       apiKey: key,
       ...(this.options.fetch ? { fetch: this.options.fetch } : {}),
@@ -195,10 +234,7 @@ export class ConnectionProbeCoordinator {
     const events: ProviderEvent[] = [];
     let bytes = 0;
     let failure: ConnectionProbeCode | undefined;
-    for await (const event of adapter.stream(
-      { prompt: 'Connection check. Reply with OK only.', maxOutputTokens: 512 },
-      controller.signal,
-    )) {
+    for await (const event of adapter.stream(probe.request, controller.signal)) {
       if (controller.signal.aborted) return result(probe.abortCode);
       bytes += Buffer.byteLength(JSON.stringify(event));
       if (bytes > 512 * 1024 || events.length >= 4096) {
@@ -208,17 +244,35 @@ export class ConnectionProbeCoordinator {
       }
       if (event.type === 'error')
         failure = event.error.code === 'PROTOCOL_ERROR' ? 'INCOMPLETE_RESPONSE' : event.error.code;
+      if (probe.request.embedding && event.type === 'finish' && event.reason === 'error') {
+        if (event.nativeReason === 'EMBEDDING_MODEL_MISMATCH') failure = 'MODEL_MISMATCH';
+        if (event.nativeReason === 'EMBEDDING_RESPONSE_TOO_LARGE') failure = 'RESPONSE_TOO_LARGE';
+      }
       events.push(event);
     }
     const latest = await this.options.read(input.connectionId);
     if (controller.signal.aborted) return result(probe.abortCode);
-    if (latest?.deleted || latest?.revision !== record.revision)
+    if (
+      latest?.deleted ||
+      latest?.revision !== record.revision ||
+      latest.credentialRef !== record.credentialRef
+    )
       return result('CONNECTION_CHANGED');
     if (failure) return result(failure);
-    const evidence = await collectModelEvidence(record.provider, events);
+    const shape = probe.request.embedding ? 'embedding-v1' : undefined;
+    const evidence = await collectModelEvidence(record.provider, events, shape);
     if (!evidence.terminal || evidence.hasErrors) return result('INCOMPLETE_RESPONSE');
-    if (!responseScopeMatches(record.provider, record.model, events, 'modelCalls'))
+    if (!responseScopeMatches(record.provider, record.model, events, 'modelCalls', shape))
       return result('MODEL_MISMATCH');
+    if (probe.request.embedding) {
+      const usage = embeddingUsage(evidence.nativeUsage);
+      return {
+        ...result('CONNECTED'),
+        status: 'SUCCESS',
+        inputTokens: usage?.prompt_tokens ?? null,
+        outputTokens: 0,
+      };
+    }
     if (evidence.contextWindowExceeded) return result('CONTEXT_WINDOW_EXCEEDED');
     const truncated = evidence.reason === 'truncated';
     if (!truncated && (evidence.reason !== 'complete' || !evidence.candidateText.trim()))

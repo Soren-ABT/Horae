@@ -1,7 +1,15 @@
 import type { ClusterScope } from '../../../../../../packages/contracts/src/cluster.js';
 
 export type SideTab =
-  'changes' | 'explorer' | 'plan' | 'subagents' | 'sources' | 'terminal' | 'sidechat' | 'documents' | 'latex';
+  | 'changes'
+  | 'explorer'
+  | 'plan'
+  | 'subagents'
+  | 'sources'
+  | 'terminal'
+  | 'sidechat'
+  | 'documents'
+  | 'latex';
 
 export type Perform = (label: string, job: () => Promise<unknown>) => Promise<void>;
 

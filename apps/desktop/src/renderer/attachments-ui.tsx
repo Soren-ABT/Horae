@@ -327,6 +327,7 @@ export type AttachmentDraftController = ReturnType<typeof useAttachmentDraft>;
 export function attachmentActions({ pending, addFiles, setPickerOpen }: AttachmentDraftController) {
   return [
     {
+      command: 'attach',
       label: t('添加文件'),
       description: t('PDF、UTF-8 文本、代码和数据'),
       icon: 'paperclip' as const,
@@ -334,6 +335,7 @@ export function attachmentActions({ pending, addFiles, setPickerOpen }: Attachme
       disabled: pending,
     },
     {
+      command: 'library',
       label: t('从资料空间选择'),
       description: t('仅附加所选文档'),
       icon: 'library' as const,

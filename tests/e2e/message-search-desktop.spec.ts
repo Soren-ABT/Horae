@@ -1,4 +1,5 @@
 import { evidenceDirectory } from './helpers/evidence.js';
+import { setInterfaceScale } from './helpers/interface-scale.js';
 import { seedHistoricalTask } from '../helpers/desktop-resources.js';
 import { test, expect, _electron as electron, type ElectronApplication } from '@playwright/test';
 import { createRequire } from 'node:module';
@@ -531,6 +532,7 @@ test('native message search scans frozen public bodies, opens exact full origina
     expect(historyPages.at(-1)!.total).toBe(1);
     expect(historyPages.flatMap((item) => item.items)[0]!.historicalAtStart).toBe(true);
     expect(authority()).toEqual(stableAuthority);
+    await setInterfaceScale(page, 1.25);
     await searchMessages('DEEP_NEEDLE_AFTER_8K');
     const scanToEnd = async () => {
       const restart = group.getByRole('button', { name: '重新搜索当前对话', exact: true });
@@ -619,6 +621,10 @@ test('native message search scans frozen public bodies, opens exact full origina
       )
       .toBe(true);
     await capture('full-body-after-8k-and-exact-source');
+    await setInterfaceScale(page, 0.9);
+    await expect(deepReader.getByLabel('搜索命中', { exact: true })).toBeInViewport();
+    await setInterfaceScale(page, 1);
+    await expect(deepReader.getByLabel('搜索命中', { exact: true })).toBeInViewport();
     await page.keyboard.press('Control+k');
     await expect(palette).toBeVisible();
     await page.keyboard.press('Escape');

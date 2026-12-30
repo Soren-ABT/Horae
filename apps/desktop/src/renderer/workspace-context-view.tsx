@@ -1,7 +1,7 @@
 import { t } from './i18n.js';
 import { Activity, useEffect } from 'react';
 import { reportReturnState } from './message-navigation.js';
-import { ChatContent } from './features/chat/chat-ui.js';
+import { ChatContent } from './features/chat/chat-content.js';
 import { ReasoningTriggerHistory } from './reasoning-policy-ui.js';
 import { ReasoningDetails, reasoningQuestionLabel } from './reasoning-ui.js';
 import { canResumeReportRun, reasoningHistoryStatus } from './reasoning-sidebar-model.js';

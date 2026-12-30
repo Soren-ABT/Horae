@@ -19,7 +19,7 @@ import type {
 } from '../../../../packages/contracts/src/paper-search.js';
 import type { KnowledgeCollectionPage } from '../../../../packages/contracts/src/user-knowledge.js';
 import { Icon } from './icons.js';
-import { KnowledgeDocumentPreview } from './features/library/knowledge-library.js';
+import { KnowledgeDocumentPreview } from './features/library/knowledge-document-preview.js';
 import { relativeTime } from './relative-time.js';
 import './paper-results.css';
 import { PaperSourceCheck } from './paper-source-check.js';

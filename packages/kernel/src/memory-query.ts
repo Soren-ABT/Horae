@@ -134,7 +134,13 @@ export class MemoryQueryAuthority {
       request: {
         prompt: 'Embed authorized memory representations',
         maxOutputTokens: 1,
-        embedding: { input, dimensions: spec.dimensions },
+        embedding: {
+          input,
+          dimensions: spec.dimensions,
+          ...(spec.sendInputType
+            ? { inputType: missing.length ? ('document' as const) : ('query' as const) }
+            : {}),
+        },
       },
       metadata: {
         memory: true,

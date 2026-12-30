@@ -1,0 +1,207 @@
+/* The conversation header is a portal. It and the composer carry their mode independently. */
+:is(.task-mode-link, .chat-workspace, .handoff-mode)[data-work-mode] {
+  --mode-ink: var(--accent-strong);
+}
+/* Equal free space above and below the whole invitation. The composer is
+   never remounted, and the lower gap yields to attachments or a tall draft. */
+:root[data-welcome-layout='centered'] .welcome-workspace .welcome-center {
+  flex: 1 1 300px;
+  justify-content: safe flex-end;
+  padding-block-end: var(--space-6);
+}
+:root[data-welcome-layout='centered'] .welcome-workspace > .chat-main::after {
+  content: '';
+  flex: 1 1 0;
+  pointer-events: none;
+}
+:root[data-welcome-layout='centered'] .welcome-workspace .chat-composer-width {
+  max-width: 780px;
+}
+:is(.task-mode-link, .chat-workspace, .handoff-mode)[data-work-mode='research'] {
+  --mode-ink: var(--research-ink);
+}
+:is(.task-mode-link, .chat-workspace, .handoff-mode)[data-work-mode='general'] {
+  --mode-ink: var(--general-ink);
+}
+.welcome-symbol {
+  position: relative;
+  flex: none;
+  width: 90px;
+  height: 64px;
+  margin-block-end: 2px;
+  pointer-events: none;
+}
+.mode-sheet {
+  position: absolute;
+  inset: 5px 19px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-popup);
+  corner-shape: var(--curve-sheet);
+  border: 1px solid color-mix(in srgb, var(--mode-ink) 20%, var(--line));
+  color: var(--mode-ink);
+  background: var(--surface);
+  box-shadow: var(--shadow-control);
+  transform-origin: 50% 84%;
+  transition:
+    transform var(--motion-slide) var(--ease-slide),
+    color var(--motion-base) var(--ease-out),
+    border-color var(--motion-base) var(--ease-out),
+    background-color var(--motion-base) var(--ease-out);
+}
+.mode-sheet[data-depth='0'] {
+  z-index: 2;
+  transform: translateY(-3px);
+  box-shadow: 0 3px 10px -3px color-mix(in srgb, var(--mode-ink) 25%, transparent);
+}
+.mode-sheet[data-depth='1'] {
+  transform: translate(-9px, 3px) rotate(-17deg) scale(0.92);
+  background-color: color-mix(in srgb, var(--mode-ink) 12%, var(--surface));
+}
+.mode-sheet[data-depth='2'] {
+  transform: translate(9px, 3px) rotate(17deg) scale(0.92);
+  background-color: color-mix(in srgb, var(--mode-ink) 20%, var(--surface));
+}
+.mode-sheet svg {
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+.mode-sheet:not([data-depth='0']) svg {
+  opacity: 0;
+}
+.welcome-phrase {
+  display: block;
+  animation: welcome-phrase-enter var(--motion-slide) var(--ease-out);
+}
+@keyframes welcome-phrase-enter {
+  from {
+    opacity: 0.25;
+    transform: translateY(4px);
+  }
+}
+.welcome-mode.segment-track {
+  --segment-radius: 15px;
+  --segment-padding: 4px;
+  flex: none;
+  font-size: var(--text-base);
+  width: min(100%, max(316px, 22.5em));
+  container: modes / inline-size;
+  margin-top: 3px;
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  corner-shape: var(--curve-control);
+}
+.welcome-mode .segment-indicator {
+  corner-shape: var(--curve-control);
+}
+.welcome-mode > button {
+  min-height: 34px;
+  font-size: var(--text-base);
+  padding-inline: 5px;
+}
+.welcome-mode > button:is(.is-selected, .is-selected:hover) {
+  color: var(--mode-ink);
+  font-weight: 600;
+}
+.welcome-setup {
+  flex: none;
+  display: grid;
+  gap: var(--space-2);
+  justify-items: center;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  text-wrap: balance;
+}
+.welcome-center .welcome-connect {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  min-height: 36px;
+  background-color: color-mix(in srgb, var(--mode-ink) 7%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--mode-ink) 17%, transparent);
+  border-radius: var(--radius-lg);
+  corner-shape: var(--curve-control);
+  color: var(--mode-ink);
+  font-size: var(--text-base);
+  font-weight: 500;
+  transition:
+    background-color var(--motion-base) var(--ease-out),
+    border-color var(--motion-base) var(--ease-out),
+    color var(--motion-base) var(--ease-out);
+}
+.welcome-connect:enabled:is(:hover, :focus-visible) {
+  background-color: color-mix(in srgb, var(--mode-ink) 12%, var(--surface));
+  border-color: color-mix(in srgb, var(--mode-ink) 26%, transparent);
+}
+.welcome-connect svg {
+  transition: transform var(--motion-base) var(--ease-out);
+}
+.welcome-connect:enabled:is(:hover, :focus-visible) svg {
+  transform: translateX(3px);
+}
+.welcome-shortcuts button[aria-expanded='true'] {
+  color: var(--mode-ink);
+}
+.welcome-workspace .chat-input {
+  caret-color: var(--mode-ink);
+}
+.welcome-workspace .composer-send:enabled {
+  background: var(--mode-ink);
+}
+.welcome-workspace .composer-send:enabled:hover {
+  background: color-mix(in srgb, var(--mode-ink) 86%, var(--text));
+}
+.welcome-workspace .dock-panel-body .gm-draft {
+  display: flex;
+  flex-direction: row;
+  gap: var(--space-2);
+  align-items: center;
+  font-size: var(--text-base);
+  margin-top: var(--space-4);
+}
+.welcome-workspace .gm-draft input {
+  margin: 0;
+}
+@container welcome (height < 325px) {
+  .welcome-setup > span {
+    display: none;
+  }
+}
+@container welcome (height < 298px) {
+  .welcome-symbol {
+    display: none;
+  }
+  .welcome-center h1 {
+    -webkit-line-clamp: 1;
+  }
+}
+@container welcome (height < 186px) {
+  .welcome-center h1 {
+    display: none;
+  }
+}
+@container welcome (height < 120px) {
+  .welcome-shortcuts {
+    display: none;
+  }
+}
+@container modes (width < 21em) {
+  .welcome-mode svg {
+    display: none;
+  }
+  .welcome-mode > button {
+    padding-inline: 3px;
+  }
+}
+@container modes (width < 16em) {
+  .welcome-mode > button {
+    padding-inline: 1px;
+    font-size: clamp(12px, 6cqi, var(--text-sm));
+  }
+}
+@media (forced-colors: active) {
+  .mode-sheet {
+    border-color: CanvasText;
+  }
+}

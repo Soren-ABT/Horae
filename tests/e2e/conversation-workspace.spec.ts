@@ -1,15 +1,168 @@
-import { expect, test, type ElectronApplication } from '@playwright/test';
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { captureDesktopPage } from './helpers/capture-desktop-page.js';
+import { expectReadableHeading, expectReadableLayerText } from './helpers/layer-contrast.js';
 import { electronProcessExit } from './helpers/electron-process.js';
 import {
   configureLocalModelProject,
   launchProjectDesktop,
   temporaryProjectSource,
 } from './helpers/local-model-project.js';
+
+async function checkWorkspaceTabs(
+  page: Page,
+  desktop: ElectronApplication,
+  capture: (name: string) => Promise<void>,
+) {
+  const strip = page.getByRole('tablist', { name: '工作区标签' });
+  const tabs = strip.getByRole('tab', { name: '新标签页', exact: true });
+  const closes = strip.getByRole('button', { name: '关闭标签 新标签页' });
+  const add = page.getByRole('button', { name: '新建工作区标签' });
+  await expect(tabs.first()).toBeFocused();
+  await expect(tabs.first()).toHaveAccessibleDescription('第 1 个标签，共 3 个');
+  await expect(strip.locator('.dock-tab-number')).toHaveText(['1', '2', '3']);
+  await expect(strip.locator('.dock-tab-close[tabindex="0"]')).toHaveCount(1);
+  await page.keyboard.press('Tab');
+  await expect(closes.first()).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(add).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(closes.first()).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await expect(tabs.last()).toBeFocused();
+  await tabs.last().evaluate((target) => {
+    for (const init of [{ isComposing: true }, { keyCode: 229 }, { shiftKey: true }])
+      target.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, ...init }),
+      );
+  });
+  await expect(tabs.last()).toBeFocused();
+  await expect(tabs.last()).toHaveAttribute('aria-selected', 'true');
+  for (let index = 0; index < 6; index++) await add.click();
+  await expect(tabs).toHaveCount(9);
+  const original = await page.evaluate(() =>
+    document.documentElement.style.getPropertyValue('--app-ui-scale'),
+  );
+  const scale = (value: string) =>
+    page.evaluate(
+      (zoom) => document.documentElement.style.setProperty('--app-ui-scale', zoom),
+      value,
+    );
+  const aligned = () =>
+    strip.evaluate((element) => {
+      const viewport = element.getBoundingClientRect();
+      const active = element.querySelector('.dock-tab.is-active')!.getBoundingClientRect();
+      return active.left >= viewport.left - 1 && active.right <= viewport.right + 1;
+    });
+  try {
+    for (const zoom of [0.9, 1.25]) {
+      await scale(String(zoom));
+      await expect.poll(() => strip.evaluate((node) => node.currentCSSZoom)).toBeCloseTo(zoom, 2);
+      expect(await strip.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
+      await tabs.last().focus();
+      await page.keyboard.press('Home');
+      await expect(tabs.first()).toBeFocused();
+      await expect.poll(aligned).toBe(true);
+      await page.keyboard.press('End');
+      await expect(tabs.last()).toBeFocused();
+      await expect.poll(aligned).toBe(true);
+      if (zoom > 1) await capture('tabs-zoomed');
+    }
+    await page.keyboard.press('Tab');
+    await expect(closes.last()).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(tabs).toHaveCount(8);
+    await expect(tabs.last()).toBeFocused();
+    await checkZoomedTabPicker(page, desktop, capture);
+  } finally {
+    await scale(original);
+  }
+}
+
+async function checkZoomedTabPicker(
+  page: Page,
+  desktop: ElectronApplication,
+  capture: (name: string) => Promise<void>,
+) {
+  const initial = await desktop.evaluate(({ BrowserWindow }) => {
+    const window = BrowserWindow.getAllWindows()[0]!;
+    const [width, height] = window.getContentSize();
+    const zoom = window.webContents.getZoomFactor();
+    window.setContentSize(800, 720);
+    window.webContents.setZoomFactor(1.5);
+    return { width, height, zoom };
+  });
+  try {
+    await expect.poll(() => page.evaluate(() => innerHeight)).toBeLessThanOrEqual(500);
+    const trigger = page.getByRole('button', { name: '切换工作区标签', exact: true });
+    await trigger.press('ArrowUp');
+    const picker = page.getByRole('menu', { name: '已打开的标签页' });
+    const last = picker.getByRole('menuitemradio').last();
+    await expect(last).toBeFocused();
+    await expect
+      .poll(() =>
+        picker.evaluate((node) => {
+          const rect = node.getBoundingClientRect();
+          const list = node.querySelector('.workspace-tab-list')!;
+          return (
+            list.scrollHeight > list.clientHeight &&
+            list.scrollTop > 0 &&
+            rect.left >= 0 &&
+            rect.right <= innerWidth &&
+            rect.bottom <= innerHeight
+          );
+        }),
+      )
+      .toBe(true);
+    await expect(last).toBeInViewport({ ratio: 0.95 });
+    const heading = picker.getByRole('heading', { name: '已打开的标签页' });
+    await expect(heading).toBeInViewport({ ratio: 0.99 });
+    await expectReadableHeading(picker);
+    await expect
+      .poll(() =>
+        last.evaluate((button) => {
+          const bounds = button.getBoundingClientRect();
+          return button.contains(
+            document.elementFromPoint(
+              bounds.left + bounds.width / 2,
+              bounds.top + bounds.height / 2,
+            ),
+          );
+        }),
+      )
+      .toBe(true);
+    await picker.evaluate(async (node) => {
+      await Promise.allSettled(node.getAnimations().map((animation) => animation.finished));
+    });
+    await capture('tabs-narrow');
+    const headingY = (await heading.boundingBox())!.y;
+    await page.keyboard.press('Home');
+    const first = picker.getByRole('menuitemradio').first();
+    await expect(first).toBeFocused();
+    await expect(first).toBeInViewport({ ratio: 0.95 });
+    expect((await heading.boundingBox())!.y).toBeCloseTo(headingY, 0);
+    await page.emulateMedia({ forcedColors: 'active' });
+    await expect
+      .poll(() => page.evaluate(() => matchMedia('(forced-colors: active)').matches))
+      .toBe(true);
+    await expectReadableHeading(picker);
+    await expectReadableLayerText(first, 'span');
+    await expectReadableLayerText(first, 'small');
+    await capture('tabs-contrast');
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
+  } finally {
+    await page.emulateMedia({ forcedColors: null });
+    await desktop.evaluate(({ BrowserWindow }, { width, height, zoom }) => {
+      const window = BrowserWindow.getAllWindows()[0]!;
+      window.webContents.setZoomFactor(zoom);
+      window.setContentSize(width!, height!);
+    }, initial);
+  }
+}
 
 const start = [
   '## 每周活跃用户',
@@ -334,6 +487,18 @@ test('live answer keeps its reading position, code controls and draft across wor
     await expect(page.getByText('没有匹配的工具，试试“文件”或“权限”。')).toBeVisible();
     await toolSearch.press('Enter');
     await expect(toolSearch).toBeFocused();
+    await toolSearch.fill('文件');
+    await expect(toolSearch).toHaveAccessibleDescription('按 Enter 打开“文件”，按 ↑↓ 选择');
+    await expect(page.locator('.side-tool[data-suggested]')).toContainText('文件');
+    await toolSearch.evaluate((field) => {
+      for (const init of [{ isComposing: true }, { keyCode: 229 }, { repeat: true }])
+        field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, ...init }));
+    });
+    await expect(toolSearch).toBeFocused();
+    await capture('tool-search');
+    await toolSearch.press('Escape');
+    await expect(toolSearch).toBeFocused();
+    await expect(toolSearch).toHaveValue('');
     await toolSearch.fill('权限');
     await expect(button('上下文与权限')).toBeVisible();
     await toolSearch.press('ArrowDown');
@@ -359,6 +524,7 @@ test('live answer keeps its reading position, code controls and draft across wor
     await page.keyboard.press('Enter');
     await expect(page.getByRole('tab').first()).toHaveAttribute('aria-selected', 'true');
     await expect(picker).toBeHidden();
+    await checkWorkspaceTabs(page, desktop, capture);
     await button('关闭工作面板').click();
     await width(800);
     await expect(summary).toBeVisible();
@@ -433,7 +599,7 @@ test('live answer keeps its reading position, code controls and draft across wor
             .filter(
               (motion) =>
                 motion instanceof CSSTransition &&
-                motion.transitionProperty === 'grid-template-columns',
+                ['--sidebar-open', 'grid-template-columns'].includes(motion.transitionProperty),
             )
             .map((motion) => motion.finished),
         );

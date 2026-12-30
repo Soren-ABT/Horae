@@ -169,12 +169,12 @@ async function authorize(s: Awaited<ReturnType<typeof setup>>, maxSteps = 3) {
 
 describe('local knowledge / real MCP runner with offline model HTTP', () => {
   it.each([
-    ['general', 0],
-    ['coding', 0],
-    ['research', 1],
+    ['general', 'standard-v2'],
+    ['coding', 'standard-v2'],
+    ['research', 'research-v3'],
   ] as const)(
-    'pins %s ranking through MCP release and evidence validation',
-    async (mode, expected) => {
+    'finds English next to Han through MCP release and evidence validation in %s (%s)',
+    async (mode, knowledgeRanking) => {
       const s = await setup(
         (_, n) =>
           n === 1
@@ -188,9 +188,15 @@ describe('local knowledge / real MCP runner with offline model HTTP', () => {
         maxSteps: 2,
       });
       await s.service.drain();
-      expect((await state(s)).toolRequests[0]?.state).toBe('SUCCEEDED');
+      expect((await state(s)).toolRequests[0]).toMatchObject({
+        state: 'SUCCEEDED',
+        knowledgeRanking,
+      });
       const observed = s.packets[1].projectToolObservations.at(-1);
-      expect(JSON.parse(observed.content).payload.totalMatches).toBe(expected);
+      const result = JSON.parse(observed.content);
+      expect(result.payload.totalMatches).toBe(1);
+      expect(result.payload.hits[0].excerpt).toContain('LoopTransformer信号分类');
+      expect(result.sourceRefs[0].documentId).toBe(result.payload.hits[0].documentId);
     },
   );
   it('imports, binds and retrieves source evidence for a research task without a project', async () => {

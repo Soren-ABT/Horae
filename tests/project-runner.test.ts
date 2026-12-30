@@ -61,7 +61,10 @@ function output(kind: WorkProposal['kind'], tool?: WorkProposal['tool']): WorkPr
     ...(tool ? { tool } : {}),
   };
 }
-function response(value: WorkProposal | Record<string, unknown> | string, provider: ProviderKind = 'openai'): Response {
+function response(
+  value: WorkProposal | Record<string, unknown> | string,
+  provider: ProviderKind = 'openai',
+): Response {
   const text = typeof value === 'string' ? value : JSON.stringify(value);
   if (provider !== 'openai') {
     const events =
@@ -342,37 +345,50 @@ describe('project tools through real task/control/provider boundaries', () => {
       expect(state.reviews).toHaveLength(0);
     },
   );
-  it.each(['object', 'fenced'])('executes a %s Keil workspace.list proposal and returns its receipt to the model', async (format) => {
-    const wire = { ...output('tool'), toolCall: { name: 'workspace.list', arguments: { cursor: 0, limit: 100 } } };
-    const requests: string[] = [];
-    const { service, view } = await setup(async (_, init) => {
-      requests.push(String(init?.body));
-      if (requests.length === 1) {
-        return response(format === 'object' ? wire : ['```json', JSON.stringify(wire), '```'].join('\n'), 'anthropic');
-      }
-      return response({ ...output('candidate'), message: '目录里有 src/math.ts。' }, 'anthropic');
-    }, 'anthropic');
-    const enabled = (await service.handle('desktop.enableUserWorkspace', {
-      taskId: view.task.id,
-      expectedRevision: view.task.revision,
-    })) as TaskView;
-    const state = await start(service, enabled, 3);
-    expect(requests).toHaveLength(2);
-    expect(state.toolRequests).toHaveLength(1);
-    const executed = state.toolRequests[0]!;
-    expect(executed).toMatchObject({ call: wire.toolCall, state: 'SUCCEEDED' });
-    expect(executed.resultArtifactHash).toBeTruthy();
-    expect(requests[1]).toContain(executed.id);
-    expect(requests[1]).toContain('src/math.ts');
-    expect(state.messages.filter((item) => item.role === 'assistant').map((item) => item.kind)).toEqual(['tool', 'answer']);
-    expect(state.messages.at(-1)?.excerpt).toBe('目录里有 src/math.ts。');
-    expect(state.run?.reason).toBe('DELIVERED');
-  });
+  it.each(['object', 'fenced'])(
+    'executes a %s Keil workspace.list proposal and returns its receipt to the model',
+    async (format) => {
+      const wire = {
+        ...output('tool'),
+        toolCall: { name: 'workspace.list', arguments: { cursor: 0, limit: 100 } },
+      };
+      const requests: string[] = [];
+      const { service, view } = await setup(async (_, init) => {
+        requests.push(String(init?.body));
+        if (requests.length === 1) {
+          return response(
+            format === 'object' ? wire : ['```json', JSON.stringify(wire), '```'].join('\n'),
+            'anthropic',
+          );
+        }
+        return response({ ...output('candidate'), message: '目录里有 src/math.ts。' }, 'anthropic');
+      }, 'anthropic');
+      const enabled = (await service.handle('desktop.enableUserWorkspace', {
+        taskId: view.task.id,
+        expectedRevision: view.task.revision,
+      })) as TaskView;
+      const state = await start(service, enabled, 3);
+      expect(requests).toHaveLength(2);
+      expect(state.toolRequests).toHaveLength(1);
+      const executed = state.toolRequests[0]!;
+      expect(executed).toMatchObject({ call: wire.toolCall, state: 'SUCCEEDED' });
+      expect(executed.resultArtifactHash).toBeTruthy();
+      expect(requests[1]).toContain(executed.id);
+      expect(requests[1]).toContain('src/math.ts');
+      expect(
+        state.messages.filter((item) => item.role === 'assistant').map((item) => item.kind),
+      ).toEqual(['tool', 'answer']);
+      expect(state.messages.at(-1)?.excerpt).toBe('目录里有 src/math.ts。');
+      expect(state.run?.reason).toBe('DELIVERED');
+    },
+  );
   it('keeps a toolCall alias subject to the same workspace grant as a canonical call', async () => {
-    const { service, view } = await setup(async () => response({
-      ...output('tool'),
-      toolCall: { name: 'workspace.list', arguments: { cursor: 0, limit: 100 } },
-    }));
+    const { service, view } = await setup(async () =>
+      response({
+        ...output('tool'),
+        toolCall: { name: 'workspace.list', arguments: { cursor: 0, limit: 100 } },
+      }),
+    );
     const state = await start(service, view, 2);
     expect(state.run?.reason).toBe('TOOL_POLICY_DENIED');
     expect(state.toolRequests).toHaveLength(1);

@@ -1,4 +1,10 @@
+import { knowledgeCallSchemas } from './ipc-schemas/knowledge.js';
 import { reasoningCallSchemas } from './ipc-schemas/reasoning.js';
+import {
+  ActivateSkillInputSchema,
+  DeactivateSkillInputSchema,
+  SkillCatalogQuerySchema,
+} from '../../../../packages/contracts/src/desktop-skills.js';
 import { isExternalHttpsUrl } from './renderer-security.js';
 
 import { RuntimeArchitectureControlSchema } from '../../../../packages/contracts/src/runtime.js';
@@ -57,15 +63,6 @@ import {
   RevokeUserAttachmentInputSchema,
 } from '../../../../packages/contracts/src/attachments.js';
 import {
-  ImportKnowledgePdfsInputSchema,
-  GetKnowledgePdfImportInputSchema,
-  ListKnowledgePdfImportsInputSchema,
-  ControlKnowledgePdfImportInputSchema,
-  GetKnowledgeDocumentTextPageInputSchema,
-  GetKnowledgeDocumentInputSchema,
-  GetKnowledgePdfPageInputSchema,
-} from '../../../../packages/contracts/src/pdf-api.js';
-import {
   EnableUserResearchInputSchema,
   GetUserResearchInputSchema,
   ProposeUserResearchInputSchema,
@@ -80,7 +77,6 @@ import {
 } from '../../../../packages/contracts/src/message-search.js';
 import { QueryNavigationIndexInputSchema } from '../../../../packages/contracts/src/navigation-query.js';
 import { QueryProjectFileNamesInputSchema } from '../../../../packages/contracts/src/project-file-query.js';
-import { QueryKnowledgeLibraryInputSchema } from '../../../../packages/contracts/src/knowledge-library.js';
 import {
   GetUserApprovalsInputSchema,
   GetApprovalEditPreviewInputSchema,
@@ -108,12 +104,6 @@ import {
   UserClusterActionInputSchema,
   GetUserClusterInputSchema,
 } from '../../../../packages/contracts/src/cluster.js';
-import {
-  BindUserKnowledgeInputSchema,
-  RevokeUserKnowledgeInputSchema,
-  GetKnowledgeCollectionInputSchema,
-  ListKnowledgeCollectionsInputSchema,
-} from '../../../../packages/contracts/src/user-knowledge.js';
 import {
   EnableUserExecutionInputSchema,
   RevokeUserExecutionInputSchema,
@@ -204,23 +194,40 @@ import {
 } from '../../../../packages/contracts/src/user-task.js';
 
 const connection = ConnectionInputSchema;
-import { PaperCardsQuery, PaperHeadersQuery, SavePaperSchema } from '../../../../packages/contracts/src/paper-search.js';
-import { SaveMcpServerSchema, McpServerRevisionSchema, McpServerRefSchema, McpTaskScopeSchema, McpGrantChangeSchema } from '../../../../packages/contracts/src/mcp-registry.js';
+import {
+  PaperCardsQuery,
+  PaperHeadersQuery,
+  SavePaperSchema,
+} from '../../../../packages/contracts/src/paper-search.js';
+import {
+  SaveMcpServerSchema,
+  McpServerRevisionSchema,
+  McpServerRefSchema,
+  McpTaskScopeSchema,
+  McpGrantChangeSchema,
+} from '../../../../packages/contracts/src/mcp-registry.js';
 export const DesktopCallSchema = z.discriminatedUnion('method', [
-  z.strictObject({method:z.literal('paperCards'), args:PaperCardsQuery}),
-  z.strictObject({method:z.literal('paperCardHeaders'), args:PaperHeadersQuery}),
-  z.strictObject({method:z.enum(['savePaper','attachPaperPdf']), args:SavePaperSchema}),
-  z.strictObject({method:z.literal('documentWorkbench'),args:DocumentCommandSchema}),
-  z.strictObject({method:z.literal('checkPaper'),args:PaperSelectionSchema}),
-  z.strictObject({method:z.literal('mcpServers')}),
-  z.strictObject({method:z.literal('agentMd'),args:AgentMdCommandSchema}),
-  z.strictObject({method:z.literal('globalMemory'),args:GlobalMemoryCommandSchema}),
-  z.strictObject({method:z.literal('contextSummary'),args:ContextSummaryQuery}),
-  z.strictObject({method:z.literal('saveMcpServer'), args:SaveMcpServerSchema}),
-  z.strictObject({method:z.enum(['disableMcpServer','refreshMcpServer','authorizeMcpServer']), args:McpServerRevisionSchema}),
-  z.strictObject({method:z.literal('mcpAuthorization'), args:McpServerRefSchema}),
-  z.strictObject({method:z.literal('mcpTaskGrants'), args:McpTaskScopeSchema}),
-  z.strictObject({method:z.literal('changeMcpGrant'), args:McpGrantChangeSchema}),
+  z.strictObject({ method: z.literal('skillProfile') }),
+  z.strictObject({ method: z.literal('skillCatalog'), args: SkillCatalogQuerySchema }),
+  z.strictObject({ method: z.literal('activateSkill'), args: ActivateSkillInputSchema }),
+  z.strictObject({ method: z.literal('deactivateSkill'), args: DeactivateSkillInputSchema }),
+  z.strictObject({ method: z.literal('paperCards'), args: PaperCardsQuery }),
+  z.strictObject({ method: z.literal('paperCardHeaders'), args: PaperHeadersQuery }),
+  z.strictObject({ method: z.enum(['savePaper', 'attachPaperPdf']), args: SavePaperSchema }),
+  z.strictObject({ method: z.literal('documentWorkbench'), args: DocumentCommandSchema }),
+  z.strictObject({ method: z.literal('checkPaper'), args: PaperSelectionSchema }),
+  z.strictObject({ method: z.literal('mcpServers') }),
+  z.strictObject({ method: z.literal('agentMd'), args: AgentMdCommandSchema }),
+  z.strictObject({ method: z.literal('globalMemory'), args: GlobalMemoryCommandSchema }),
+  z.strictObject({ method: z.literal('contextSummary'), args: ContextSummaryQuery }),
+  z.strictObject({ method: z.literal('saveMcpServer'), args: SaveMcpServerSchema }),
+  z.strictObject({
+    method: z.enum(['disableMcpServer', 'refreshMcpServer', 'authorizeMcpServer']),
+    args: McpServerRevisionSchema,
+  }),
+  z.strictObject({ method: z.literal('mcpAuthorization'), args: McpServerRefSchema }),
+  z.strictObject({ method: z.literal('mcpTaskGrants'), args: McpTaskScopeSchema }),
+  z.strictObject({ method: z.literal('changeMcpGrant'), args: McpGrantChangeSchema }),
   z.strictObject({
     method: z.literal('windowEdit'),
     args: z.strictObject({
@@ -269,38 +276,7 @@ export const DesktopCallSchema = z.discriminatedUnion('method', [
     method: z.literal('revokeUserAttachment'),
     args: RevokeUserAttachmentInputSchema,
   }),
-  z.strictObject({
-    method: z.literal('getKnowledgeDocument'),
-    args: GetKnowledgeDocumentInputSchema,
-  }),
-  z.strictObject({
-    method: z.literal('importKnowledgePdfs'),
-    args: ImportKnowledgePdfsInputSchema,
-  }),
-  z.strictObject({
-    method: z.literal('getKnowledgePdfImport'),
-    args: GetKnowledgePdfImportInputSchema,
-  }),
-  z.strictObject({
-    method: z.literal('listKnowledgePdfImports'),
-    args: ListKnowledgePdfImportsInputSchema,
-  }),
-  z.strictObject({
-    method: z.literal('cancelKnowledgePdfImport'),
-    args: ControlKnowledgePdfImportInputSchema,
-  }),
-  z.strictObject({
-    method: z.literal('resumeKnowledgePdfImport'),
-    args: ControlKnowledgePdfImportInputSchema,
-  }),
-  z.strictObject({
-    method: z.literal('getKnowledgeDocumentTextPage'),
-    args: GetKnowledgeDocumentTextPageInputSchema,
-  }),
-  z.strictObject({
-    method: z.literal('getKnowledgePdfPage'),
-    args: GetKnowledgePdfPageInputSchema,
-  }),
+  ...knowledgeCallSchemas,
   ...reasoningCallSchemas,
   z.strictObject({
     method: z.literal('copyText'),
@@ -311,10 +287,6 @@ export const DesktopCallSchema = z.discriminatedUnion('method', [
     args: z.strictObject({
       url: z.string().max(4096).refine(isExternalHttpsUrl),
     }),
-  }),
-  z.strictObject({
-    method: z.literal('queryKnowledgeLibrary'),
-    args: QueryKnowledgeLibraryInputSchema,
   }),
   z.strictObject({
     method: z.literal('queryNavigationIndex'),
@@ -439,22 +411,6 @@ export const DesktopCallSchema = z.discriminatedUnion('method', [
     args: GetUserClusterInputSchema,
   }),
   z.strictObject({ method: z.literal('importKnowledgeCollection') }),
-  z.strictObject({
-    method: z.literal('listKnowledgeCollections'),
-    args: ListKnowledgeCollectionsInputSchema,
-  }),
-  z.strictObject({
-    method: z.literal('getKnowledgeCollection'),
-    args: GetKnowledgeCollectionInputSchema,
-  }),
-  z.strictObject({
-    method: z.literal('bindUserKnowledge'),
-    args: BindUserKnowledgeInputSchema,
-  }),
-  z.strictObject({
-    method: z.literal('revokeUserKnowledge'),
-    args: RevokeUserKnowledgeInputSchema,
-  }),
   z.strictObject({ method: z.literal('getExecutionEnvironment') }),
   z.strictObject({ method: z.literal('pickHostExecRoot') }),
   z.strictObject({
@@ -899,4 +855,7 @@ export { isTrustedDocument, rendererCsp } from './renderer-security.js';
 import { DocumentCommandSchema } from './document-workbench.js';
 import { PaperSelectionSchema } from '../../../../packages/contracts/src/paper-search.js';
 import { AgentMdCommandSchema } from '../../../../packages/contracts/src/agent-md.js';
-import { ContextSummaryQuery, GlobalMemoryCommandSchema } from '../../../../packages/contracts/src/global-memory.js';
+import {
+  ContextSummaryQuery,
+  GlobalMemoryCommandSchema,
+} from '../../../../packages/contracts/src/global-memory.js';

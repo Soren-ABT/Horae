@@ -43,6 +43,22 @@ async function isDirectory(path: string): Promise<boolean> {
   return (await stat(path).catch(() => null))?.isDirectory() ?? false;
 }
 
+// node-pty's Windows sessions share native ConPTY state across windows. Wait for
+// the previous exit notification before closing another console. A queued shell
+// can also exit on its own while we wait.
+let lastWindowsExit = Promise.resolve();
+function stopShell(session: TerminalSession): Promise<void> {
+  const stop = async () => {
+    if (session.view.state === 'RUNNING') session.child.kill();
+    await session.closed;
+  };
+  if (process.platform !== 'win32' || session.view.state !== 'RUNNING') return stop();
+  const done = lastWindowsExit.then(stop);
+  // A failure belongs to this caller and must not prevent subsequent closes.
+  lastWindowsExit = done.catch(() => {});
+  return done;
+}
+
 /** This window owns the user-typed shell. Opening it never grants model tools host access. */
 export class TerminalHost {
   private readonly sessions = new Map<string, TerminalSession>();
@@ -341,9 +357,8 @@ export class TerminalHost {
     if (this.sessions.get(taskId) !== session) return this.stopping.get(taskId)?.done;
     this.sessions.delete(taskId);
     for (const wake of session.listeners) wake();
-    const done = session.closed.finally(() => this.stopping.delete(taskId));
+    const done = stopShell(session).finally(() => this.stopping.delete(taskId));
     this.stopping.set(taskId, { sessionId, done });
-    if (session.view.state === 'RUNNING') session.child.kill();
     return done;
   }
 

@@ -21,6 +21,20 @@ pnpm horae backup .horae/backup-001
 
 daemon 支持受信父进程的 `--stdio` 和桌面使用的认证 `--pipe` 通道。上面的内核命令直接连接自己的 state worker，需要当前数据目录的写租约。正常退出释放租约。异常退出后默认等待最多 10 秒恢复租约。
 
+## 知识库索引
+
+关闭使用同一配置的桌面端和后台服务。将 `$horaeData` 指向含 `horae.db` 和 `artifacts` 的配置目录。先列出登记过的知识库，再用同一行的集合 ID 和代哈希试算。
+
+```powershell
+$horaeData = 'D:\HoraeData\example'
+node dist/apps/cli/src/main.js knowledge list --data-dir $horaeData --limit 50
+$collectionId = '<collectionId>'
+$generationHash = '<generationHash>'
+node dist/apps/cli/src/main.js knowledge reindex $collectionId $generationHash --data-dir $horaeData --dry-run
+```
+
+试算以只读方式核对已有资料，不调用模型。确认覆盖范围和备份后，可按[旧库升级说明](knowledge-reindex.zh-CN.md)执行 `--apply`。旧任务保留原先绑定的版本。向量模型选择和资料的发送范围见[知识库索引与检索](knowledge-index.zh-CN.md)。
+
 ## 无界面会话与 TypeScript SDK
 
 `serve` 连接选定数据目录的认证后台，监听 `127.0.0.1`。从不同进程使用同一个 `HORAE_SERVER_TOKEN`。桌面现有模型配置可通过 `serve --data-dir <桌面运行目录>` 复用。创建独立 profile 时，可在设置好单次调用使用的 `HORAE_MODEL_API_KEY` 后从 CLI 建立模型连接。

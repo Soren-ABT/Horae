@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } f
 import { createPortal } from 'react-dom';
 import { t, useInterfaceLanguage } from '../../i18n.js';
 import { Icon } from '../../icons.js';
+import { viewportOffset } from '../../scroll-geometry.js';
 import { IconButton } from '../../design/primitives.js';
 import type { SummaryProps } from './summary-disclosure.js';
 import { SelectableReply } from './selectable-reply.js';
@@ -66,7 +67,7 @@ function useSections(view: RefObject<HTMLDivElement | null>, source: boolean) {
       if (target && target.index < entries.length && Math.abs(node.scrollTop - target.top) < 1)
         return;
       pinned.current = undefined;
-      const line = node.getBoundingClientRect().top + 52;
+      const line = node.getBoundingClientRect().top + 52 * (node.currentCSSZoom || 1);
       let low = 0,
         high = entries.length;
       while (low < high) {
@@ -117,6 +118,15 @@ function useSections(view: RefObject<HTMLDivElement | null>, source: boolean) {
   return { sections, active, select };
 }
 
+function findShortcut(event: KeyboardEvent) {
+  return (
+    (event.metaKey || event.ctrlKey) &&
+    !event.altKey &&
+    !event.shiftKey &&
+    event.key.toLowerCase() === 'f'
+  );
+}
+
 export function SummaryReader({
   text,
   thinking = false,
@@ -143,7 +153,10 @@ export function SummaryReader({
     };
   }, []);
   const { sections, active, select } = useSections(viewport, source);
-  useReadingPlace(viewport, places, keyId, source, sections.length > 1);
+  useReadingPlace(viewport, places, keyId, source, !source && sections.length > 1);
+  // A find result owns the destination after both the saved reading point
+  // and the outline's final width have been applied for this mode.
+  const matches = useSummarySearch(viewport, query, source);
   useLayoutEffect(() => {
     if (finding) search.current?.focus();
   }, [finding]);
@@ -157,7 +170,7 @@ export function SummaryReader({
       view = viewport.current;
     if (!el || !view) return;
     scroll.following.current = false;
-    view.scrollTop += el.getBoundingClientRect().top - view.getBoundingClientRect().top - 28;
+    view.scrollTop += viewportOffset(view, el.getBoundingClientRect().top) - 28;
     select(i, view.scrollTop);
     view.focus({ preventScroll: true });
   };
@@ -166,13 +179,14 @@ export function SummaryReader({
     <dialog
       className="summary-reader"
       ref={modal}
+      closedby="any"
       aria-label={t('摘要阅读器')}
       aria-modal="true"
       onClose={(event) => {
         if (event.target === event.currentTarget && !event.currentTarget.open) close();
       }}
       onCancel={(event) => {
-        if (finding) {
+        if (event.target === event.currentTarget && finding) {
           event.preventDefault();
           finishFind();
         }
@@ -180,30 +194,23 @@ export function SummaryReader({
       onKeyDown={(event) => {
         if (event.target instanceof Element && event.target.closest('dialog') !== modal.current)
           return;
-        if (event.nativeEvent.isComposing || event.defaultPrevented) return;
+        if (event.nativeEvent.isComposing || event.keyCode === 229 || event.defaultPrevented)
+          return;
         if (event.key === 'Escape') {
+          if (event.currentTarget.querySelector('select:open')) return;
           event.stopPropagation();
           event.preventDefault();
+          if (event.repeat || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)
+            return;
           if (finding) finishFind();
           else modal.current?.close();
         }
-        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
+        if (findShortcut(event.nativeEvent)) {
           event.stopPropagation();
           event.preventDefault();
           setFinding(true);
           search.current?.select();
         }
-      }}
-      onPointerDown={(event) => {
-        if (event.target !== event.currentTarget) return;
-        const box = event.currentTarget.getBoundingClientRect();
-        if (
-          event.clientX < box.left ||
-          event.clientX > box.right ||
-          event.clientY < box.top ||
-          event.clientY > box.bottom
-        )
-          modal.current?.close();
       }}
     >
       <SummaryReaderTools
@@ -218,7 +225,7 @@ export function SummaryReader({
           setFinding,
           search,
           modal,
-          viewport,
+          matches,
         }}
         changeSource={() => {
           scroll.following.current = false;
@@ -319,7 +326,7 @@ function SummaryReaderTools({
   setFinding,
   search,
   modal,
-  viewport,
+  matches,
   changeSource,
 }: {
   thinking: boolean;
@@ -333,9 +340,9 @@ function SummaryReaderTools({
   setFinding: (f: boolean) => void;
   search: RefObject<HTMLInputElement | null>;
   modal: RefObject<HTMLDialogElement | null>;
-  viewport: RefObject<HTMLDivElement | null>;
+  matches: ReturnType<typeof useSummarySearch>;
 }) {
-  const { index, count, advance } = useSummarySearch(viewport, query, source);
+  const { index, count, advance } = matches;
   return (
     <>
       <header className="summary-reader-head">
@@ -374,7 +381,14 @@ function SummaryReaderTools({
             maxLength={512}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+              if (
+                event.key === 'Enter' &&
+                !event.nativeEvent.isComposing &&
+                event.keyCode !== 229 &&
+                !event.metaKey &&
+                !event.ctrlKey &&
+                !event.altKey
+              ) {
                 event.preventDefault();
                 advance(event.shiftKey ? -1 : 1);
               }

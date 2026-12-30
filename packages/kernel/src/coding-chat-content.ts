@@ -150,8 +150,8 @@ export function snapshotContent(row: Row, args: unknown, refs?: Set<string>) {
 // result. Old range markers and explicit bounds must still match byte for byte.
 function renderSnapshot(data: Row, issued?: string) {
   const payload = data.payload;
-  const ref = Array.isArray(data.sourceRefs) && data.sourceRefs.length === 1
-    ? data.sourceRefs[0] : undefined;
+  const ref =
+    Array.isArray(data.sourceRefs) && data.sourceRefs.length === 1 ? data.sourceRefs[0] : undefined;
   if (
     record(payload) &&
     payload.kind === 'read' &&
@@ -197,8 +197,8 @@ export function snapshotSequence(
       const data = checkedSnapshot(row, args, refs);
       if (!data) return;
       const { manifestHash, revisionHash, ...rest } = data;
-      const encode = (value: Row) => scope.mode === 'coding' && !scope.scopeId && record(scope.rootAuthority)
-        ? renderSnapshot(value, issued) : JSON.stringify(value);
+      const chat = scope.mode === 'coding' && !scope.scopeId && record(scope.rootAuthority);
+      const encode = (value: Row) => (chat ? renderSnapshot(value, issued) : JSON.stringify(value));
       if (
         !fullRevision &&
         manifestHash &&
@@ -226,6 +226,13 @@ export function snapshotSequence(
           anchor.manifestHash === manifestHash &&
           anchor.revisionHash === revisionHash
         ) {
+          // A new head must first appear as two literal digests. Only a
+          // later read of that very revision can point back to its index.
+          // Keep the initial workspaceAccess link and old issued forms.
+          if (chat && anchor.index >= 0) {
+            const short = renderSnapshot({ ...rest, headFrom: anchor.index });
+            if (issued === undefined || issued === short) return short;
+          }
           const manifestHashAndRevisionHashFrom =
             anchor.index < 0 ? 'workspaceAccess' : 'projectToolObservations[' + anchor.index + ']';
           const shared = encode({ ...rest, manifestHashAndRevisionHashFrom });

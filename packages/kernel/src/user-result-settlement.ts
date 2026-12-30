@@ -289,6 +289,7 @@ export class UserResultSettlement {
       !report &&
       state.runId === run.id
         ? planToolRecovery(this.store, this.host, {
+            artifacts: this.artifacts,
             task,
             turn,
             run,

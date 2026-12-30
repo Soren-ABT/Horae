@@ -1,4 +1,4 @@
-import {selectForHandoff} from './resource-chat-snapshot.js';
+import { selectForHandoff } from './resource-chat-snapshot.js';
 import { startInitialReasoning } from './initial-reasoning.js';
 import { resourceCatalogRevision } from './resource-catalog-read.js';
 import { initializeDesktopMemory } from './global-memory.js';
@@ -46,12 +46,7 @@ export function prepareResourceTask(
 ): { view: TaskView; maxSteps: number } {
   const input = CreateAndStartResourceTaskInputSchema.parse(raw);
   const overrides: Partial<ResourcePreferences> = { extraReview: false };
-  for (const key of [
-    'strategy',
-    'executorPool',
-    'pinnedModelEntryId',
-    'autoReasoning',
-  ] as const)
+  for (const key of ['strategy', 'executorPool', 'pinnedModelEntryId', 'autoReasoning'] as const)
     if (input[key] !== undefined) Object.assign(overrides, { [key]: input[key] });
   const snapshot = resources.freezeTask(input.taskId, input.expectedResourcesRevision, overrides),
     preferences = snapshot.preferences;
@@ -65,8 +60,8 @@ export function prepareResourceTask(
   if (project && input.projectRevision !== undefined && project.revision !== input.projectRevision)
     throw new HoraeError('PROJECT_VERSION_CONFLICT', 'Selected project changed before submission');
   const snapshotId = project?.roots.find((root) => root.id === project.primaryRootId)?.snapshotId;
-  const workspaceEdits = !modelOnly && !!snapshotId &&
-    (input.enableProjectEdits || preferences.workspaceEdits);
+  const workspaceEdits =
+    !modelOnly && !!snapshotId && (input.enableProjectEdits || preferences.workspaceEdits);
   const primary = resources.route({
     taskId: input.taskId,
     scopeId: 'root',
@@ -204,8 +199,17 @@ export function createAndStartResourceTask(
       'Resource task creation did not produce a run authorization',
     );
   if (input.initialReasoning) {
-    if (purpose !== 'CONVERSATION') throw new HoraeError('ROLE_POOL_UNAVAILABLE', 'Conversation required');
-    startInitialReasoning(engine, resources, view, runId, input.initialReasoning, input.goal, prepared.maxSteps);
+    if (purpose !== 'CONVERSATION')
+      throw new HoraeError('ROLE_POOL_UNAVAILABLE', 'Conversation required');
+    startInitialReasoning(
+      engine,
+      resources,
+      view,
+      runId,
+      input.initialReasoning,
+      input.goal,
+      prepared.maxSteps,
+    );
     return { view: engine.view(input.taskId), runId };
   }
   return { view, runId };
@@ -392,7 +396,14 @@ export function handoffTaskModelResources(
     const policy = engine.userReasoningPolicyGet({ taskId: task.id }).policy;
     const previousSnapshotHash = snapshot.artifactHash;
     if (input.expectedResourcesRevision !== undefined)
-      snapshot = selectForHandoff(store, artifacts, resources, snapshot, input.modelEntryId, input.expectedResourcesRevision);
+      snapshot = selectForHandoff(
+        store,
+        artifacts,
+        resources,
+        snapshot,
+        input.modelEntryId,
+        input.expectedResourcesRevision,
+      );
     // Handoff binds the next model. Request release checks account capacity when a call starts.
     const routeOptions = { checkAccountCapacity: false };
     const route = resources.route(
@@ -401,7 +412,9 @@ export function handoffTaskModelResources(
         scopeId: 'root',
         epoch: current.root.modelBinding.revision + 1,
         role:
-          snapshot.preferences.strategy === 'ULTRA' ? 'COMMANDER' : snapshot.preferences.executorPool,
+          snapshot.preferences.strategy === 'ULTRA'
+            ? 'COMMANDER'
+            : snapshot.preferences.executorPool,
         pinnedModelEntryId: input.modelEntryId,
       },
       routeOptions,
@@ -449,7 +462,11 @@ export function handoffTaskModelResources(
         taskId: task.id,
         expectedRevision: view.task.revision,
         strategy: 'ULTRA',
-        resourcePolicy: { ...oldPlan.resourcePolicy, commanderRouteId: route.id, extraReview: false },
+        resourcePolicy: {
+          ...oldPlan.resourcePolicy,
+          commanderRouteId: route.id,
+          extraReview: false,
+        },
         roles,
         maxActive: oldPlan.maxActive,
         maxScopes: oldPlan.maxScopes,
@@ -488,36 +505,50 @@ export function handoffTaskModelResources(
 }
 
 function switchForkModel(
-  store: Store, resources: ModelResourceAuthority, engine: Engine,
+  store: Store,
+  resources: ModelResourceAuthority,
+  engine: Engine,
   current: NonNullable<ReturnType<Engine['userGet']>>,
-  input: z.infer<typeof TaskResourceHandoffInputSchema>, plan: ClusterPlan | null,
+  input: z.infer<typeof TaskResourceHandoffInputSchema>,
+  plan: ClusterPlan | null,
 ) {
   const task = current.view.task;
-  if (!current.forkModel || plan || current.collaboration || (input.mode && input.mode !== task.mode))
-    throw new HoraeError('RESOURCE_SNAPSHOT_REQUIRED', 'Only a single-model fork can switch directly');
+  if (
+    !current.forkModel ||
+    plan ||
+    current.collaboration ||
+    (input.mode && input.mode !== task.mode)
+  )
+    throw new HoraeError(
+      'RESOURCE_SNAPSHOT_REQUIRED',
+      'Only a single-model fork can switch directly',
+    );
   if (resourceCatalogRevision(store) !== input.expectedResourcesRevision)
     throw new HoraeError('RESOURCE_VERSION_CONFLICT', 'Model catalog changed');
   const candidate = resources.materialize(input.modelEntryId);
   if (!resources.available(candidate))
     throw new HoraeError('MODEL_ENTRY_UNAVAILABLE', 'Selected chat model is unavailable');
   const view = engine.userMigrate({
-    taskId: task.id, expectedRevision: task.revision, mode: task.mode,
-    ...modelInput(candidate.slot), reason: input.reason,
+    taskId: task.id,
+    expectedRevision: task.revision,
+    mode: task.mode,
+    ...modelInput(candidate.slot),
+    reason: input.reason,
   });
   return { view, snapshot: null };
 }
 
-function requireIdleReasoning(store:Store,current:NonNullable<ReturnType<Engine['userGet']>>) {
+function requireIdleReasoning(store: Store, current: NonNullable<ReturnType<Engine['userGet']>>) {
   const task = current.view.task;
-    if (
-      current.reasoningAdvisories.some((advisory) => advisory.status === 'PENDING') ||
-      store
-        .listRecords<{ taskId: string; state: string }>('reasoning-work-unit')
-        .some(
-          (unit) =>
-            unit.taskId === task.id &&
-            !['RETURNED', 'CANCELLED', 'FAILED', 'STALE'].includes(unit.state),
-        )
-    )
-      throw new HoraeError('REASONING_ACTIVE', 'Dispose active reasoning before root handoff');
+  if (
+    current.reasoningAdvisories.some((advisory) => advisory.status === 'PENDING') ||
+    store
+      .listRecords<{ taskId: string; state: string }>('reasoning-work-unit')
+      .some(
+        (unit) =>
+          unit.taskId === task.id &&
+          !['RETURNED', 'CANCELLED', 'FAILED', 'STALE'].includes(unit.state),
+      )
+  )
+    throw new HoraeError('REASONING_ACTIVE', 'Dispose active reasoning before root handoff');
 }

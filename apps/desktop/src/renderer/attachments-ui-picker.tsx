@@ -1,80 +1,28 @@
 import { t } from './i18n.js';
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type KeyboardEvent as ReactKeyboardEvent,
-} from 'react';
-import { createPortal } from 'react-dom';
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { DialogLayer } from './ui/dialog-layer.js';
 import { ATTACHMENT_LIMITS } from '../../../../packages/contracts/src/attachments.js';
 import type { KnowledgeLibraryPage } from '../../../../packages/contracts/src/knowledge-library.js';
 import type { AttachmentDraftEntry } from './attachment-draft.js';
 import { Icon } from './icons.js';
+import { useDialogFocus } from './ui/focus-surface.js';
+import { menuIndex, menuOwnsKey } from './ui/menu-navigation.js';
 
 type RegisteredDocuments = NonNullable<AttachmentDraftEntry['documents']>;
 const limit = ATTACHMENT_LIMITS.filesPerSelection;
 
 function navigateDocuments(event: ReactKeyboardEvent<HTMLDivElement>) {
-  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-  const direction = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
-  if (!direction || !(event.target instanceof HTMLInputElement)) return;
+  if (!menuOwnsKey(event) || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return;
+  if (!(event.target instanceof HTMLInputElement)) return;
   event.preventDefault();
   event.stopPropagation();
   const items = Array.from(
     event.currentTarget.querySelectorAll<HTMLInputElement>('input:not(:disabled)'),
   );
   const index = items.indexOf(event.target);
-  items[(index + direction + items.length) % items.length]?.focus();
+  items[menuIndex(event.key, index, items.length)]?.focus();
 }
 
-function usePickerFocus(onClose: () => void) {
-  const panel = useRef<HTMLDivElement>(null),
-    input = useRef<HTMLInputElement>(null),
-    prior = useRef(document.activeElement as HTMLElement | null);
-  const close = () => {
-    if (prior.current?.isConnected && !prior.current.matches(':disabled')) prior.current.focus();
-    onClose();
-  };
-  useLayoutEffect(() => {
-    input.current?.focus();
-    const listener = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229) return;
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        close();
-      }
-      if (event.key === 'Tab') {
-        const nodes = Array.from(
-          panel.current?.querySelectorAll<HTMLElement>(
-            'button:not(:disabled),input:not(:disabled),[tabindex="0"]',
-          ) ?? [],
-        );
-        const first = nodes[0],
-          last = nodes.at(-1);
-        if (
-          event.shiftKey &&
-          (document.activeElement === first || !panel.current?.contains(document.activeElement))
-        ) {
-          event.preventDefault();
-          last?.focus();
-        } else if (
-          !event.shiftKey &&
-          (document.activeElement === last || !panel.current?.contains(document.activeElement))
-        ) {
-          event.preventDefault();
-          first?.focus();
-        }
-      }
-    };
-    document.addEventListener('keydown', listener, true);
-    return () => {
-      document.removeEventListener('keydown', listener, true);
-    };
-  }, []);
-  return { panel, input, prior, close };
-}
 function useDocumentQuery() {
   const generation = useRef(0);
   const [query, setQuery] = useState(''),
@@ -130,20 +78,20 @@ export function RegisteredAttachmentPicker({
     `${item.collectionId}:${item.generationHash}:${item.documentId}`;
   const [selected, setSelected] = useState<Record<string, RegisteredDocuments[number]>>({});
 
-  const { panel, input, prior, close } = usePickerFocus(onClose);
+  const panel = useDialogFocus(true, onClose);
+  const input = useRef<HTMLInputElement>(null);
   const { query, setQuery, page, items, error, loading, load } = useDocumentQuery();
   const count = Object.keys(selected).length;
-  return createPortal(
-    <div
+  return (
+    <DialogLayer
       className="attachment-picker-overlay"
       data-attachment-picker-open
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) close();
-      }}
+      onDismiss={onClose}
     >
       <div
         className="attachment-picker"
         ref={panel}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={t('从资料空间选择附件')}
@@ -151,7 +99,7 @@ export function RegisteredAttachmentPicker({
       >
         <header>
           <h2>{t('从资料空间选择')}</h2>
-          <button type="button" aria-label={t('关闭资料选择')} onClick={close}>
+          <button type="button" aria-label={t('关闭资料选择')} onClick={onClose}>
             <Icon name="close" size={17} />
           </button>
         </header>
@@ -159,6 +107,7 @@ export function RegisteredAttachmentPicker({
           <Icon name="search" size={16} />
           <input
             ref={input}
+            data-initial-focus
             type="search"
             aria-label={t('搜索可附加资料')}
             placeholder={t('搜索名称与来源')}
@@ -238,19 +187,11 @@ export function RegisteredAttachmentPicker({
             )}
           </div>
 
-          <button
-            type="button"
-            disabled={!count}
-            onClick={() => {
-              if (prior.current?.isConnected) prior.current.focus();
-              onSelect(Object.values(selected));
-            }}
-          >
+          <button type="button" disabled={!count} onClick={() => onSelect(Object.values(selected))}>
             {t('附加所选资料')}
           </button>
         </footer>
       </div>
-    </div>,
-    document.body,
+    </DialogLayer>
   );
 }

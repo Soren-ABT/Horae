@@ -1,0 +1,23 @@
+{
+  "warmupCycles": 6,
+  "measurementCycles": 24,
+  "windowCycles": 6,
+  "thresholds": {
+    "mainHeap": {
+      "windowDelta": 8388608,
+      "slopePerCycle": 262144
+    },
+    "workerHeap": {
+      "windowDelta": 4194304,
+      "slopePerCycle": 131072
+    },
+    "rss": {
+      "windowDelta": 67108864,
+      "slopePerCycle": 2097152
+    },
+    "handles": {
+      "windowDelta": 8,
+      "slopePerCycle": 0.25
+    }
+  }
+}

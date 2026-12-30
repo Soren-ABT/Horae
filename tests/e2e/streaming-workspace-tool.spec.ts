@@ -1,3 +1,4 @@
+import { listenHttpFixture } from '../helpers/loopback-http.js';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -175,7 +176,7 @@ test('streamed Keil project and source copies reach the bound directory and surv
       res.end();
     }
   });
-  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  await listenHttpFixture(server);
   const url = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
   const launch = () => launchProjectDesktop(runtime, profile);
   let app: ElectronApplication | undefined;

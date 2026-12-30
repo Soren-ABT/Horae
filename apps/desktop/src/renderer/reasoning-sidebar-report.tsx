@@ -9,7 +9,7 @@ import type {
   DialogueReport,
   DialogueRound,
 } from '../../../../packages/contracts/src/reasoning-dialogue.js';
-import { ChatContent } from './features/chat/chat-ui.js';
+import { ChatContent } from './features/chat/chat-content.js';
 import { Icon } from './icons.js';
 import { ReasoningAnswerDisclosure } from './reasoning-answer-disclosure.js';
 

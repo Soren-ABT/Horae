@@ -104,13 +104,7 @@ export function MessageActions(props: MessageActionsProps) {
           aria-label={t('更多消息操作')}
           title={t('更多消息操作')}
           onClick={() => setOpen(!open)}
-          onKeyDown={(event) => {
-            if (!open && event.key === 'ArrowDown') {
-              event.preventDefault();
-              event.stopPropagation();
-              setOpen(true);
-            }
-          }}
+          onKeyDown={(event) => menu.onTriggerKeyDown(event, () => setOpen(true))}
         >
           <Icon name="more" size={15} />
         </button>
@@ -122,10 +116,7 @@ export function MessageActions(props: MessageActionsProps) {
             aria-describedby={
               timing || props.item.modelSource?.model ? menuId + '-time' : undefined
             }
-            onKeyDown={(event) => {
-              if (event.key === 'Tab') menu.dismiss();
-              else menu.onMenuKeyDown(event);
-            }}
+            onKeyDown={menu.onMenuKeyDown}
           >
             {(timing || props.item.modelSource?.model) && (
               <span id={menuId + '-time'} className="chat-message-time">

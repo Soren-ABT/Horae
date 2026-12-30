@@ -45,17 +45,23 @@ export class SelectableReply extends Component<
     if (
       !selection ||
       selection.isCollapsed ||
+      selection.rangeCount !== 1 ||
       !selection.anchorNode ||
       !selection.focusNode ||
       !root?.contains(selection.anchorNode) ||
       !root.contains(selection.focusNode)
     )
       return null;
-    return {
-      anchor: offsetIn(root, selection.anchorNode, selection.anchorOffset),
-      focus: offsetIn(root, selection.focusNode, selection.focusOffset),
-      selected: selection.toString(),
-    };
+    // Selection.toString() adds paragraph and table separators for copying.
+    // Keep offsets and validation in the same DOM text coordinates.
+    const range = selection.getRangeAt(0);
+    const selected = range.toString();
+    if (!selected) return null;
+    const start = offsetIn(root, range.startContainer, range.startOffset);
+    const end = start + selected.length;
+    const forward =
+      selection.anchorNode === range.startContainer && selection.anchorOffset === range.startOffset;
+    return { anchor: forward ? start : end, focus: forward ? end : start, selected };
   }
 
   componentDidUpdate(
@@ -73,7 +79,12 @@ export class SelectableReply extends Component<
     if (!before) return;
     const root = document.getElementById(this.props.id);
     const selection = document.getSelection();
-    if (!root || !selection || selection.toString() === before.selected) return;
+    if (!root || !selection) return;
+    if (!selection.isCollapsed && selection.rangeCount) {
+      const range = selection.getRangeAt(0);
+      if (!root.contains(range.commonAncestorContainer) || range.toString() === before.selected)
+        return;
+    }
     const { anchor, focus } = before;
     if (
       root.textContent.slice(Math.min(anchor, focus), Math.max(anchor, focus)) !== before.selected

@@ -56,7 +56,7 @@ it.each([
           oldText: before === missing ? 'absent' : anchor,
           newText: retry && after === 'OK' ? '2;' : anchor,
         };
-        const hunks = [{oldText:'export const',newText:'export const'}, replacement];
+        const hunks = [{ oldText: 'export const', newText: 'export const' }, replacement];
         if (retry) hunks.reverse();
         const second = {
           expectedRevisionHash: '@1',
@@ -64,7 +64,7 @@ it.each([
             {
               path: twin,
               expectedHash: retry ? hash(source) : '@1',
-              ...(patch ? { op:'patch',hunks } : {op:'replace',...replacement}),
+              ...(patch ? { op: 'patch', hunks } : { op: 'replace', ...replacement }),
             },
           ],
         };
@@ -74,7 +74,10 @@ it.each([
             expectedRevisionHash: '@1',
             edits: pair.map((entry) => entry.edits[0]),
           });
-        return replyBatch(i, pair.map((args) => ['workspace_edit', args] as const));
+        return replyBatch(
+          i,
+          pair.map((args) => ['workspace_edit', args] as const),
+        );
       },
       'Check the values in both modules and save the requested change.',
       10,
@@ -86,8 +89,7 @@ it.each([
 
     expect(saved).toBe(original);
     const outputs = (step: number) =>
-      wires[step]!.messages
-        .slice(wires[step - 1]!.messages.length)
+      wires[step]!.messages.slice(wires[step - 1]!.messages.length)
         .filter((m) => m.role === 'tool')
         .map((m) => JSON.parse(m.content));
     const prior = outputs(5);
@@ -97,7 +99,12 @@ it.each([
     if (after === 'EDIT_LOOP_STALLED') {
       expect(wires).toHaveLength(6);
       expect(result.run.reason).toBe(after);
-      expect(last).toMatchObject({ state: 'FAILED', reason: after, attempt: 0, resultStatus: null });
+      expect(last).toMatchObject({
+        state: 'FAILED',
+        reason: after,
+        attempt: 0,
+        resultStatus: null,
+      });
       return;
     }
     expect(result.run.reason).not.toBe('EDIT_LOOP_STALLED');
@@ -105,7 +112,7 @@ it.each([
     const next = outputs(6);
     expect(next[0]).toMatchObject(
       after === 'OK'
-        ? { status: 'OK', updated: [twin],nextRevisionHash:'@5' }
+        ? { status: 'OK', updated: [twin], nextRevisionHash: '@5' }
         : { status: 'CONFLICT', code: after },
     );
     if (change !== 'single call second') expect(next[0].atomicEdit).toMatch(marker);

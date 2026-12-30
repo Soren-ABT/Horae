@@ -148,11 +148,9 @@ function inspect(
   const checker = program.getTypeChecker();
   const write = constWrite(compiler, checker, source);
   if (write) return { issue: at('const-write', write.getStart(source)) };
-  if (includeState) {
-    const risk = reviewState(compiler, source, checker);
-    observe?.(compiler, source, checker);
-    if (risk) return { risk };
-  }
+  const risk = includeState && reviewState(compiler, source, checker);
+  observe?.(compiler, source, checker);
+  if (risk) return { risk };
 }
 
 /** Optional, bounded review of an already visible file. No diagnostic is a
@@ -183,6 +181,11 @@ function analyze(path: string, text: string, includeState: boolean, observe?: Ob
 
 export function codingDiagnostic(path: string, text: string) {
   return analyze(path, text, false)?.issue;
+}
+
+// Check the same source and syntax gates, without a second state analysis.
+export function observeModule(path: string, text: string, observe: ObserveSource) {
+  analyze(path, text, false, observe);
 }
 
 export function codingReview(path: string, text: string, observe?: ObserveSource) {

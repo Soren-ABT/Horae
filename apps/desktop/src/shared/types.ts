@@ -297,7 +297,10 @@ import type {
   NetFetchRecord,
   UserNetworkView,
 } from '../../../../packages/contracts/src/net.js';
-import type { ConfigureWebSearch, WebSearchSettings } from '../../../../packages/contracts/src/web-search.js';
+import type {
+  ConfigureWebSearch,
+  WebSearchSettings,
+} from '../../../../packages/contracts/src/web-search.js';
 import type { ProjectSnapshotSummary } from '../../../../packages/contracts/src/project.js';
 import type {
   AssistantPreviewPage,
@@ -329,12 +332,37 @@ export type DesktopForkResult =
       code: 'VERSION_CONFLICT' | 'FORK_BOUNDARY_INVALID' | 'FORK_HISTORY_LIMIT';
     };
 
-export interface DesktopApi extends DesktopReadApi, Pick<import('../../../../packages/control/src/integration-controller.js').IntegrationController,'agentMd'|'paperCards'|'paperCardHeaders'|'savePaper'|'mcpServers'|'saveMcpServer'|'disableMcpServer'|'refreshMcpServer'|'authorizeMcpServer'|'mcpAuthorization'|'mcpTaskGrants'|'changeMcpGrant'> {
+export interface DesktopApi
+  extends
+    DesktopReadApi,
+    Pick<
+      import('../../../../packages/control/src/integration-controller.js').IntegrationController,
+      | 'skillProfile'
+      | 'skillCatalog'
+      | 'activateSkill'
+      | 'deactivateSkill'
+      | 'agentMd'
+      | 'paperCards'
+      | 'paperCardHeaders'
+      | 'savePaper'
+      | 'mcpServers'
+      | 'saveMcpServer'
+      | 'disableMcpServer'
+      | 'refreshMcpServer'
+      | 'authorizeMcpServer'
+      | 'mcpAuthorization'
+      | 'mcpTaskGrants'
+      | 'changeMcpGrant'
+    > {
   globalMemory: import('../../../../packages/control/src/integration-controller.js').IntegrationController['globalMemory'];
   contextSummary: import('../../../../packages/control/src/integration-controller.js').IntegrationController['contextSummary'];
-  documentWorkbench(input:import('./document-workbench.js').DocumentCommand):Promise<import('./document-workbench.js').DocumentReply>;
-  checkPaper:import('../../../../packages/control/src/integration-controller.js').IntegrationController['checkPaper'];
-  attachPaperPdf(input:import('../../../../packages/contracts/src/paper-search.js').SavePaper):Promise<import('../../../../packages/contracts/src/paper-search.js').PaperReceipt|null>;
+  documentWorkbench(
+    input: import('./document-workbench.js').DocumentCommand,
+  ): Promise<import('./document-workbench.js').DocumentReply>;
+  checkPaper: import('../../../../packages/control/src/integration-controller.js').IntegrationController['checkPaper'];
+  attachPaperPdf(
+    input: import('../../../../packages/contracts/src/paper-search.js').SavePaper,
+  ): Promise<import('../../../../packages/contracts/src/paper-search.js').PaperReceipt | null>;
   controlTaskArchitecture(
     input: z.input<typeof RuntimeArchitectureControlSchema>,
   ): Promise<TaskView>;
@@ -475,7 +503,9 @@ export interface DesktopApi extends DesktopReadApi, Pick<import('../../../../pac
     input: z.input<typeof QueryProjectFileNamesInputSchema>,
   ): Promise<ProjectFileNamesPage>;
   getUserApprovals(input: z.input<typeof GetUserApprovalsInputSchema>): Promise<UserApprovalView>;
-  getApprovalEditPreview(input: z.input<typeof GetApprovalEditPreviewInputSchema>): Promise<ApprovalEditPreview>;
+  getApprovalEditPreview(
+    input: z.input<typeof GetApprovalEditPreviewInputSchema>,
+  ): Promise<ApprovalEditPreview>;
   queryUserMessages(
     input: z.input<typeof QueryUserMessagesInputSchema>,
   ): Promise<UserMessageSearchPage>;
@@ -667,7 +697,9 @@ export interface DesktopApi extends DesktopReadApi, Pick<import('../../../../pac
   stopUserTask(input: z.input<typeof StopUserTaskInputSchema>): Promise<TaskView>;
   getUserInbox(input: z.input<typeof GetUserInboxInputSchema>): Promise<UserInboxPage>;
   sessionGoal(input: DesktopGoalCommand): Promise<SessionGoal | null>;
-  editUserInboxQueue(input: z.input<typeof EditUserInboxQueueInputSchema>): Promise<UserInboxQueueView>;
+  editUserInboxQueue(
+    input: z.input<typeof EditUserInboxQueueInputSchema>,
+  ): Promise<UserInboxQueueView>;
   getUserSubmission(
     input: z.input<typeof GetUserSubmissionInputSchema>,
   ): Promise<UserSubmissionResult | null>;

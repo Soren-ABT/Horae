@@ -1,5 +1,6 @@
 import { t } from './i18n.js';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { DialogLayer } from './ui/dialog-layer.js';
 import type { z } from 'zod';
 import type {
   NavigationProject,
@@ -16,19 +17,7 @@ import {
   useConversationPreview,
 } from './conversation-hover.js';
 import { SidebarMenu } from './ui/sidebar-menu.js';
-
-function useCloseProjectEditor(close: () => void) {
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
-      e.preventDefault();
-      e.stopPropagation();
-      close();
-    };
-    document.addEventListener('keydown', key);
-    return () => document.removeEventListener('keydown', key);
-  }, [close]);
-}
+import { useDialogFocus } from './ui/focus-surface.js';
 
 export function ProjectEditor({
   project,
@@ -52,47 +41,27 @@ export function ProjectEditor({
   const [primary, setPrimary] = useState(project?.primaryRootId ?? null);
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState('');
-  useCloseProjectEditor(onClose);
+  const panel = useDialogFocus<HTMLElement>(true, onClose);
   return (
-    <div
-      className="dialog-backdrop"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
+    <DialogLayer className="dialog-backdrop" onDismiss={onClose}>
       <section
+        ref={panel}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={project ? t('编辑项目') : t('创建项目')}
         className="project-dialog"
-        onKeyDown={(event) => {
-          if (event.key !== 'Tab') return;
-          const elements = Array.from(
-            event.currentTarget.querySelectorAll<HTMLElement>(
-              'button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex="0"]',
-            ),
-          );
-          const first = elements[0],
-            last = elements.at(-1);
-          if (event.shiftKey && document.activeElement === first) {
-            event.preventDefault();
-            last?.focus();
-          } else if (!event.shiftKey && document.activeElement === last) {
-            event.preventDefault();
-            first?.focus();
-          }
-        }}
       >
         <header>
           <h2>{project ? t('编辑项目') : t('创建项目')}</h2>
           <button className="icon-button" aria-label={t('关闭项目编辑')} onClick={onClose}>
-            ×
+            <Icon name="close" size={16} />
           </button>
         </header>
         <label>
           {t('名称')}
           <input
-            autoFocus
+            data-initial-focus
             value={name}
             maxLength={256}
             placeholder={t('给项目起个名字')}
@@ -130,7 +99,7 @@ export function ProjectEditor({
                     setPrimary(roots.find((x) => x.id !== root.id)?.id ?? null);
                 }}
               >
-                ×
+                <Icon name="close" size={15} />
               </button>
             </div>
           ))}
@@ -177,7 +146,7 @@ export function ProjectEditor({
           </button>
         </footer>
       </section>
-    </div>
+    </DialogLayer>
   );
 }
 export const conversationDragType = 'application/x-horae-sidebar-chat';
@@ -238,7 +207,16 @@ export function ConversationActions({
             autoFocus
             onChange={(e) => setName(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Escape') setRenaming(false);
+              if (e.key !== 'Escape' || e.nativeEvent.isComposing || e.keyCode === 229) return;
+              e.preventDefault();
+              e.stopPropagation();
+              if (!e.repeat) {
+                e.currentTarget
+                  .closest('.conversation-row')
+                  ?.querySelector<HTMLButtonElement>('.sidebar-menu-trigger')
+                  ?.focus({ preventScroll: true });
+                setRenaming(false);
+              }
             }}
           />
           <button className="icon-button" type="submit" aria-label={t('保存聊天名称')}>

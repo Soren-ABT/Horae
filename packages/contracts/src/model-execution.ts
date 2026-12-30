@@ -49,6 +49,7 @@ export function modelFailureMessage(failure: ModelFailure): string {
 // Kept independent of index.ts/provider implementation to avoid runtime import cycles.
 const Provider = z.enum(['openai', 'anthropic', 'google']);
 export const EmbeddingRequestSchema = z.strictObject({
+  inputType: z.enum(['document', 'query']).optional(),
   input: z
     .array(
       z

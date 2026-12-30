@@ -9,7 +9,7 @@ import type { ProjectFileQueryScope } from '../../../../packages/contracts/src/p
 import { SearchPalette } from './search-palette.js';
 import type { SearchCommand } from './command-registry.js';
 import { ArtifactDialog } from './workspace.js';
-import { KnowledgeDocumentPreview } from './features/library/knowledge-library.js';
+import { KnowledgeDocumentPreview } from './features/library/knowledge-document-preview.js';
 import type { KnowledgeLibraryPage } from '../../../../packages/contracts/src/knowledge-library.js';
 import { sameMessageSearchSource, type MessageSearchNavigation } from './message-navigation.js';
 
@@ -53,7 +53,7 @@ export function WorkspaceSearch({
   onError,
   onMessageNavigation,
 }: {
-  open: boolean;
+  open: boolean | 'commands';
   onClose: () => void;
   commands: SearchCommand[];
   contextKey: string;
@@ -69,6 +69,7 @@ export function WorkspaceSearch({
 }) {
   const [source, setSource] = useState<FileSource>(unavailable(t('当前没有可搜索的项目快照。')));
   const [retry, setRetry] = useState(0);
+  const [metadataRequested, setMetadataRequested] = useState(false);
   const [document, setDocument] = useState<SearchDocument | null>(null);
   const [knowledgeDocument, setKnowledgeDocument] = useState<{
     source: KnowledgeLibraryPage['items'][number];
@@ -102,9 +103,10 @@ export function WorkspaceSearch({
     // A reopened palette starts a new user search, fencing an older activation.
     // Closing to activate a result does not invalidate that result's own request.
     if (open) generation.current++;
+    else setMetadataRequested(false);
   }, [open]);
   useEffect(() => {
-    if (!open) return;
+    if (!open || (open === 'commands' && !metadataRequested)) return;
     let active = true;
     const settle = (value: FileSource) => {
       if (active) {
@@ -166,7 +168,7 @@ export function WorkspaceSearch({
     return () => {
       active = false;
     };
-  }, [open, sourceKey, retry]);
+  }, [open, sourceKey, retry, metadataRequested]);
   const effective =
     resolvedKey === sourceKey
       ? source
@@ -205,7 +207,12 @@ export function WorkspaceSearch({
   return (
     <>
       <SearchPalette
-        open={open}
+        open={!!open}
+        initialCategory={open === 'commands' ? 'commands' : 'all'}
+        onCategory={(category) => {
+          if (open === 'commands' && (category === 'all' || category === 'files'))
+            setMetadataRequested(true);
+        }}
         onClose={onClose}
         commands={commands.map((command) => ({
           ...command,

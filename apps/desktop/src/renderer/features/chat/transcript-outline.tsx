@@ -1,9 +1,21 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+  type CSSProperties,
+  type KeyboardEvent as ReactKey,
+} from 'react';
 import { t, locale } from '../../i18n.js';
 import { Icon, type IconName } from '../../icons.js';
+import { viewportOffset } from '../../scroll-geometry.js';
+import { modalSelector, visibleElement, visibleSurface } from '../../ui/focus-surface.js';
 import {
   currentLandmark,
   markerWindow,
+  outlineInset,
   outlineOf,
   type Landmark,
 } from './transcript-outline-model.js';
@@ -20,7 +32,19 @@ const glyphs = {
   heading: 'book-open',
 } satisfies Record<Landmark['kind'], IconName>;
 type View = RefObject<HTMLDivElement | null>;
-const empty: Landmark[] = [];
+type Row = Landmark & { key: number };
+const empty: Row[] = [];
+
+// Identify a destination by its transcript node. An earlier message may arrive
+// while arrowing through the sheet, shifting every subsequent numeric index.
+function rowIdentity() {
+  const keys = new WeakMap<HTMLElement, number>();
+  let next = 0;
+  return (item: Landmark): Row => {
+    if (!keys.has(item.node)) keys.set(item.node, ++next);
+    return { ...item, key: keys.get(item.node)! };
+  };
+}
 
 function useOutline(view: View) {
   const language = locale();
@@ -32,6 +56,11 @@ function useOutline(view: View) {
     const column = host?.firstElementChild;
     if (!host || !column) return;
     let list = empty;
+    let visible = false;
+    const identify = rowIdentity();
+    const scrollable = () => host.clientHeight > 90 && host.scrollHeight - host.clientHeight > 96;
+    const measure = () =>
+      setCapacity(Math.min(21, Math.max(3, Math.floor(host.clientHeight / 21))));
     let timer = 0,
       frame = 0;
     const follow = () => {
@@ -43,8 +72,8 @@ function useOutline(view: View) {
     };
     const collect = () => {
       timer = 0;
-      const scrollable = host.clientHeight > 90 && host.scrollHeight - host.clientHeight > 96;
-      const next = scrollable ? outlineOf(column) : empty;
+      visible = scrollable();
+      const next = visible ? outlineOf(column).map(identify) : empty;
       if (
         next.length !== list.length ||
         next.some(
@@ -57,7 +86,7 @@ function useOutline(view: View) {
       }
       if (list.length) {
         setCurrent(currentLandmark(host, list));
-        setCapacity(Math.min(21, Math.max(3, Math.floor(host.clientHeight / 21))));
+        measure();
       }
     };
     // Structural changes can arrive in bursts. Plain token updates in a
@@ -65,19 +94,33 @@ function useOutline(view: View) {
     const schedule = () => {
       if (!timer) timer = window.setTimeout(collect, 110);
     };
-    const resize = new ResizeObserver(schedule);
+    const resize = new ResizeObserver(() => {
+      if (scrollable() !== visible) schedule();
+      else if (visible) {
+        measure();
+        follow();
+      }
+    });
     resize.observe(host);
     resize.observe(column);
     const change = new MutationObserver((records) => {
-      for (const { target } of records) {
+      for (const { target, type } of records) {
         const el = target instanceof Element ? target : target.parentElement;
         if (
+          type === 'attributes' &&
+          !el?.matches(
+            '.read-sequence-toggle,.read-sequence-body,.flow-burst,.flow-narration,.chat-message',
+          )
+        )
+          continue;
+        if (
           !el ||
+          type === 'attributes' ||
           el === column ||
           el.parentElement === column ||
-          el.matches('.chat-message > .chat-content') ||
+          el.matches('.chat-message > .chat-content,.read-sequence-body') ||
           el.closest(
-            'h1,h2,h3,h4,h5,h6,.flow-summary,.code-block-language,th,.from-assistant > .chat-content > p:first-child',
+            'h1,h2,h3,h4,h5,h6,.flow-summary,.flow-narration,.change-inline-head,.read-sequence-toggle,.code-block-language,th,.chat-message > .chat-content > p:first-child',
           )
         ) {
           schedule();
@@ -85,7 +128,12 @@ function useOutline(view: View) {
         }
       }
     });
-    change.observe(column, { subtree: true, childList: true, characterData: true });
+    change.observe(column, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributeFilter: ['hidden', 'data-tone', 'aria-expanded'],
+    });
     host.addEventListener('scroll', follow, { passive: true });
     collect();
     return () => {
@@ -101,8 +149,8 @@ function useOutline(view: View) {
 
 function reveal(host: HTMLDivElement, node: HTMLElement) {
   if (!host.contains(node) || !node.getClientRects().length) return;
-  const top = node.getBoundingClientRect().top - host.getBoundingClientRect().top;
-  host.scrollTop += top - Math.min(34, host.clientHeight * 0.1);
+  const top = viewportOffset(host, node.getBoundingClientRect().top);
+  host.scrollTop += top - outlineInset(host.clientHeight);
   host.focus({ preventScroll: true });
   if (
     !window.matchMedia('(prefers-reduced-motion: reduce)').matches &&
@@ -127,22 +175,69 @@ export function TranscriptOutline({ view }: { view: View }) {
   return <OutlinePanel items={items} current={current} capacity={capacity} view={view} />;
 }
 
+function useOutlineReturnFocus(anchor: RefObject<HTMLButtonElement | null>, view: View) {
+  useLayoutEffect(() => {
+    const nav = anchor.current?.parentElement;
+    const host = view.current;
+    if (!nav || !host) return;
+    const doc = nav.ownerDocument;
+    return () => {
+      if (!nav.contains(doc.activeElement)) return;
+      // A correction can shrink the transcript until it no longer needs an
+      // outline. Wait for React to detach refs and install any new focus owner.
+      queueMicrotask(() => {
+        if (
+          !nav.isConnected &&
+          view.current === host &&
+          doc.activeElement === doc.body &&
+          visibleElement(host) &&
+          !visibleSurface(modalSelector)
+        )
+          host.focus({ preventScroll: true });
+      });
+    };
+  }, [anchor, view]);
+}
+
+function navigateOutline(event: ReactKey, panel: HTMLElement, current: number) {
+  const buttons = Array.from(panel.querySelectorAll('button'));
+  const n = buttons.indexOf(document.activeElement as HTMLButtonElement);
+  const page = Math.max(
+    1,
+    Math.floor(panel.clientHeight / Math.max(1, buttons[0]?.offsetHeight ?? 1)) - 1,
+  );
+  const next: Record<string, number> = {
+    Home: 0,
+    End: buttons.length - 1,
+    ArrowDown: n === -1 ? current : (n + 1) % buttons.length,
+    ArrowUp: n === -1 ? current : (n - 1 + buttons.length) % buttons.length,
+    PageDown: Math.min(buttons.length - 1, (n === -1 ? current : n) + page),
+    PageUp: Math.max(0, (n === -1 ? current : n) - page),
+  };
+  if (!Object.hasOwn(next, event.key)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  buttons[next[event.key]!]?.focus();
+}
+
 function OutlinePanel({
   items,
   current,
   capacity,
   view,
 }: {
-  items: Landmark[];
+  items: Row[];
   current: number;
   capacity: number;
   view: View;
 }) {
   const id = useId();
   const anchor = useRef<HTMLButtonElement>(null);
+  useOutlineReturnFocus(anchor, view);
   const panel = useRef<HTMLDivElement>(null);
   const hover = useRef(0);
   const [mode, setMode] = useState<'hidden' | 'hover' | 'open'>('hidden');
+  const lastMode = useRef(mode);
   const open = mode !== 'hidden';
   const start = markerWindow(items.length, current, capacity);
   const close = () => {
@@ -176,12 +271,17 @@ function OutlinePanel({
     };
   }, [mode]);
   useLayoutEffect(() => {
+    const opening = lastMode.current !== mode;
+    lastMode.current = mode;
     if (!open || !panel.current) return;
+    // Keep the focused destination on insertion. If it disappeared entirely,
+    // recover at the current reading position instead of stranding focus on body.
+    if (!opening && (mode !== 'open' || document.activeElement !== document.body)) return;
     const row = panel.current.querySelector<HTMLButtonElement>('[aria-current]');
     if (!row) return;
     panel.current.scrollTop = row.offsetTop - (panel.current.clientHeight - row.offsetHeight) / 2;
     if (mode === 'open') row.focus({ preventScroll: true });
-  }, [mode]);
+  }, [mode, items, open]);
   return (
     <nav
       className="transcript-outline"
@@ -199,28 +299,12 @@ function OutlinePanel({
         if (!event.currentTarget.contains(event.relatedTarget)) close();
       }}
       onKeyDown={(event) => {
-        if (
-          !open ||
-          event.nativeEvent.isComposing ||
-          event.altKey ||
-          event.metaKey ||
-          event.ctrlKey
-        )
-          return;
-        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-        const buttons = Array.from(panel.current!.querySelectorAll('button'));
-        const n = buttons.indexOf(document.activeElement as HTMLButtonElement);
-        const index =
-          event.key === 'Home'
-            ? 0
-            : event.key === 'End'
-              ? buttons.length - 1
-              : n === -1
-                ? current
-                : n + (event.key === 'ArrowDown' ? 1 : -1);
-        event.preventDefault();
-        event.stopPropagation();
-        buttons[(index + buttons.length) % buttons.length]?.focus();
+        if (event.nativeEvent.isComposing || event.altKey || event.metaKey || event.ctrlKey) return;
+        if (mode !== 'open' && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
+          event.preventDefault();
+          clearTimeout(hover.current);
+          setMode('open');
+        } else if (open && panel.current) navigateOutline(event, panel.current, current);
       }}
     >
       <button
@@ -235,9 +319,15 @@ function OutlinePanel({
           setMode(mode === 'open' ? 'hidden' : 'open');
         }}
       >
-        {items.slice(start, start + capacity).map((item, i) => (
-          <span key={i} data-kind={item.kind} data-active={start + i === current || undefined} />
-        ))}
+        <span
+          className="outline-track"
+          aria-hidden="true"
+          style={{ '--outline-position': current - start } as CSSProperties}
+        >
+          {items.slice(start, start + capacity).map((item, i) => (
+            <i key={i} data-kind={item.kind} />
+          ))}
+        </span>
       </button>
       {open && (
         <div className="outline-sheet" id={id}>
@@ -248,13 +338,14 @@ function OutlinePanel({
             </span>
           </div>
           <div ref={panel} className="outline-items">
-            {items.map(({ node, kind, label }, index) => (
+            {items.map(({ node, kind, label, key }, index) => (
               <button
-                key={index}
+                key={key}
                 type="button"
                 data-kind={kind}
+                data-level={kind === 'heading' ? node.tagName : undefined}
                 aria-current={index === current ? 'location' : undefined}
-                tabIndex={index === current ? 0 : -1}
+                tabIndex={-1}
                 title={label}
                 onClick={() => {
                   close();

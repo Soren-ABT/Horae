@@ -19,34 +19,47 @@ const fields = [
   ['availableProcedureProposalSchema', ProcedureDefinitionSchema, 1, 2],
 ] as const;
 
-it('only removes types implied by string literals in standard Chat declarations',()=>{
-  for(const [field,type] of [...fields,['availableExperienceActionSchema',ExperienceActionSchema] as const]){
-    const source=original(type);
-    const data={ [field]:source, messages:[{text:JSON.stringify(source)}], custom:source };
-    const before=JSON.stringify(data);
-    const compact=codingSchemas(data,true);
+it('only removes types implied by string literals in standard Chat declarations', () => {
+  for (const [field, type] of [
+    ...fields,
+    ['availableExperienceActionSchema', ExperienceActionSchema] as const,
+  ]) {
+    const source = original(type);
+    const data = { [field]: source, messages: [{ text: JSON.stringify(source) }], custom: source };
+    const before = JSON.stringify(data);
+    const compact = codingSchemas(data, true);
     expect(JSON.stringify(data)).toBe(before);
     expect(compact.messages).toBe(data.messages);
     expect(compact.custom).toBe(source);
-    const { $defs,...body }=JSON.parse(JSON.stringify(compact[field]));
-    const restored=JSON.parse(JSON.stringify(body),(_k,v)=>v?.$ref?$defs[v.$ref.split('/').at(-1)]:v);
-    let count=0;
-    function recover(v:any,original:any){
-      if(!v||typeof v!=='object')return;
-      if(original.type==='string'&&!('type'in v)){
-        const options='const'in v?[v.const]:v.enum;
-        expect(Array.isArray(options)&&options.length>0&&options.every((x:unknown)=>typeof x==='string')).toBe(true);
-        v.type='string';
+    const { $defs, ...body } = JSON.parse(JSON.stringify(compact[field]));
+    const restored = JSON.parse(JSON.stringify(body), (_k, v) =>
+      v?.$ref ? $defs[v.$ref.split('/').at(-1)] : v,
+    );
+    let count = 0;
+    function recover(v: any, original: any) {
+      if (!v || typeof v !== 'object') return;
+      if (original.type === 'string' && !('type' in v)) {
+        const options = 'const' in v ? [v.const] : v.enum;
+        expect(
+          Array.isArray(options) &&
+            options.length > 0 &&
+            options.every((x: unknown) => typeof x === 'string'),
+        ).toBe(true);
+        v.type = 'string';
         count++;
       }
-      for(const k of Object.keys(v))recover(v[k],original[k]);
+      for (const k of Object.keys(v)) recover(v[k], original[k]);
     }
-    recover(restored,source);
+    recover(restored, source);
     expect(count).toBeGreaterThan(0);
     expect(restored).toStrictEqual(source);
-    for(const item of [{...source,title:'custom'},{...source,examples:[{type:'string',enum:['a']}]},
-        {...source,oneOf:[{type:'string',enum:[0,'A']}]},{...source,$id:'ext'}]){
-      expect(codingSchemas({[field]:item},true)[field]).toBe(item);
+    for (const item of [
+      { ...source, title: 'custom' },
+      { ...source, examples: [{ type: 'string', enum: ['a'] }] },
+      { ...source, oneOf: [{ type: 'string', enum: [0, 'A'] }] },
+      { ...source, $id: 'ext' },
+    ]) {
+      expect(codingSchemas({ [field]: item }, true)[field]).toBe(item);
     }
   }
 });

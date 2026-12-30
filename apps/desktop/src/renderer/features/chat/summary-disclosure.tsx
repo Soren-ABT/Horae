@@ -3,6 +3,7 @@ import { useId, useRef, useState } from 'react';
 import { t } from '../../i18n.js';
 import { Icon } from '../../icons.js';
 import { IconButton } from '../../design/primitives.js';
+import { menuOwnsKey } from '../../ui/menu-navigation.js';
 import { SelectableReply } from './selectable-reply.js';
 import { SummaryCopy, SummaryLimit } from './summary-reader.js';
 import {
@@ -72,16 +73,10 @@ export function SummaryDisclosure({
       data-thinking={thinking || undefined}
       data-open={open || undefined}
       onKeyDown={(event) => {
-        if (
-          !open ||
-          reading ||
-          event.key !== 'Escape' ||
-          event.defaultPrevented ||
-          event.nativeEvent.isComposing
-        )
-          return;
+        if (!open || reading || event.key !== 'Escape' || !menuOwnsKey(event)) return;
         event.preventDefault();
         event.stopPropagation();
+        if (event.repeat) return;
         pick('closed');
         restore();
       }}

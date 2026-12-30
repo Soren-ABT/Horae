@@ -5,6 +5,26 @@ import type { ConnectionSummary, Mode } from '../shared/types.js';
 import { ModelConfigurationForm } from './model-task.js';
 import { modes } from './presentation.js';
 
+function PreviousHandoff({
+  handoff,
+  onArtifact,
+}: {
+  handoff: NonNullable<UserTaskView['handoff']>;
+  onArtifact: (hash: string) => void;
+}) {
+  return (
+    <div className="handoff-receipt">
+      <span>
+        {t('最近交接：')}
+        {handoff.from.modelBinding.model} → {handoff.to.modelBinding.model}
+      </span>
+      <button type="button" onClick={() => onArtifact(handoff.artifactHash)}>
+        {t('预览交接原件 ↗')}
+      </button>
+    </div>
+  );
+}
+
 export function TaskHandoff({
   task,
   connections,
@@ -24,21 +44,19 @@ export function TaskHandoff({
 }) {
   const [mode, setMode] = useState<Mode>(task.view.task.mode);
   const [reason, setReason] = useState('');
-  const [confirmed, setConfirmed] = useState(false);
+  const [consent, setConsent] = useState<number | null>(null);
+  const confirmed = task.allowedActions.migrate && task.view.task.revision === consent;
+  const setConfirmed = (next: boolean) => setConsent(next ? task.view.task.revision : null);
   return (
     <section className="task-handoff" aria-label={t('模型与模式交接')}>
-      {task.handoff && (
-        <div className="handoff-receipt">
-          <span>
-            {t('最近交接：')}
-            {task.handoff.from.modelBinding.model} → {task.handoff.to.modelBinding.model}
-          </span>
-          <button type="button" onClick={() => onArtifact(task.handoff!.artifactHash)}>
-            {t('预览交接原件 ↗')}
-          </button>
-        </div>
-      )}
-      <details open={open} onToggle={(event) => onOpenChange(event.currentTarget.open)}>
+      {task.handoff && <PreviousHandoff handoff={task.handoff} onArtifact={onArtifact} />}
+      <details
+        open={open}
+        onToggle={(event) => {
+          if (!event.currentTarget.open) setConfirmed(false);
+          onOpenChange(event.currentTarget.open);
+        }}
+      >
         <summary>
           {t('模型与模式交接')} <span>{t('同一任务继续推进')}</span>
         </summary>
@@ -50,7 +68,7 @@ export function TaskHandoff({
           </p>
           {task.collaboration && (
             <p className="form-note">
-              {t('更换主模型或工作模式会结束当前审阅配置，原审阅记录保留。')}
+              {t('旧版审阅已停用。交接后，已有审阅记录仍可在「运行记录」中查阅。')}
             </p>
           )}
           {!task.allowedActions.migrate ? (
@@ -62,7 +80,13 @@ export function TaskHandoff({
               <div className="form-columns">
                 <label>
                   {t('接续工作模式')}
-                  <select value={mode} onChange={(event) => setMode(event.target.value as Mode)}>
+                  <select
+                    value={mode}
+                    onChange={(event) => {
+                      setMode(event.target.value as Mode);
+                      setConfirmed(false);
+                    }}
+                  >
                     {mode === 'reasoning' && (
                       <option value="reasoning" disabled>
                         {t('Horae · 历史推理任务')}
@@ -103,6 +127,7 @@ export function TaskHandoff({
               ) : (
                 <ModelConfigurationForm
                   connections={connections}
+                  onConnectionChange={() => setConfirmed(false)}
                   busy={busy}
                   initialConnectionKey={JSON.stringify([
                     task.root.modelBinding.connectionId,
@@ -123,7 +148,7 @@ export function TaskHandoff({
                     priceProfile,
                     maxOutputTokens,
                   }) => {
-                    if (mode === 'reasoning') return;
+                    if (mode === 'reasoning' || !confirmed || !reason.trim() || busy) return;
                     await perform('migrate-user', async () => {
                       await window.horae.migrateUserTask({
                         taskId: task.view.task.id,

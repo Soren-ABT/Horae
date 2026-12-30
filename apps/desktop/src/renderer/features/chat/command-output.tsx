@@ -2,7 +2,7 @@ import {
   ACTIVITY_LIMITS,
   type ActivityEntry,
 } from '../../../../../../packages/contracts/src/activity.js';
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { t } from '../../i18n.js';
 import { Icon } from '../../icons.js';
 import { activityDisplayState, activityStatusLabel } from './activity-format.js';
@@ -16,6 +16,7 @@ import {
   type Channel,
 } from './command-log.js';
 import { CopyText, WrapText, readableReason } from './tool-detail-controls.js';
+import { useCommandReadingPosition } from './command-reading-position.js';
 
 function useCommand(entry: ActivityEntry) {
   const [job, setJob] = useState<CommandJob | null>();
@@ -92,8 +93,6 @@ function Pagination({
   );
 }
 
-type Position = { offset: number; x: number; y: number };
-
 export function CommandOutput({ entry }: { entry: ActivityEntry }) {
   // A request awaiting approval has no execution log yet.
   if (activityDisplayState(entry) === 'WAITING_APPROVAL') {
@@ -113,16 +112,13 @@ export function CommandOutput({ entry }: { entry: ActivityEntry }) {
 
 function useLogPage(entry: ActivityEntry, job: CommandJob | null | undefined) {
   const output = job?.output;
+  const [wrapped, setWrapped] = useState(false);
   const [height, setHeight] = useState<number>();
   const [chosen, choose] = useState<Channel>();
   const stream = chosen ?? initialChannel(entry.status, output ?? null);
   const total = (stream === 'stdout' ? output?.stdoutBytes : output?.stderrBytes) ?? 0;
-  const [positions, setPositions] = useState<Record<Channel, Position>>({
-    stdout: { offset: 0, x: 0, y: 0 },
-    stderr: { offset: 0, x: 0, y: 0 },
-  });
-  const position = positions[stream];
-  const offset = position.offset;
+  const [offsets, setOffsets] = useState<Record<Channel, number>>({ stdout: 0, stderr: 0 });
+  const offset = offsets[stream];
   const [attempt, retry] = useState(0);
   const log = useRef<HTMLPreElement>(null);
   const [loaded, setLoaded] = useState<{
@@ -150,29 +146,35 @@ function useLogPage(entry: ActivityEntry, job: CommandJob | null | undefined) {
     return () => abort.abort();
   }, [entry.taskId, job, total, stream, offset, attempt]);
 
-  useLayoutEffect(() => {
-    if (current && log.current) {
-      log.current.scrollLeft = position.x;
-      log.current.scrollTop = position.y;
-    }
-  }, [current, position]);
+  const hash = stream === 'stdout' ? output?.stdoutHash : output?.stderrHash;
+  const remember = useCommandReadingPosition(
+    log,
+    stream,
+    `${hash}:${offset}`,
+    !!current?.text,
+    wrapped,
+  );
 
   function select(next: Channel) {
     if (next === stream) return;
     if (current?.text && log.current) {
       setHeight(log.current.offsetHeight);
-      const { scrollLeft: x, scrollTop: y } = log.current;
-      setPositions((previous) => ({ ...previous, [stream]: { offset, x, y } }));
+      remember();
     }
     choose(next);
   }
 
   function go(next: number) {
     setHeight(log.current?.offsetHeight);
-    setPositions((previous) => ({ ...previous, [stream]: { offset: next, x: 0, y: 0 } }));
+    setOffsets((previous) => ({ ...previous, [stream]: next }));
   }
 
   return {
+    wrapped,
+    setWrapped(next: boolean) {
+      remember();
+      setWrapped(next);
+    },
     stream,
     total,
     offset,
@@ -251,11 +253,19 @@ function SavedCommand({ entry }: { entry: ActivityEntry }) {
   const id = useId();
   const { job, error, reload } = useCommand(entry);
   const output = job?.output;
-  const [wrapped, setWrapped] = useState(false);
-  const { stream, total, offset, log, height, current, select, go, retryPage } = useLogPage(
-    entry,
-    job,
-  );
+  const {
+    stream,
+    total,
+    offset,
+    log,
+    height,
+    current,
+    select,
+    go,
+    retryPage,
+    wrapped,
+    setWrapped,
+  } = useLogPage(entry, job);
   const reason = entry.reason && readableReason(entry.reason);
   const unreadable = error || current?.text === null;
   const waiting = !unreadable && (job === undefined || (total > 0 && !current));

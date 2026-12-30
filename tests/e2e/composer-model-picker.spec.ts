@@ -140,9 +140,32 @@ test('pick an Ultra team in the composer and send the first question through its
     await goal.fill('核对区间的端点');
     await models.click();
     await expect(search).toBeFocused();
+    await expect(menu).toContainText('新会话默认模型');
     await captureDesktopPage(app, page, 'model-picker', 'models');
+    await search.fill('Atlas Pro');
+    const sameName = menu.getByRole('menuitemradio', { name: 'Atlas Pro', exact: true });
+    await expect(sameName).toHaveCount(2);
+    await expect(sameName.first()).toContainText('atlas');
+    await expect(sameName.last()).toContainText('x-atlas');
+    await search.press('Enter');
+    await expect(sameName.first()).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(sameName.last()).toBeFocused();
+    await captureDesktopPage(app, page, 'model-picker', 'duplicate-alias');
+    await page.keyboard.press('Escape');
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue('');
+    expect((await catalog()).preferences.pinnedModelEntryId).toBe('atlas');
     await search.fill('实验室 atlas');
     await expect(menu.getByRole('menuitemradio')).toHaveCount(1);
+    await search.evaluate((field) => {
+      for (const options of [{ isComposing: true }, { keyCode: 229 }, { repeat: true }])
+        field.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, ...options }),
+        );
+    });
+    await expect(search).toBeFocused();
+    expect((await catalog()).preferences.pinnedModelEntryId).toBe('atlas');
     await search.press('Enter');
     await expect(menu).not.toBeVisible();
     await expect(models).toContainText('实验室');
@@ -230,11 +253,27 @@ test('pick an Ultra team in the composer and send the first question through its
     const requestCount = calls.length;
     await mode.click();
     await expect(menu).toContainText('Coral Mini');
-    await menu.getByRole('menuitemradio', { name: '单执行者', exact: true }).click();
-    await menu.getByRole('menuitemradio', { name: 'Brook 2', exact: true }).click();
+    const single = menu.getByRole('menuitemradio', { name: '单执行者', exact: true });
+    const brook = menu.getByRole('menuitemradio', { name: 'Brook 2', exact: true });
+    const commit = menu.getByRole('menuitem', { name: /切换为单执行者/ });
+    await single.click();
+    await brook.click();
+    await page.keyboard.press('Tab');
+    await expect(commit).toBeFocused();
+    await expect(page.locator('.workspace > .error-banner')).toHaveCount(0);
+    await captureDesktopPage(app, page, 'model-picker', 'pending-switch');
+    await page.keyboard.press('Escape');
+    await expect(commit).toHaveCount(0);
+    await expect(brook).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(menu).toContainText('Coral Mini');
+    await expect(menu.getByRole('menuitemradio', { name: 'Ultra', exact: true })).toBeFocused();
+    expect((await current())?.runtime?.binding.architecture).toBe('ULTRA');
+    await single.click();
+    await brook.click();
     await expect(menu.getByRole('menuitemradio', { name: 'Atlas Pro' })).toHaveCount(0);
     expect((await current())?.runtime?.binding.architecture).toBe('ULTRA');
-    await menu.getByRole('menuitem', { name: /切换为单执行者/ }).click();
+    await commit.click();
     await expect.poll(async () => (await current())?.runtime?.binding.architecture).toBe('SINGLE');
     await expect(mode).toContainText('单执行者');
     await expect(models).toContainText('Brook 2');

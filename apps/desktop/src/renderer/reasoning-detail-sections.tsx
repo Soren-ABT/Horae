@@ -1,5 +1,5 @@
 import { t } from './i18n.js';
-import { ChatContent } from './features/chat/chat-ui.js';
+import { ChatContent } from './features/chat/chat-content.js';
 import { checkLabels } from './presentation.js';
 import { advisoryDispositions } from './reasoning-policy-ui.js';
 

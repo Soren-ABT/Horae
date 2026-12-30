@@ -14,8 +14,15 @@ import {
 } from '../../providers/src/native-conversation.js';
 import type { ProviderRequest } from '../../providers/src/types.js';
 import { isIndependentRead } from './tool-batch.js';
-import { canGroupSiblings, disjointEdits, proposedSiblingVersion, siblingModes, siblingVersion } from './coding-chat-siblings.js';
+import {
+  canGroupSiblings,
+  disjointEdits,
+  proposedSiblingVersion,
+  siblingModes,
+  siblingVersion,
+} from './coding-chat-siblings.js';
 import { issuedCodingChat, receiptTools, resolveReceiptPins } from './coding-chat-receipts.js';
+import { rejectedBatchMessage } from './coding-chat-rejections.js';
 import { atomicReplacements, patchOnWire } from './native-atomic-edits.js';
 import {
   workspaceEditDeclaration,
@@ -105,7 +112,7 @@ export function issuedDeliveryProgress(prompt?: string) {
   return promptPacket(prompt)?.deliveryProgress;
 }
 
-export function issuedReadProgress(prompt?:string) {
+export function issuedReadProgress(prompt?: string) {
   return promptPacket(prompt)?.requestedRead;
 }
 
@@ -142,13 +149,14 @@ export function permitsIssuedEdit(
   const required = new Set(call.arguments.edits.map((edit) => edit.op));
   if (!required.has('append') && !required.has('patch') && !required.has('copy')) return true;
   const envelope = promptPacket(prompt)?.availableToolCallSchema;
-  if(required.has('copy')&&!toolNamesFromEnvelope(envelope).includes('workspace.read'))return false;
-  return (['append', 'patch','copy'] as const).every(
+  if (required.has('copy') && !toolNamesFromEnvelope(envelope).includes('workspace.read'))
+    return false;
+  return (['append', 'patch', 'copy'] as const).every(
     (op) => !required.has(op) || workspaceEditDeclaration(envelope, op) === 'offered',
   );
 }
 
-export function issuedBeforeEdit(prompt: string, op:'append'|'patch'|'copy'): boolean {
+export function issuedBeforeEdit(prompt: string, op: 'append' | 'patch' | 'copy'): boolean {
   return workspaceEditDeclaration(promptPacket(prompt)?.availableToolCallSchema, op) === 'legacy';
 }
 
@@ -197,9 +205,9 @@ export function bindNativeCallGrants(
   )
     return { ...completion, calls, toolBatchMode: 'atomic-replacements-v1' };
   if (freshToolResponse && issued) {
-    const version=proposedSiblingVersion(calls);
-    if (canGroupSiblings(completion,calls,request,issued,receiptTools,version))
-      return { ...completion, calls, toolBatchMode:siblingModes[version] };
+    const version = proposedSiblingVersion(calls);
+    if (canGroupSiblings(completion, calls, request, issued, receiptTools, version))
+      return { ...completion, calls, toolBatchMode: siblingModes[version] };
   }
   // Only this request can grant a conversion. Do not reuse an earlier
   // conversion mode or infer an isolation mode when rebinding a completion.
@@ -238,9 +246,7 @@ export function isolatedReadCalls(completion: NativeCompletion, advertised: read
   if (accepted.length && accepted.length < completion.calls.length) return accepted;
 }
 
-export function rejectedBatchMessage(rejections: readonly string[]) {
-  return `Native tool batch rejected: ${rejections.join('; ')}. Only the advertised tools exist; tools.discover expands the grant but never invents a tool.`;
-}
+export { rejectedBatchMessage };
 
 export function nativeToolRejection(
   call: NativeCompletion['calls'][number],
@@ -318,15 +324,14 @@ function selectProposalCalls(
 ): NativeCompletion {
   // Only newly bound completions can enter the atomic path. Preserve every
   // original wire call for receipt correlation and immutable history.
-  const version=siblingVersion(completion.toolBatchMode);
+  const version = siblingVersion(completion.toolBatchMode);
   if (
     (completion.toolBatchMode === 'atomic-replacements-v1' || version) &&
     advertised.includes('workspace.edit')
   ) {
-    const edit =
-      version
-        ? disjointEdits(completion.calls,version)
-        : atomicReplacements(completion.calls);
+    const edit = version
+      ? disjointEdits(completion.calls, version)
+      : atomicReplacements(completion.calls);
     if (edit && permitsIssuedEdit(edit, prompt))
       completion = {
         ...completion,

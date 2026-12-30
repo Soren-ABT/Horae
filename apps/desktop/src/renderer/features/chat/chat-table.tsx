@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { IconButton } from '../../design/primitives.js';
 import { Icon } from '../../icons.js';
+import { viewportOffset } from '../../scroll-geometry.js';
 import { toast } from '../../ui/toast.js';
 import './chat-table-actions.css';
 
@@ -68,6 +69,7 @@ function useTableViewport(ref: RefObject<HTMLTableElement | null>, active: boole
     const observer = new ResizeObserver(() => {
       const wide = scroll.scrollWidth > scroll.clientWidth + 1;
       scroll.toggleAttribute('data-freeze', wide && first.offsetWidth <= scroll.clientWidth * 0.4);
+      scroll.toggleAttribute('data-tall-heading', first.offsetHeight > scroll.clientHeight / 2);
       if (wide || scroll.scrollHeight > scroll.clientHeight + 1) scroll.tabIndex = 0;
       else scroll.removeAttribute('tabindex');
       edges();
@@ -81,6 +83,33 @@ function useTableViewport(ref: RefObject<HTMLTableElement | null>, active: boole
       scroll.removeEventListener('scroll', edges);
     };
   }, [ref, active]);
+}
+
+// When a long table is already partway through the viewport, open its expanded
+// view at the row being read. A table opened at its header starts at the top.
+function revealTableRow(small: HTMLTableElement, large: HTMLTableElement) {
+  const view = small.closest<HTMLElement>('.chat-scroll,.side-chat-scroll');
+  const expanded = large.parentElement;
+  if (!view || !expanded) return;
+  const bounds = view.getBoundingClientRect();
+  const table = small.getBoundingClientRect();
+  if (table.top >= bounds.top || table.bottom <= bounds.top) return;
+  const middle = (bounds.top + Math.min(bounds.bottom, table.bottom)) / 2;
+  let low = 0,
+    high = small.rows.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (small.rows[mid]!.getBoundingClientRect().bottom < middle) low = mid + 1;
+    else high = mid;
+  }
+  const target = large.rows[low];
+  if (!target || low === 0) return;
+  const head = large.tHead?.offsetHeight ?? 0;
+  const room = expanded.clientHeight;
+  const center = (room + (head > room / 2 ? 0 : head)) / 2;
+  const row = target.getBoundingClientRect();
+  expanded.scrollTop +=
+    viewportOffset(expanded, row.top) + Math.min(target.offsetHeight / 2, room - center) - center;
 }
 
 export function ChatTable({ children }: { children?: ReactNode }) {
@@ -97,7 +126,8 @@ export function ChatTable({ children }: { children?: ReactNode }) {
   function placeActions() {
     const header = table.current?.tHead;
     const toolbar = actions.current;
-    if (!header || !toolbar || !toolbar.parentElement?.matches(':hover, :focus-within')) return;
+    if (!header || !toolbar || !toolbar.closest('.chat-table-frame:is(:hover,:focus-within)'))
+      return;
     const bounds = toolbar.getBoundingClientRect();
     const range = document.createRange();
     const crowded = Array.from(header.rows[0]?.cells ?? []).some((cell) => {
@@ -129,17 +159,27 @@ export function ChatTable({ children }: { children?: ReactNode }) {
         (small.scrollLeft * (big.scrollWidth - big.clientWidth)) /
         Math.max(1, small.scrollWidth - small.clientWidth);
     }
+    if (table.current && large.current) revealTableRow(table.current, large.current);
   }, [expanded]);
 
   return (
     <div className="chat-table-frame" onPointerEnter={placeActions} onFocusCapture={placeActions}>
-      <div className="chat-table-actions" ref={actions}>
-        <IconButton label={t('复制表格')} onClick={() => table.current && copyTable(table.current)}>
-          <Icon name="copy" size={16} />
-        </IconButton>
-        <IconButton label={t('展开表格')} aria-haspopup="dialog" onClick={() => setExpanded(true)}>
-          <Icon name="maximize" size={16} />
-        </IconButton>
+      <div className="chat-table-tools">
+        <div className="chat-table-actions" ref={actions}>
+          <IconButton
+            label={t('复制表格')}
+            onClick={() => table.current && copyTable(table.current)}
+          >
+            <Icon name="copy" size={16} />
+          </IconButton>
+          <IconButton
+            label={t('展开表格')}
+            aria-haspopup="dialog"
+            onClick={() => setExpanded(true)}
+          >
+            <Icon name="maximize" size={16} />
+          </IconButton>
+        </div>
       </div>
       <div
         className="chat-table-scroll"

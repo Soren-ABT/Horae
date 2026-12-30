@@ -75,8 +75,9 @@ function singleEdit(
   ) as RecordedCompletion;
   if (
     requireDisjoint &&
-    (f.reason !== 'tool_calls' || completion.provider !== 'openai' ||
-     (completion.callPlan?.version !== 3 && completion.callPlan?.version !== 4))
+    (f.reason !== 'tool_calls' ||
+      completion.provider !== 'openai' ||
+      (completion.callPlan?.version !== 3 && completion.callPlan?.version !== 4))
   )
     return false;
   const entries = replayNativeCalls(completion.callPlan, completion, t.operationId);
@@ -269,7 +270,7 @@ export function inspectEditLoop(
       reorderedNoChange =
         prev.reason === 'WORKSPACE_NO_CHANGE' &&
         a.edits.length > 1 &&
-        a.edits.every((e) => e.op === 'write' || e.op === 'replace' || e.op==='patch') &&
+        a.edits.every((e) => e.op === 'write' || e.op === 'replace' || e.op === 'patch') &&
         a.expectedRevisionHash === r.revisionHash &&
         b.expectedRevisionHash === r.revisionHash;
       if (local || reorderedNoChange) {

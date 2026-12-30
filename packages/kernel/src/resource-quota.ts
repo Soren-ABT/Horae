@@ -10,6 +10,7 @@ import type { UserRunRecord, UserTaskState } from '../../contracts/src/user-task
 import type { ApiConnectionRecord, CredentialLease } from '../../contracts/src/model-resources.js';
 import type { Store } from '../../storage/src/index.js';
 import type { ModelResourceAuthority } from './model-resources.js';
+import { currentEmbedding, routeMembers } from './resource-chat-snapshot.js';
 import { assertRuntimeAdmission } from './runtime-switch.js';
 import { subagentCurrent } from './subagent-scope.js';
 import { estimateModelInput } from '../../providers/src/input-meter.js';
@@ -71,12 +72,44 @@ export class ResourceQuotaAuthority {
     private store: Store,
     private resources: ModelResourceAuthority,
   ) {}
+  /** Recheck the frozen recipient against the live role immediately before
+   * dispatch and after a throttle wait. A connectivity probe has no task pool. */
+  private embeddingAllowed({
+    taskId,
+    config,
+    request,
+  }: Pick<ModelExecutionRecord, 'taskId' | 'config' | 'request'>) {
+    const pool = this.resources.snapshot(taskId)?.pools.find((p) => p.role === 'EMBEDDING');
+    if (!pool) return false;
+    return routeMembers(pool).some((candidate) => {
+      const binding = candidate.slot.modelBinding;
+      const spec = candidate.capabilities?.embedding;
+      return (
+        binding.adapterProfile === 'embedding-v1' &&
+        binding.connectionId === config.id &&
+        binding.connectionRevision === config.revision &&
+        binding.provider === config.provider &&
+        binding.model === config.model &&
+        binding.endpoint === new URL(config.baseUrl).href.replace(/\/$/u, '') &&
+        !!spec &&
+        spec.dimensions === request.embedding?.dimensions &&
+        !!spec.sendInputType === !!request.embedding.inputType &&
+        currentEmbedding(this.resources, candidate)
+      );
+    });
+  }
   acquire(
     execution: Pick<ModelExecutionRecord, 'operationId' | 'taskId' | 'config' | 'request'>,
     supplied: Omit<CredentialLease, 'credentialRef'> | undefined,
     external = false,
   ) {
     const lease = this.resources.credential(execution.config.id, execution.config.revision);
+    if (!external && execution.request.embedding && (!lease || !this.embeddingAllowed(execution)))
+      throw new HoraeError(
+        'RESOURCE_REVOKED',
+        'The selected embedding recipient is no longer authorized',
+        'EMBEDDING_RECIPIENT_CHANGED',
+      );
     if (!lease) return;
     if (
       !supplied ||
@@ -191,6 +224,7 @@ export class ResourceQuotaAuthority {
     }
     const old = this.store.getRecord<ReleaseRecord>('resource-release', operationId);
     const lease = this.resources.credential(model.config.id, model.config.revision);
+    if (model.request.embedding && (!lease || !this.embeddingAllowed(model))) return false;
     if (!lease && !old) {
       const current = this.resources.connection(model.config.id);
       if (!current || current.deleted || current.revision !== model.config.revision) return false;

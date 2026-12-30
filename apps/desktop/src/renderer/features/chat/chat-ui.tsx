@@ -4,9 +4,11 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProp
 import { Icon, type IconName } from '../../icons.js';
 import { usePanelResize, PanelResizeHandle } from '../../panel-resize.js';
 import { toast } from '../../ui/toast.js';
+import { menuIndex, menuOwnsKey } from '../../ui/menu-navigation.js';
+import { visibleElement } from '../../ui/focus-surface.js';
+import { panelOwnsEscape } from '../../reader-layer.js';
 import './dock-panel.css';
-import { WorkspaceTabPicker } from './workspace-tab-picker.js';
-export { ChatContent } from './chat-content.js';
+import { WorkspaceTabPicker, blankTabNumber } from './workspace-tab-picker.js';
 
 /** Chromium sizes the editor from its value and available inline space. */
 export function ChatInput(props: Omit<ComponentProps<'textarea'>, 'rows'>) {
@@ -51,31 +53,30 @@ export function ChatDictationButton({
 }
 
 function navigateDockTabs(event: React.KeyboardEvent<HTMLDivElement>) {
-  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+  if (!menuOwnsKey(event) || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key))
+    return;
   const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
   if (!items.length) return;
   event.preventDefault();
-  const current = items.indexOf(document.activeElement as HTMLButtonElement);
-  const index =
-    event.key === 'Home'
-      ? 0
-      : event.key === 'End'
-        ? items.length - 1
-        : (current + (event.key === 'ArrowRight' ? 1 : -1) + items.length) % items.length;
+  event.stopPropagation();
+  const source = event.target instanceof Element ? event.target.closest('.dock-tab') : null;
+  const current = items.findIndex((item) => source?.contains(item));
+  const key =
+    event.key === 'ArrowLeft' ? 'ArrowUp' : event.key === 'ArrowRight' ? 'ArrowDown' : event.key;
+  const index = menuIndex(key, current, items.length);
   items[index]?.click();
   items[index]?.focus();
 }
 
-function focusDockOpener(element: HTMLElement | null) {
-  if (
-    element?.isConnected &&
-    element !== document.body &&
-    element.getClientRects().length &&
-    !element.closest('[inert]')
-  ) {
+function focusDockOpener(element: HTMLElement | null, panel: HTMLElement | null) {
+  const focused = document.activeElement;
+  if (focused !== document.body && !panel?.contains(focused) && visibleElement(focused)) return;
+  if (element !== document.body && visibleElement(element) && !element.matches(':disabled')) {
     element.focus();
   } else {
-    document.querySelector<HTMLTextAreaElement>('.chat-main textarea')?.focus();
+    [...document.querySelectorAll<HTMLTextAreaElement>('.chat-main textarea:enabled')]
+      .find(visibleElement)
+      ?.focus();
   }
 }
 
@@ -154,7 +155,7 @@ export function DockPanel({
   close.current = onClose;
   const previous = useRef(document.activeElement as HTMLElement | null);
   const wasVisible = useRef(false);
-  const returnFocus = () => focusDockOpener(previous.current);
+  const returnFocus = () => focusDockOpener(previous.current, panel.current);
   useLayoutEffect(() => {
     if (visible && !wasVisible.current) {
       const active = document.activeElement as HTMLElement | null;
@@ -185,10 +186,7 @@ export function DockPanel({
     const workspace = element?.closest<HTMLElement>('.workspace');
     if (!element || !workspace || !alignWithTitlebar || !visible) return;
     const update = () => {
-      workspace.style.setProperty(
-        '--workbench-width',
-        `${element.getBoundingClientRect().width}px`,
-      );
+      workspace.style.setProperty('--workbench-width', `${element.offsetWidth}px`);
       workspace.dataset.workbench = expanded || resize.overlay ? 'full' : 'split';
     };
     const observer = new ResizeObserver(update);
@@ -218,10 +216,7 @@ export function DockPanel({
     const composer = element.parentElement?.querySelector<HTMLElement>('.chat-composer-dock');
     if (!composer) return;
     const resize = () =>
-      element.style.setProperty(
-        '--dock-composer-height',
-        `${Math.ceil(composer.getBoundingClientRect().height)}px`,
-      );
+      element.style.setProperty('--dock-composer-height', `${composer.offsetHeight}px`);
     const observer = new ResizeObserver(resize);
     observer.observe(composer);
     resize();
@@ -229,18 +224,7 @@ export function DockPanel({
   }, [expanded, visible]);
   useEffect(() => {
     const escape = (event: KeyboardEvent) => {
-      if (
-        event.key !== 'Escape' ||
-        event.defaultPrevented ||
-        event.isComposing ||
-        !panel.current?.getClientRects().length ||
-        Array.from(
-          document.querySelectorAll<HTMLElement>(
-            '.composer-popover,.mode-menu-panel,.profile-popover,.dialog-backdrop,.reader-dock,.library-preview,.conversation-menu[open],.window-menu[open],.goal-controls-menu[open],[data-task-overview-open],[data-search-palette-open]',
-          ),
-        ).some((element) => element.getClientRects().length > 0 && !element.closest('[inert]'))
-      )
-        return;
+      if (!panelOwnsEscape(event) || !panel.current?.getClientRects().length) return;
       event.preventDefault();
       event.stopPropagation();
       if (backFromDockLayer(panel.current, event.target)) return;
@@ -295,46 +279,60 @@ export function DockPanel({
             style={{ width: `min(100%, ${(tabs ?? [{ id: 'content', title }]).length * 250}px)` }}
             onKeyDown={navigateDockTabs}
           >
-            {(tabs ?? [{ id: 'content', title }]).map((tab) => (
-              <div
-                className={'dock-tab' + (!tabs || activeTabId === tab.id ? ' is-active' : '')}
-                key={tab.id}
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-label={tab.title}
-                  id={`${id}-tab-${tab.id}`}
-                  aria-controls={`${id}-content`}
-                  aria-selected={!tabs || activeTabId === tab.id}
-                  tabIndex={!tabs || activeTabId === tab.id ? 0 : -1}
-                  title={tab.tooltip ?? tab.title}
-                  onClick={() => onSelectTab?.(tab.id)}
-                >
-                  <Icon name={tab.icon ?? (tab.id === 'launcher' ? 'plus' : 'file')} size={15} />
-                  <span>{tab.title}</span>
-                </button>
-                <button
-                  type="button"
-                  className="dock-tab-close"
-                  aria-label={t('关闭标签 {name}', { name: tab.title })}
-                  title={t('关闭标签 {name}', { name: tab.title })}
-                  onClick={() => {
-                    if (onCloseTab) onCloseTab(tab.id);
-                    else onClose();
-                    requestAnimationFrame(() => {
-                      const next = panel.current?.querySelector<HTMLButtonElement>(
-                        '.dock-tabs [role="tab"][aria-selected="true"]',
-                      );
-                      if (next && panel.current?.getClientRects().length) next.focus();
-                      else returnFocus();
-                    });
-                  }}
-                >
-                  ×
-                </button>
-              </div>
-            ))}
+            {(tabs ?? [{ id: 'content', title }]).map((tab, index) => {
+              const current = !tabs || activeTabId === tab.id;
+              const ordinal = blankTabNumber(tab, index, tabs?.length ?? 1);
+              const hint = ordinal
+                ? t('第 {index} 个标签，共 {count} 个', {
+                    index: ordinal,
+                    count: tabs?.length ?? 1,
+                  })
+                : undefined;
+              return (
+                <div className={'dock-tab' + (current ? ' is-active' : '')} key={tab.id}>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-label={tab.title}
+                    aria-description={hint}
+                    id={`${id}-tab-${tab.id}`}
+                    aria-controls={`${id}-content`}
+                    aria-selected={current}
+                    tabIndex={current ? 0 : -1}
+                    title={hint ? tab.title + ' · ' + hint : (tab.tooltip ?? tab.title)}
+                    onClick={() => onSelectTab?.(tab.id)}
+                  >
+                    {ordinal ? (
+                      <small className="dock-tab-number" aria-hidden="true">
+                        {ordinal}
+                      </small>
+                    ) : (
+                      <Icon
+                        name={tab.icon ?? (tab.id === 'launcher' ? 'plus' : 'file')}
+                        size={15}
+                      />
+                    )}
+                    <span>{tab.title}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="dock-tab-close"
+                    tabIndex={current ? 0 : -1}
+                    aria-label={t('关闭标签 {name}', { name: tab.title })}
+                    aria-description={hint}
+                    title={t('关闭标签 {name}', {
+                      name: hint ? tab.title + ' · ' + hint : tab.title,
+                    })}
+                    onClick={() => {
+                      if (onCloseTab) onCloseTab(tab.id);
+                      else onClose();
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
+              );
+            })}
           </div>
           {onNewTab && (
             <button
@@ -392,14 +390,6 @@ export function DockPanel({
     </aside>
   );
 }
-export function WelcomeMark() {
-  return (
-    <div className="welcome-symbol" aria-hidden="true">
-      <Icon name="new-chat" size={35} />
-    </div>
-  );
-}
-
 function useActiveTab(
   panel: React.RefObject<HTMLElement | null>,
   dockFocus: React.RefObject<HTMLElement | null>,
@@ -410,10 +400,9 @@ function useActiveTab(
   useLayoutEffect(() => {
     const active = panel.current?.querySelector<HTMLElement>('.dock-tab.is-active');
     const strip = active?.closest<HTMLElement>('.dock-tabs');
-    if (!active || !strip) return;
+    if (!visible || !active || !strip) return;
     const previousFocus = dockFocus.current;
     if (
-      visible &&
       previousFocus &&
       !previousFocus.getClientRects().length &&
       (document.activeElement === document.body || document.activeElement === previousFocus)
@@ -421,10 +410,10 @@ function useActiveTab(
       active.querySelector<HTMLElement>('[role="tab"]')?.focus({ preventScroll: true });
     }
     const align = () => {
-      const tab = active.getBoundingClientRect();
-      const bounds = strip.getBoundingClientRect();
-      if (tab.left < bounds.left) strip.scrollLeft -= bounds.left - tab.left;
-      else if (tab.right > bounds.right) strip.scrollLeft += tab.right - bounds.right;
+      if (strip.scrollWidth <= strip.clientWidth) return;
+      // Let Chromium convert CSS zoom once. Keep the transcript and page scroll untouched.
+      const nearest = { block: 'nearest', inline: 'nearest', container: 'nearest' } as const;
+      active.scrollIntoView(nearest);
     };
     const observer = new ResizeObserver(align);
     observer.observe(strip);

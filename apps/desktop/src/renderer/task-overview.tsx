@@ -3,6 +3,7 @@ import { WorkspaceTabPicker } from './features/chat/workspace-tab-picker.js';
 import { Icon } from './icons.js';
 import type { UserTaskView } from '../../../../packages/contracts/src/user-task.js';
 import { RunIndicator } from './workspace-run-indicator.js';
+import { TaskModeButton } from './task-mode.js';
 import {
   describeWorkspaceTabs,
   workspaceTabId,
@@ -25,6 +26,7 @@ export function TaskOverview({
   openedTabs,
   selected,
   onSelect,
+  onMode,
 }: {
   task: UserTaskView;
   awaitingApproval: boolean;
@@ -36,6 +38,7 @@ export function TaskOverview({
   openedTabs: WorkspaceTab[];
   selected: WorkspaceTab | null;
   onSelect: (tab: WorkspaceTab) => void;
+  onMode: () => void;
 }) {
   const canPick = !workspaceOpen && openedTabs.length > 1;
   const label = t(workspaceOpen ? '收起工作面板' : '打开工作面板');
@@ -57,6 +60,7 @@ export function TaskOverview({
   };
   const tools = (
     <div className={'task-header-controls' + (!host ? ' task-header-local' : '')}>
+      <TaskModeButton mode={task.view.task.mode} onOpen={onMode} />
       <RunIndicator task={task} awaitingApproval={awaitingApproval} onOpen={showTool} />
       <button
         type="button"

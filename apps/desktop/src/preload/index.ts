@@ -20,19 +20,26 @@ const invoke = (method: string, args?: unknown): Promise<DesktopEnvelope> =>
 // Only a native drop can supply local paths. The renderer receives no path and
 // can consume the selection once, during the drop event.
 let droppedPaths: string[] | undefined;
-window.addEventListener('drop', (event) => {
-  if (!event.isTrusted ||
-    !(event.target instanceof Element) ||
-    !event.target.closest('[data-horae-attachment-drop]')) return;
-  const files = event.dataTransfer?.files;
-  if (!files?.length || files.length > 16) return;
-  const paths = Array.from(files, (file) => webUtils.getPathForFile(file)).filter(Boolean);
-  if (paths.length !== files.length) return;
-  droppedPaths = paths;
-  setTimeout(() => {
-    if (droppedPaths === paths) droppedPaths = undefined;
-  }, 0);
-}, true);
+window.addEventListener(
+  'drop',
+  (event) => {
+    if (
+      !event.isTrusted ||
+      !(event.target instanceof Element) ||
+      !event.target.closest('[data-horae-attachment-drop]')
+    )
+      return;
+    const files = event.dataTransfer?.files;
+    if (!files?.length || files.length > 16) return;
+    const paths = Array.from(files, (file) => webUtils.getPathForFile(file)).filter(Boolean);
+    if (paths.length !== files.length) return;
+    droppedPaths = paths;
+    setTimeout(() => {
+      if (droppedPaths === paths) droppedPaths = undefined;
+    }, 0);
+  },
+  true,
+);
 function readBootstrapSettings(): Record<string, unknown> {
   const prefix = '--horae-settings=';
   const argument = process.argv.find((value) => value.startsWith(prefix));
@@ -46,23 +53,27 @@ function readBootstrapSettings(): Record<string, unknown> {
 }
 
 const api: DesktopBridgeApi = {
-  paperCards: input=>invoke('paperCards',input),
-  paperCardHeaders: input=>invoke('paperCardHeaders',input),
-  savePaper: input=>invoke('savePaper',input),
-  attachPaperPdf: input=>invoke('attachPaperPdf',input),
-  documentWorkbench: input=>invoke('documentWorkbench',input),
-  checkPaper:input=>invoke('checkPaper',input),
-  mcpServers: ()=>invoke('mcpServers'),
-  agentMd: (command)=>invoke('agentMd',command),
+  paperCards: (input) => invoke('paperCards', input),
+  paperCardHeaders: (input) => invoke('paperCardHeaders', input),
+  savePaper: (input) => invoke('savePaper', input),
+  attachPaperPdf: (input) => invoke('attachPaperPdf', input),
+  documentWorkbench: (input) => invoke('documentWorkbench', input),
+  checkPaper: (input) => invoke('checkPaper', input),
+  mcpServers: () => invoke('mcpServers'),
+  skillProfile: () => invoke('skillProfile'),
+  skillCatalog: (input) => invoke('skillCatalog', input),
+  activateSkill: (input) => invoke('activateSkill', input),
+  deactivateSkill: (input) => invoke('deactivateSkill', input),
+  agentMd: (command) => invoke('agentMd', command),
   globalMemory: (command) => invoke('globalMemory', command),
   contextSummary: (input) => invoke('contextSummary', input),
-  saveMcpServer: input=>invoke('saveMcpServer',input),
-  disableMcpServer: input=>invoke('disableMcpServer',input),
-  refreshMcpServer: input=>invoke('refreshMcpServer',input),
-  authorizeMcpServer: input=>invoke('authorizeMcpServer',input),
-  mcpAuthorization: serverId=>invoke('mcpAuthorization',{serverId}),
-  mcpTaskGrants: taskId=>invoke('mcpTaskGrants',{taskId}),
-  changeMcpGrant: input=>invoke('changeMcpGrant',input),
+  saveMcpServer: (input) => invoke('saveMcpServer', input),
+  disableMcpServer: (input) => invoke('disableMcpServer', input),
+  refreshMcpServer: (input) => invoke('refreshMcpServer', input),
+  authorizeMcpServer: (input) => invoke('authorizeMcpServer', input),
+  mcpAuthorization: (serverId) => invoke('mcpAuthorization', { serverId }),
+  mcpTaskGrants: (taskId) => invoke('mcpTaskGrants', { taskId }),
+  changeMcpGrant: (input) => invoke('changeMcpGrant', input),
   readDesktop: (input) => invoke('readDesktop', input),
   bootstrapSettings: readBootstrapSettings(),
   controlTaskArchitecture: (input) => invoke('controlTaskArchitecture', input),
@@ -89,7 +100,10 @@ const api: DesktopBridgeApi = {
     if (filePaths) return invoke('prepareDroppedAttachments', { requestId, filePaths });
     return Promise.resolve({
       ok: false,
-      error: { code: 'ATTACHMENT_DROP_UNREADABLE', message: '无法读取拖入的文件，请重新拖入或选择文件。' },
+      error: {
+        code: 'ATTACHMENT_DROP_UNREADABLE',
+        message: '无法读取拖入的文件，请重新拖入或选择文件。',
+      },
     });
   },
   prepareRegisteredAttachments: (input) => invoke('prepareRegisteredAttachments', input),

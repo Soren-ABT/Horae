@@ -1,4 +1,9 @@
-import { canGroupSiblings, disjointEdits, proposedSiblingVersion, siblingModes } from '../packages/kernel/src/coding-chat-siblings.js';
+import {
+  canGroupSiblings,
+  disjointEdits,
+  proposedSiblingVersion,
+  siblingModes,
+} from '../packages/kernel/src/coding-chat-siblings.js';
 import { receiptTools } from '../packages/kernel/src/coding-chat-receipts.js';
 import { createHash } from 'node:crypto';
 import { expect, it } from 'vitest';
@@ -230,184 +235,275 @@ it('never infers a shared result from equal legacy or refused calls, output byte
   }
 });
 
-it.each([3,4] as const)('requires current full grants and same-head whole-file evidence for V%i', (version) => {
-  const patch = { op:'patch', path:'b.ts', expectedHash:a, hunks:[
-    {oldText:first.oldText,newText:first.newText},
-    {oldText:second.oldText,newText:second.newText},
-  ] };
-  const ops = [
-    make([{ op: 'write', path: 'a.ts', content: 'changed', expectedHash: a }]),
-    make([version===4?patch:{ ...first, path: 'b.ts' }], 'two'),
-  ];
-  const items = ops.map((c) => ({
-    type: 'function_call',
-    name: c.name,
-    call_id: c.id,
-    arguments: JSON.stringify(c.arguments),
-  }));
-  const c = { ...original, calls: ops, items };
-  const names = ['workspace.edit', 'workspace.read'];
-  const tools = nativeToolSchemas(names);
-  const issued = {
-    packet: {
-      workspaceAccess: { partial: false, revisionHash: b },
-      availableToolCallSchema: userToolContextSchema(names),
-    },
-    fullRevision: false,
-    pins: new Map(),
-    summarized: new Set<number>(),
-    payloads: new Set<number>(),
-    atHead: new Map([
-      ['a.ts', a],
-      ['b.ts', a],
-    ]),
-  };
-  const wire = buildNativeConversation({
-    provider: 'openai',
-    prompt,
-    instructions: '',
-    exchanges: [],
-    tools: [...receiptTools(tools)!],
-    maxOutputTokens: 1000,
-  });
-  const eligible = (calls: NativeCompletion['calls'], proof = issued, req = wire) =>
-    canGroupSiblings({ ...c, calls }, calls, req, proof, receiptTools, version);
-  expect(eligible(ops)).toBe(true);
-  expect(proposedSiblingVersion(ops)).toBe(version);
-  const other=version===3?4:3;
-  expect(disjointEdits(ops,other)).toBeUndefined();
-  expect(eligible(ops,{...issued,packet:{...issued.packet,workspaceAccess:{partial:true,revisionHash:b}}})).toBe(false);
-  for (const broken of [
-    {status:'incomplete'},
-    {call_id:ops[0]!.id},
-    {arguments:JSON.stringify(ops[0]!.arguments)},
-    {arguments:items[1]!.arguments.replace('{','{"edits":[],')},
-  ]) {
-    expect(canGroupSiblings({...c,items:[items[0]!,{...items[1]!,...broken}]},ops,wire,issued,receiptTools,version)).toBe(false);
-  }
-  const limited = {
-    ...issued,
-    packet: { ...issued.packet, deliveryProgress: { targets: [{ path: 'a.ts' }] } },
-  };
-  expect(eligible(ops, limited)).toBe(false);
-  expect(eligible(ops, { ...issued, fullRevision: true })).toBe(false);
-  expect(eligible(ops, { ...issued, atHead: new Map([['a.ts', a]]) })).toBe(false);
-  expect(
-    eligible(ops, {
-      ...issued,
-      atHead: new Map([
-        ['a.ts', b],
-        ['b.ts', a],
-      ]),
-    }),
-  ).toBe(false);
-  expect(eligible(ops, issued, request)).toBe(false);
-  const narrowed = JSON.parse(JSON.stringify(wire).replaceAll(version===3?'"replace"':'"patch"', '"other"'));
-  expect(eligible(ops, issued, narrowed)).toBe(false);
-  const smaller=JSON.parse(JSON.stringify(issued.packet).replaceAll('"patch"', '"other"'));
-  expect(eligible(ops,{...issued,packet:smaller})).toBe(false);
-  const valid=ops[1]!;
-  for (const second of [
-    { ...valid, notDeclared: true as const },
-    { ...valid, id:ops[0]!.id },
-    { ...valid, providerId:ops[0]!.providerId },
-    { ...valid, name: 'workspace_read' },
-    make(valid.arguments.edits, 'two', { expectedRevisionHash: a }),
-    make([{ ...patch, hunks:[] }], 'two'),
-    make([{ ...patch, hunks:Array(17).fill(patch.hunks[0]) }], 'two'),
-    make([{ ...patch, path: 'A.ts' }], 'two'),
-    make([...valid.arguments.edits,{ op: 'delete', path: 'c.ts', expectedHash: a }], 'two'),
-    make([...valid.arguments.edits,{ op: 'append', path: 'c.ts', expectedHash: a, content:'x' }], 'two'),
-    make([...valid.arguments.edits,{ op: 'create', path: 'c.ts', expectedHash: null, content: 'x' }], 'two'),
-  ])
-    expect(disjointEdits([ops[0]!, second],version)).toBeUndefined();
-  const many=[...ops,...Array.from({length:7},(_,i)=>make([{...first,path:'p'+i}],String(i)))];
-  expect(disjointEdits(many.slice(0,8),version)).toBeDefined();
-  expect(disjointEdits(many,version)).toBeUndefined();
-  // A schema and an opt-in cannot substitute for a sealed transcript.
-  expect(bindNativeCallGrants(c, wire, true).toolBatchMode).toBe('isolated-reads-v2');
-  const freeze = (x: NativeCompletion) =>
-    recordNativeCalls(x, nativeToolProposal(x, prompt, false, grants), 'op', grants);
-  const prior = freeze(c),
-    saved = freeze({ ...c, toolBatchMode: siblingModes[version] });
-  expect(prior.callPlan?.version).toBe(1);
-  expect(canGroupSiblings(prior, ops, wire, issued, receiptTools,version)).toBe(false);
-  const slots = (x: typeof saved) =>
-    replayNativeCalls(x.callPlan, x, 'op')?.map((e) => ('batchIndex' in e ? e.batchIndex : null));
-  expect(slots(prior)).toEqual([0, 1]);
-  expect(slots(saved)).toEqual([0, 0]);
-  const plan = saved.callPlan;
-  if (plan?.version !== version) throw Error('missing sibling plan');
-  expect(() => replayNativeCalls({ ...plan, version:other },{...saved,toolBatchMode:siblingModes[other]}, 'op')).toThrow();
-  expect(() => replayNativeCalls({ ...plan, transactionHash:a },saved, 'op')).toThrow();
-  expect(() => replayNativeCalls({ ...plan, entries:plan.entries.map((e,i)=>({...e,batchIndex:i})) },saved, 'op')).toThrow();
-  expect(() => replayNativeCalls({ ...plan, version: 2 }, saved, 'op')).toThrow();
-  expect(() => replayNativeCalls({ version: 1, operationId:'op',entries:plan.entries.map(e=>({
-    callId:e.callId,wireIndex:e.wireIndex,rejection:'invalid'
-  })) }, saved, 'op')).toThrow();
-  expect(() => replayNativeCalls({ ...plan, sourceHash: a }, saved, 'op')).toThrow();
-  expect(() => replayNativeCalls(undefined, saved, 'op')).toThrow();
-  expect(() => replayNativeCalls(plan, { ...saved, provider: 'google' }, 'op')).toThrow();
-  expect(() => replayNativeCalls(plan, { ...saved, items: [] }, 'op')).toThrow();
-  expect(() =>
-    replayNativeCalls(plan, { ...saved, calls: [...saved.calls].reverse() }, 'op'),
-  ).toThrow();
-});
-
-it.each([3,4] as const)('seals V%i only when the whole proposal fits, including UTF-8 commentary and metadata', (version) => {
-  const build = (bytes: number, message = ''): NativeCompletion => {
-    const calls = ['a.ts', 'b.ts'].map((path, i) => {
-      const content='测'.repeat(3000) + 'x'.repeat(Math.floor((bytes+i)/2));
-      return make([{
-        path,expectedHash:a,...(version===4&&i===1?
-          {op:'patch',hunks:[{oldText:'old',newText:content}]}:
-          {op:'write',content})
-      }],path);
-    });
-    return {
-      ...original, calls, toolBatchMode: siblingModes[version],
-      items: [
-        ...(message ? [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: message }] }] : []),
-        ...calls.map(c=>({type:'function_call', name:c.name,call_id:c.id,arguments:JSON.stringify(c.arguments)})),
+it.each([3, 4] as const)(
+  'requires current full grants and same-head whole-file evidence for V%i',
+  (version) => {
+    const patch = {
+      op: 'patch',
+      path: 'b.ts',
+      expectedHash: a,
+      hunks: [
+        { oldText: first.oldText, newText: first.newText },
+        { oldText: second.oldText, newText: second.newText },
       ],
     };
-  };
-  const propose = (c: NativeCompletion) => nativeToolProposal(c, prompt, false, grants)!;
-  const size = (x: unknown) => Buffer.byteLength(canonicalJson(x));
-  const remaining = 65536 - size(propose(build(0)));
-  for (const [bytes, message, ok] of [
-    [remaining-1,'',true], [remaining,'',true], [remaining+1,'',false],
-    [remaining-700,'测'.repeat(300),false],
-    [0,'x'.repeat(32768),true], [0,'x'.repeat(32769),false],
-  ] as const) {
-    const c = build(bytes, message);
-    expect(disjointEdits(c.calls,version)).toBeDefined();
-    const proposal = propose(c);
-    const saved = recordNativeCalls(c, proposal, 'op', grants);
-    expect(saved.items).toEqual(c.items);
-    expect(saved.calls).toEqual(c.calls);
-    const entries = replayNativeCalls(saved.callPlan, saved, 'op')!;
-    expect(entries).toHaveLength(2);
-    if (ok) {
-      expect(proposal.kind).toBe('tool');
-      expect(size(proposal)).toBeLessThanOrEqual(65536);
-      expect(saved.callPlan?.version).toBe(version);
-      expect(entries.every(e=>'batchIndex' in e && e.batchIndex === 0)).toBe(true);
-    } else {
-      expect(proposal.kind).toBe('progress');
-      expect(proposal.message).toContain('64 KiB');
-      expect(proposal.tool).toBeUndefined();
-      expect(saved.callPlan?.version).toBe(1);
-      expect(saved.toolBatchMode).toBeUndefined();
-      expect(refusedBatchKey(saved, 'op')).toBeTruthy();
-      for (const e of entries) {
-        if (!('rejection' in e)) throw Error('oversize proposal dispatched');
-        expect(JSON.parse(e.rejection)).toMatchObject({ status:'BATCH_ABORTED', executed:false });
-      }
-      expect(()=>replayNativeCalls(saved.callPlan,c,'op')).toThrow();
+    const ops = [
+      make([{ op: 'write', path: 'a.ts', content: 'changed', expectedHash: a }]),
+      make([version === 4 ? patch : { ...first, path: 'b.ts' }], 'two'),
+    ];
+    const items = ops.map((c) => ({
+      type: 'function_call',
+      name: c.name,
+      call_id: c.id,
+      arguments: JSON.stringify(c.arguments),
+    }));
+    const c = { ...original, calls: ops, items };
+    const names = ['workspace.edit', 'workspace.read'];
+    const tools = nativeToolSchemas(names);
+    const issued = {
+      packet: {
+        workspaceAccess: { partial: false, revisionHash: b },
+        availableToolCallSchema: userToolContextSchema(names),
+      },
+      fullRevision: false,
+      pins: new Map(),
+      summarized: new Set<number>(),
+      payloads: new Set<number>(),
+      atHead: new Map([
+        ['a.ts', a],
+        ['b.ts', a],
+      ]),
+    };
+    const wire = buildNativeConversation({
+      provider: 'openai',
+      prompt,
+      instructions: '',
+      exchanges: [],
+      tools: [...receiptTools(tools)!],
+      maxOutputTokens: 1000,
+    });
+    const eligible = (calls: NativeCompletion['calls'], proof = issued, req = wire) =>
+      canGroupSiblings({ ...c, calls }, calls, req, proof, receiptTools, version);
+    expect(eligible(ops)).toBe(true);
+    expect(proposedSiblingVersion(ops)).toBe(version);
+    const other = version === 3 ? 4 : 3;
+    expect(disjointEdits(ops, other)).toBeUndefined();
+    expect(
+      eligible(ops, {
+        ...issued,
+        packet: { ...issued.packet, workspaceAccess: { partial: true, revisionHash: b } },
+      }),
+    ).toBe(false);
+    for (const broken of [
+      { status: 'incomplete' },
+      { call_id: ops[0]!.id },
+      { arguments: JSON.stringify(ops[0]!.arguments) },
+      { arguments: items[1]!.arguments.replace('{', '{"edits":[],') },
+    ]) {
+      expect(
+        canGroupSiblings(
+          { ...c, items: [items[0]!, { ...items[1]!, ...broken }] },
+          ops,
+          wire,
+          issued,
+          receiptTools,
+          version,
+        ),
+      ).toBe(false);
     }
-  }
-  const empty = recordNativeCalls(build(0), null, 'op', grants);
-  expect(empty.toolBatchMode).toBeUndefined();
-  expect(replayNativeCalls(empty.callPlan, empty, 'op')).toBeUndefined();
-});
+    const limited = {
+      ...issued,
+      packet: { ...issued.packet, deliveryProgress: { targets: [{ path: 'a.ts' }] } },
+    };
+    expect(eligible(ops, limited)).toBe(false);
+    expect(eligible(ops, { ...issued, fullRevision: true })).toBe(false);
+    expect(eligible(ops, { ...issued, atHead: new Map([['a.ts', a]]) })).toBe(false);
+    expect(
+      eligible(ops, {
+        ...issued,
+        atHead: new Map([
+          ['a.ts', b],
+          ['b.ts', a],
+        ]),
+      }),
+    ).toBe(false);
+    expect(eligible(ops, issued, request)).toBe(false);
+    const narrowed = JSON.parse(
+      JSON.stringify(wire).replaceAll(version === 3 ? '"replace"' : '"patch"', '"other"'),
+    );
+    expect(eligible(ops, issued, narrowed)).toBe(false);
+    const smaller = JSON.parse(JSON.stringify(issued.packet).replaceAll('"patch"', '"other"'));
+    expect(eligible(ops, { ...issued, packet: smaller })).toBe(false);
+    const valid = ops[1]!;
+    for (const second of [
+      { ...valid, notDeclared: true as const },
+      { ...valid, id: ops[0]!.id },
+      { ...valid, providerId: ops[0]!.providerId },
+      { ...valid, name: 'workspace_read' },
+      make(valid.arguments.edits, 'two', { expectedRevisionHash: a }),
+      make([{ ...patch, hunks: [] }], 'two'),
+      make([{ ...patch, hunks: Array(17).fill(patch.hunks[0]) }], 'two'),
+      make([{ ...patch, path: 'A.ts' }], 'two'),
+      make([...valid.arguments.edits, { op: 'delete', path: 'c.ts', expectedHash: a }], 'two'),
+      make(
+        [...valid.arguments.edits, { op: 'append', path: 'c.ts', expectedHash: a, content: 'x' }],
+        'two',
+      ),
+      make(
+        [
+          ...valid.arguments.edits,
+          { op: 'create', path: 'c.ts', expectedHash: null, content: 'x' },
+        ],
+        'two',
+      ),
+    ])
+      expect(disjointEdits([ops[0]!, second], version)).toBeUndefined();
+    const many = [
+      ...ops,
+      ...Array.from({ length: 7 }, (_, i) => make([{ ...first, path: 'p' + i }], String(i))),
+    ];
+    expect(disjointEdits(many.slice(0, 8), version)).toBeDefined();
+    expect(disjointEdits(many, version)).toBeUndefined();
+    // A schema and an opt-in cannot substitute for a sealed transcript.
+    expect(bindNativeCallGrants(c, wire, true).toolBatchMode).toBe('isolated-reads-v2');
+    const freeze = (x: NativeCompletion) =>
+      recordNativeCalls(x, nativeToolProposal(x, prompt, false, grants), 'op', grants);
+    const prior = freeze(c),
+      saved = freeze({ ...c, toolBatchMode: siblingModes[version] });
+    expect(prior.callPlan?.version).toBe(1);
+    expect(canGroupSiblings(prior, ops, wire, issued, receiptTools, version)).toBe(false);
+    const slots = (x: typeof saved) =>
+      replayNativeCalls(x.callPlan, x, 'op')?.map((e) => ('batchIndex' in e ? e.batchIndex : null));
+    expect(slots(prior)).toEqual([0, 1]);
+    expect(slots(saved)).toEqual([0, 0]);
+    const plan = saved.callPlan;
+    if (plan?.version !== version) throw Error('missing sibling plan');
+    expect(() =>
+      replayNativeCalls(
+        { ...plan, version: other },
+        { ...saved, toolBatchMode: siblingModes[other] },
+        'op',
+      ),
+    ).toThrow();
+    expect(() => replayNativeCalls({ ...plan, transactionHash: a }, saved, 'op')).toThrow();
+    expect(() =>
+      replayNativeCalls(
+        { ...plan, entries: plan.entries.map((e, i) => ({ ...e, batchIndex: i })) },
+        saved,
+        'op',
+      ),
+    ).toThrow();
+    expect(() => replayNativeCalls({ ...plan, version: 2 }, saved, 'op')).toThrow();
+    expect(() =>
+      replayNativeCalls(
+        {
+          version: 1,
+          operationId: 'op',
+          entries: plan.entries.map((e) => ({
+            callId: e.callId,
+            wireIndex: e.wireIndex,
+            rejection: 'invalid',
+          })),
+        },
+        saved,
+        'op',
+      ),
+    ).toThrow();
+    expect(() => replayNativeCalls({ ...plan, sourceHash: a }, saved, 'op')).toThrow();
+    expect(() => replayNativeCalls(undefined, saved, 'op')).toThrow();
+    expect(() => replayNativeCalls(plan, { ...saved, provider: 'google' }, 'op')).toThrow();
+    expect(() => replayNativeCalls(plan, { ...saved, items: [] }, 'op')).toThrow();
+    expect(() =>
+      replayNativeCalls(plan, { ...saved, calls: [...saved.calls].reverse() }, 'op'),
+    ).toThrow();
+  },
+);
+
+it.each([3, 4] as const)(
+  'seals V%i only when the whole proposal fits, including UTF-8 commentary and metadata',
+  (version) => {
+    const build = (bytes: number, message = ''): NativeCompletion => {
+      const calls = ['a.ts', 'b.ts'].map((path, i) => {
+        const content = '测'.repeat(3000) + 'x'.repeat(Math.floor((bytes + i) / 2));
+        return make(
+          [
+            {
+              path,
+              expectedHash: a,
+              ...(version === 4 && i === 1
+                ? { op: 'patch', hunks: [{ oldText: 'old', newText: content }] }
+                : { op: 'write', content }),
+            },
+          ],
+          path,
+        );
+      });
+      return {
+        ...original,
+        calls,
+        toolBatchMode: siblingModes[version],
+        items: [
+          ...(message
+            ? [
+                {
+                  type: 'message',
+                  role: 'assistant',
+                  content: [{ type: 'output_text', text: message }],
+                },
+              ]
+            : []),
+          ...calls.map((c) => ({
+            type: 'function_call',
+            name: c.name,
+            call_id: c.id,
+            arguments: JSON.stringify(c.arguments),
+          })),
+        ],
+      };
+    };
+    const propose = (c: NativeCompletion) => nativeToolProposal(c, prompt, false, grants)!;
+    const size = (x: unknown) => Buffer.byteLength(canonicalJson(x));
+    const remaining = 65536 - size(propose(build(0)));
+    for (const [bytes, message, ok] of [
+      [remaining - 1, '', true],
+      [remaining, '', true],
+      [remaining + 1, '', false],
+      [remaining - 700, '测'.repeat(300), false],
+      [0, 'x'.repeat(32768), true],
+      [0, 'x'.repeat(32769), false],
+    ] as const) {
+      const c = build(bytes, message);
+      expect(disjointEdits(c.calls, version)).toBeDefined();
+      const proposal = propose(c);
+      const saved = recordNativeCalls(c, proposal, 'op', grants);
+      expect(saved.items).toEqual(c.items);
+      expect(saved.calls).toEqual(c.calls);
+      const entries = replayNativeCalls(saved.callPlan, saved, 'op')!;
+      expect(entries).toHaveLength(2);
+      if (ok) {
+        expect(proposal.kind).toBe('tool');
+        expect(size(proposal)).toBeLessThanOrEqual(65536);
+        expect(saved.callPlan?.version).toBe(version);
+        expect(entries.every((e) => 'batchIndex' in e && e.batchIndex === 0)).toBe(true);
+      } else {
+        expect(proposal.kind).toBe('progress');
+        expect(proposal.message).toContain('64 KiB');
+        expect(proposal.tool).toBeUndefined();
+        expect(saved.callPlan?.version).toBe(1);
+        expect(saved.toolBatchMode).toBeUndefined();
+        expect(refusedBatchKey(saved, 'op')).toBeTruthy();
+        for (const e of entries) {
+          if (!('rejection' in e)) throw Error('oversize proposal dispatched');
+          expect(JSON.parse(e.rejection)).toMatchObject({
+            status: 'BATCH_ABORTED',
+            executed: false,
+          });
+        }
+        expect(() => replayNativeCalls(saved.callPlan, c, 'op')).toThrow();
+      }
+    }
+    const empty = recordNativeCalls(build(0), null, 'op', grants);
+    expect(empty.toolBatchMode).toBeUndefined();
+    expect(replayNativeCalls(empty.callPlan, empty, 'op')).toBeUndefined();
+  },
+);

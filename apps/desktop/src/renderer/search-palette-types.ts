@@ -14,6 +14,8 @@ import type { SearchCommand } from './command-registry.js';
 import type { IconName } from './icons.js';
 export interface SearchPaletteProps {
   open: boolean;
+  initialCategory?: 'all' | 'commands';
+  onCategory?: (category: Category) => void;
   onClose: () => void;
   commands: SearchCommand[];
   messageTaskId: string | null;

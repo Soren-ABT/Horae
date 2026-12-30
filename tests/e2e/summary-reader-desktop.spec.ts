@@ -151,8 +151,23 @@ test('complete published summary survives streaming, search, completion and tran
       )
       .toBeGreaterThan(0.9);
     await capture('search');
-    await find.press('Escape');
+    await find.evaluate((field) => {
+      for (const extra of [{ isComposing: true }, { keyCode: 229 }]) {
+        field.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Escape',
+            bubbles: true,
+            cancelable: true,
+            ...extra,
+          }),
+        );
+      }
+    });
+    await expect(find).toBeFocused();
+    await page.keyboard.down('Escape');
     await expect(find).toBeHidden();
+    await page.keyboard.down('Escape');
+    await page.keyboard.up('Escape');
     await expect(reader).toBeVisible();
     const offset = await view.evaluate((node) => node.scrollTop);
     await button('切换到原文').click();
@@ -178,17 +193,73 @@ test('complete published summary survives streaming, search, completion and tran
     await nav.getByRole('button').first().click();
     await width(760);
     await expect(reader.getByRole('combobox')).toBeVisible();
-    await page.evaluate(() => (document.documentElement.dataset.colorScheme = 'dark'));
+    await page.evaluate(() => {
+      document.documentElement.dataset.colorScheme = 'dark';
+      document.documentElement.style.setProperty('--app-ui-scale', '1.25');
+    });
+    await expect(reader).toBeInViewport({ ratio: 0.99 });
+    expect((await reader.boundingBox())!.y).toBeGreaterThanOrEqual(42);
     await capture('narrow-dark');
+    // Locate the actual text in both presentations. The source pre element
+    // spans the entire document even when the selected occurrence is offscreen.
+    const lastMatchVisible = async () => {
+      await expect(reader.locator('.summary-find')).toContainText('85 / 85');
+      await expect
+        .poll(() =>
+          view.evaluate((viewport) => {
+            const nodes = document.createTreeWalker(viewport, NodeFilter.SHOW_TEXT);
+            const label = '样本 85 · 保留原始登记编号';
+            for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+              const at = node.textContent?.indexOf(label) ?? -1;
+              if (at < 0) continue;
+              const match = document.createRange();
+              match.setStart(node, at + '样本 85 · 保留'.length);
+              match.setEnd(node, at + label.length);
+              const rect = match.getBoundingClientRect();
+              const bounds = viewport.getBoundingClientRect();
+              return rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1;
+            }
+            return false;
+          }),
+        )
+        .toBe(true);
+    };
+    await page.keyboard.press('Control+f');
+    await find.fill('原始登记编号');
+    await expect(reader.locator('.summary-find')).toContainText('1 / 85');
+    await find.press('Shift+Enter');
+    await lastMatchVisible();
+    await button('切换到原文').click();
+    await lastMatchVisible();
+    await button('显示排版').click();
+    await lastMatchVisible();
     await page.keyboard.press('Escape');
+    await expect(find).toBeHidden();
+    await reader.getByRole('combobox').selectOption('0');
+    const box = (await view.boundingBox())!;
+    await page.mouse.move(box.x + 10, box.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(3, 140);
+    await page.mouse.up();
+    await expect(reader).toBeVisible();
+    await page.mouse.down();
+    await expect(reader).toBeVisible();
+    await page.mouse.up();
     await expect(reader).toBeHidden();
     await expect(button('打开摘要阅读器')).toBeFocused();
     await width(1472);
-    await page.evaluate(() => (document.documentElement.dataset.colorScheme = 'light'));
+    await page.evaluate(() => {
+      document.documentElement.dataset.colorScheme = 'light';
+      document.documentElement.style.setProperty('--app-ui-scale', '1');
+    });
     const chatMenu = page.getByLabel('当前聊天菜单', { exact: true });
     await chatMenu.click();
     await page.getByRole('menuitem', { name: '摘要显示方式' }).press('ArrowRight');
     const expanded = page.getByRole('menuitemradio', { name: /始终展开/ });
+    await expect(expanded).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menuitem', { name: '摘要显示方式' })).toBeFocused();
+    await page.keyboard.press('ArrowRight');
     await expect(expanded).toBeVisible();
     await capture('mode');
     await expanded.click();

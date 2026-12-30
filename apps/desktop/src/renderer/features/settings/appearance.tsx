@@ -1,3 +1,4 @@
+import './appearance-preview.css';
 import { t } from '../../i18n.js';
 import { useSyncExternalStore } from 'react';
 import {
@@ -70,6 +71,15 @@ const sizeFields = [
   { key: 'codeSize', id: 'code-font-size', label: '代码字号', min: 11, max: 20 },
 ] as const;
 
+function PreviewWindow({ split = false }: { split?: boolean }) {
+  return (
+    <span className={split ? 'st-preview-window st-preview-dark-half' : 'st-preview-window'}>
+      <span className="st-preview-nav" />
+      <span className="st-preview-editor" />
+    </span>
+  );
+}
+
 function PreviewOptions<T extends string>({
   label,
   name,
@@ -97,10 +107,8 @@ function PreviewOptions<T extends string>({
               onChange={() => onChange(option.value)}
             />
             <span className="st-appearance-preview" data-preview={option.value} aria-hidden="true">
-              <span className="st-preview-window" />
-              {option.value === 'system' && (
-                <span className="st-preview-window st-preview-dark-half" />
-              )}
+              <PreviewWindow />
+              {option.value === 'system' && <PreviewWindow split />}
             </span>
             <span className="st-preview-caption">
               {t(option.label)}
@@ -170,6 +178,43 @@ export function AppearanceSettings() {
             />
           }
         />
+        <SettingsRow
+          label={t('界面缩放')}
+          control={
+            <Segmented
+              label={t('界面缩放')}
+              value={String(appearance.uiScale)}
+              options={scaleOptions}
+              onChange={(next) => setAppearance({ uiScale: Number(next) })}
+            />
+          }
+        />
+        <SettingsRow
+          label={t('新聊天输入框')}
+          description={t('对话开始后，输入框会固定在底部。')}
+          control={
+            <Segmented<Appearance['welcomeLayout']>
+              label={t('新聊天输入框')}
+              value={appearance.welcomeLayout}
+              options={[
+                { value: 'docked', label: t('底部'), icon: 'composer-docked' },
+                { value: 'centered', label: t('居中'), icon: 'composer-centered' },
+              ]}
+              onChange={(welcomeLayout) => setAppearance({ welcomeLayout })}
+            />
+          }
+        />
+        <SettingsRow
+          label={t('动态效果')}
+          control={
+            <Segmented
+              label={t('动态效果')}
+              value={appearance.motion}
+              options={motionOptions.map((option) => ({ ...option, label: t(option.label) }))}
+              onChange={(next) => setAppearance({ motion: next })}
+            />
+          }
+        />
       </SettingsCard>
       <details className="st-appearance-advanced">
         <summary>
@@ -190,28 +235,6 @@ export function AppearanceSettings() {
                   label: t(option.label),
                 }))}
                 onChange={(contentFont) => setAppearance({ contentFont })}
-              />
-            }
-          />
-          <SettingsRow
-            label={t('界面缩放')}
-            control={
-              <Segmented
-                label={t('界面缩放')}
-                value={String(appearance.uiScale)}
-                options={scaleOptions}
-                onChange={(next) => setAppearance({ uiScale: Number(next) })}
-              />
-            }
-          />
-          <SettingsRow
-            label={t('动态效果')}
-            control={
-              <Segmented
-                label={t('动态效果')}
-                value={appearance.motion}
-                options={motionOptions.map((option) => ({ ...option, label: t(option.label) }))}
-                onChange={(next) => setAppearance({ motion: next })}
               />
             }
           />

@@ -1,9 +1,18 @@
 import { t } from './i18n.js';
 import { createPortal } from 'react-dom';
-import { useLayoutEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ChatContent } from './features/chat/chat-ui.js';
+import {
+  lazy,
+  Suspense,
+  useLayoutEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { diffLines } from './document-diff.js';
 import { MARKDOWN_PREVIEW_BYTES } from './document-format.js';
+import { watchReadingTarget } from './reading-target.js';
 import './document-reader.css';
 
 type Mode = 'preview' | 'source' | 'changes';
@@ -23,6 +32,10 @@ export interface DocumentReaderProps {
   metadata?: Array<{ label: string; value: string }>;
   selection?: { start: number; end: number };
 }
+
+const ChatContent = lazy(() =>
+  import('./features/chat/chat-content.js').then(({ ChatContent }) => ({ default: ChatContent })),
+);
 
 /** Presentation only: raw source identity and authorization remain with each caller. */
 export function DocumentReader(props: DocumentReaderProps) {
@@ -67,7 +80,7 @@ function Reader({
   );
   const content = useRef<HTMLDivElement>(null);
   const match = useRef<HTMLElement>(null);
-  const locatedMatch = useRef(false);
+  const locatedMatch = useRef<{ start: number; end: number; active: boolean } | null>(null);
   const positions = useRef<Partial<Record<Mode, number>>>({});
   const id = useId();
   const scrollContainer = () => {
@@ -95,12 +108,29 @@ function Reader({
   useLayoutEffect(() => {
     const element = match.current,
       scroll = scrollContainer();
-    if (mode !== 'source' || locatedMatch.current || !element || !scroll) return;
-    const bounds = element.getBoundingClientRect(),
-      container = scroll.getBoundingClientRect();
-    scroll.scrollTop += bounds.top - container.top - scroll.clientHeight / 3;
-    locatedMatch.current = true;
-  }, [mode, selection]);
+    if (!selection) {
+      locatedMatch.current = null;
+      return;
+    }
+    if (mode !== 'source' || !element || !scroll) return;
+    const { start, end } = selection;
+    if (locatedMatch.current?.start !== start || locatedMatch.current.end !== end)
+      locatedMatch.current = { start, end, active: true };
+    const point = locatedMatch.current;
+    if (!point.active) return;
+    const toolbar = element
+      .closest('.document-reader')
+      ?.querySelector<HTMLElement>('.document-reader-toolbar');
+    return watchReadingTarget(
+      scroll,
+      element,
+      () => {
+        point.active = false;
+      },
+      () => Math.max(scroll.clientHeight / 3, (toolbar?.offsetHeight ?? 0) + 8),
+      [element.parentElement, toolbar],
+    );
+  }, [mode, selection?.start, selection?.end]);
   const original = sourceText ?? text;
   const validSelection =
     selection &&
@@ -154,7 +184,9 @@ function Reader({
         {mode === 'changes' ? (
           changes
         ) : mode === 'preview' && markdown && previewWithinLimit ? (
-          <ChatContent text={text} />
+          <Suspense fallback={<pre className="document-reader-source">{text}</pre>}>
+            <ChatContent text={text} />
+          </Suspense>
         ) : (
           <pre className="document-reader-source">
             {mode === 'source' && validSelection ? (

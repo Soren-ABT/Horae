@@ -8,6 +8,18 @@ import type {
 } from '../../contracts/src/mcp-registry.js';
 import type { VideoManifest, VideoUpload } from '../../contracts/src/video.js';
 import { uploadVideo } from './video-upload.js';
+import {
+  ActivateSkillInputSchema,
+  DeactivateSkillInputSchema,
+  SkillCatalogQuerySchema,
+  SkillProfileViewSchema,
+  type ActivateSkillInput,
+  type DeactivateSkillInput,
+  type SkillCatalogQuery,
+  type SkillCatalogView,
+} from '../../contracts/src/desktop-skills.js';
+import type { ActiveSkillRecord, SkillCard } from '../../contracts/src/skills.js';
+import { checkedSkillCatalog, checkedSkillChange } from './desktop-skills.js';
 import type {
   PaperCardsQuery,
   PaperHeadersQuery,
@@ -19,12 +31,22 @@ import type {
   PaperReceipt,
 } from '../../contracts/src/paper-search.js';
 import type { z } from 'zod';
-import type { ContextSummary, GlobalMemoryCommand, GlobalMemoryView } from '../../contracts/src/global-memory.js';
+import type {
+  ContextSummary,
+  GlobalMemoryCommand,
+  GlobalMemoryView,
+} from '../../contracts/src/global-memory.js';
 
 export interface IntegrationController {
+  skillProfile(): Promise<SkillCard[]>;
+  skillCatalog(query: SkillCatalogQuery): Promise<SkillCatalogView>;
+  activateSkill(input: ActivateSkillInput): Promise<ActiveSkillRecord>;
+  deactivateSkill(input: DeactivateSkillInput): Promise<ActiveSkillRecord>;
   globalMemory(command: GlobalMemoryCommand): Promise<GlobalMemoryView>;
-  contextSummary(input: {taskId:string}): Promise<ContextSummary>;
-  agentMd(command: import('../../contracts/src/agent-md.js').AgentMdCommand): Promise<import('../../contracts/src/agent-md.js').AgentMdSettings>;
+  contextSummary(input: { taskId: string }): Promise<ContextSummary>;
+  agentMd(
+    command: import('../../contracts/src/agent-md.js').AgentMdCommand,
+  ): Promise<import('../../contracts/src/agent-md.js').AgentMdSettings>;
   paperCards(input: z.input<typeof PaperCardsQuery>): Promise<PaperCard[]>;
   paperCardHeaders(input: z.input<typeof PaperHeadersQuery>): Promise<PaperCardHeader[]>;
   savePaper(input: SavePaper): Promise<PaperReceipt>;
@@ -46,9 +68,34 @@ export function integrationController(port: {
   request<T>(method: string, input?: unknown): Promise<T>;
 }): IntegrationController {
   return {
-    agentMd: (command) => port.request('desktop.agentMd',command),
-    globalMemory: (command) => port.request('desktop.globalMemory',command),
-    contextSummary: (input) => port.request('desktop.contextSummary',input),
+    skillProfile: async () =>
+      SkillProfileViewSchema.parse(
+        await port.request('desktop.manageSkills', { action: 'profile' }),
+      ),
+    skillCatalog: async (query) => {
+      const scope = SkillCatalogQuerySchema.parse(query);
+      const reply = await port.request('desktop.manageSkills', { ...scope, action: 'catalog' });
+      return checkedSkillCatalog(scope, reply);
+    },
+    activateSkill: async (input) => {
+      const selection = ActivateSkillInputSchema.parse(input);
+      const reply = await port.request('desktop.manageSkills', {
+        ...selection,
+        action: 'activate',
+      });
+      return checkedSkillChange(selection, reply);
+    },
+    deactivateSkill: async (input) => {
+      const selection = DeactivateSkillInputSchema.parse(input);
+      const reply = await port.request('desktop.manageSkills', {
+        ...selection,
+        action: 'deactivate',
+      });
+      return checkedSkillChange(selection, reply);
+    },
+    agentMd: (command) => port.request('desktop.agentMd', command),
+    globalMemory: (command) => port.request('desktop.globalMemory', command),
+    contextSummary: (input) => port.request('desktop.contextSummary', input),
     paperCards: (input) => port.request('desktop.paperCards', input),
     paperCardHeaders: (input) => port.request('desktop.paperCardHeaders', input),
     savePaper: (input) => port.request('desktop.savePaper', input),

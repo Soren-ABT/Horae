@@ -10,6 +10,7 @@ import {
   KNOWLEDGE_LIMITS,
   KNOWLEDGE_PROTOCOL,
   KnowledgeBindingSchema,
+  KnowledgeRankingSchema,
   KnowledgeToolCallSchema,
   KnowledgeToolResultSchema,
   type KnowledgeBinding,
@@ -66,8 +67,8 @@ async function withService<T>(
         '--generation',
         generationHash,
         ...(scopeHash ? ['--scope', scopeHash] : []),
-        ...(options.ranking === 'research-v1' || options.ranking === 'research-v2'
-          ? ['--' + options.ranking]
+        ...(options.ranking && options.ranking !== 'standard-v1'
+          ? ['--' + KnowledgeRankingSchema.parse(options.ranking)]
           : []),
       ],
       cwd: dirname(server),

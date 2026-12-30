@@ -13,7 +13,10 @@ import {
   modelParameterIssue,
   type ModelParameters,
 } from '../../../../../packages/contracts/src/model-parameters.js';
-import { resourceRoleIssue } from '../../../../../packages/contracts/src/resource-eligibility.js';
+import {
+  resourceRoleIssue,
+  supportsEmbedding,
+} from '../../../../../packages/contracts/src/resource-eligibility.js';
 import { resourceError, roleIssueLabel } from './resource-presentation.js';
 import { modelEditorDefaults, type ModelEditorValues } from './model-editor-defaults.js';
 export type ModelEntryEditorProps = {
@@ -24,6 +27,47 @@ export type ModelEntryEditorProps = {
   onSave: (value: SaveModelEntryInput) => Promise<void>;
   onCancel: () => void;
 };
+
+function useEmbeddingEditor(
+  connection: ApiConnectionSummary,
+  initial: ModelEntrySummary | undefined,
+  role?: ResourceRole | null,
+) {
+  const [structuredText, setStructuredText] = useState(
+    initial?.capabilities.structuredText ?? role !== 'EMBEDDING',
+  );
+  const [embedding, setEnabled] = useState(
+    initial ? !!initial.capabilities.embedding : role === 'EMBEDDING',
+  );
+  const [embeddingDimensions, setEmbeddingDimensions] = useState(
+    initial?.capabilities.embedding?.dimensions.toString() ?? '',
+  );
+  const [embeddingVersion, setEmbeddingVersion] = useState(
+    initial?.capabilities.embedding?.version ?? '1',
+  );
+  const canSendInputType = supportsEmbedding(connection, true);
+  const [sendInputType, setSendInputType] = useState(
+    initial?.capabilities.embedding?.sendInputType === true,
+  );
+  return {
+    structuredText,
+    setStructuredText,
+    embedding,
+    setEmbedding: (enabled: boolean) => {
+      setEnabled(enabled);
+      // A new embedding entry must not become the implicit default for chat.
+      if (!enabled || (!initial && !role)) setStructuredText(!enabled);
+    },
+    embeddingDimensions,
+    setEmbeddingDimensions,
+    embeddingVersion,
+    setEmbeddingVersion,
+    canSendInputType,
+    sendInputType: canSendInputType && sendInputType,
+    setSendInputType,
+  };
+}
+
 export function useModelEntryEditorController({
   initial,
   connection,
@@ -50,25 +94,25 @@ export function useModelEntryEditorController({
     initial,
     edits,
   );
-  const [structuredText, setStructuredText] = useState(
-    initial?.capabilities.structuredText ?? role !== 'EMBEDDING',
-  );
   const [vision, setVision] = useState(initial?.capabilities.vision ?? false);
-  const [embedding, setEmbedding] = useState(!!initial?.capabilities.embedding);
-  const [embeddingDimensions, setEmbeddingDimensions] = useState(
-    initial?.capabilities.embedding?.dimensions ?? 1024,
-  );
-  const [embeddingVersion, setEmbeddingVersion] = useState(
-    initial?.capabilities.embedding?.version ?? '1',
-  );
+  const embeddingEditor = useEmbeddingEditor(connection, initial, role);
+  const { structuredText, embedding, embeddingDimensions, embeddingVersion } = embeddingEditor;
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const [error, setError] = useState('');
   const save = async () => {
     if (pending.current) return;
+    if (!structuredText && !embedding) return setError(t('请选择文本回复或 Embeddings 能力。'));
+    if (embedding && !supportsEmbedding(connection, embeddingEditor.sendInputType))
+      return setError(roleIssueLabel('EMBEDDING_PROVIDER_UNSUPPORTED'));
+    const dimensions = Number(embeddingDimensions);
+    if (embedding && (!Number.isInteger(dimensions) || dimensions < 1 || dimensions > 3072))
+      return setError(t('请填写 1 到 3072 之间的整数维度。'));
+    if (embedding && (!embeddingVersion.trim() || embeddingVersion.trim().length > 100))
+      return setError(t('请填写 1 到 100 个字符的向量模型版本。'));
     const windowTokens = parseContextTokens(contextTokens);
     if (windowTokens === null) return setError(t('请输入 1,024 到 10,000,000 之间的整数。'));
-    if (!embedding && windowTokens - maxOutputTokens < MIN_MODEL_INPUT_TOKENS)
+    if (structuredText && windowTokens - maxOutputTokens < MIN_MODEL_INPUT_TOKENS)
       return setError(
         t('预留输出后，至少需要 4,096 个 token 用于输入。请增大上下文窗口或降低输出上限。'),
       );
@@ -78,33 +122,35 @@ export function useModelEntryEditorController({
       apiConnectionId: connection.id,
       model: model.trim(),
       label: label.trim() || model.trim().slice(0, 128),
-      parameters,
+      // Keep dormant settings on existing entries. The embedding runtime reserves its own output.
+      parameters: structuredText ? parameters : (initial?.parameters ?? {}),
       maxOutputTokens,
       capabilities: {
         contextTokens: windowTokens,
         structuredText,
-        nativeTools,
-        vision,
+        nativeTools: structuredText && nativeTools,
+        vision: structuredText && vision,
         ...(embedding
           ? {
               embedding: {
-                dimensions: embeddingDimensions,
+                dimensions,
                 version: embeddingVersion,
                 normalization: 'L2',
+                ...(embeddingEditor.sendInputType ? { sendInputType: true } : {}),
               },
             }
           : {}),
       },
       enabled: initial?.enabled ?? true,
     });
-    if (!parsed.success || modelParameterIssue(connection.provider, parameters))
+    if (!parsed.success || modelParameterIssue(connection.provider, parsed.data.parameters))
       return setError(t('请检查模型 ID 和参数范围。'));
     if (role && !initial) {
       const issue = resourceRoleIssue(role, parsed.data, connection);
       if (issue) return setError(roleIssueLabel(issue));
     }
-    if (!structuredText && !embedding) return setError(t('请选择文本回复或 Embeddings 能力。'));
     if (
+      structuredText &&
       parameters.thinking === 'enabled' &&
       (parameters.thinkingBudgetTokens ?? 2048) >= maxOutputTokens
     )
@@ -144,18 +190,11 @@ export function useModelEntryEditorController({
     setMaxOutputTokens: (value: number) => setEdits((v) => ({ ...v, maxOutputTokens: value })),
     contextTokens,
     setContextTokens: (value: string) => setEdits((v) => ({ ...v, contextTokens: value })),
-    structuredText,
-    setStructuredText,
+    ...embeddingEditor,
     nativeTools,
     setNativeTools: (value: boolean) => setEdits((v) => ({ ...v, nativeTools: value })),
     vision,
     setVision,
-    embedding,
-    setEmbedding,
-    embeddingDimensions,
-    setEmbeddingDimensions,
-    embeddingVersion,
-    setEmbeddingVersion,
     busy,
     error,
     save,

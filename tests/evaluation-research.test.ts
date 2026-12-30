@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { beforeAll, describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
@@ -28,10 +28,12 @@ const { readEvaluationTrace } = (await import(
   new URL('../dist/packages/control/src/evaluation-trace.js', import.meta.url).href
 )) as typeof import('../packages/control/src/evaluation-trace.js');
 const root = 'research/evaluation-safety-implementation-guide-20261106/tasks/';
-const cards = normalizeTaskCards([
-  ...JSON.parse(readFileSync(root + 'development.json', 'utf8')),
-  ...JSON.parse(readFileSync(root + 'heldout.json', 'utf8')),
-]);
+function loadTaskCards() {
+  return normalizeTaskCards([
+    ...JSON.parse(readFileSync(root + 'development.json', 'utf8')),
+    ...JSON.parse(readFileSync(root + 'heldout.json', 'utf8')),
+  ]);
+}
 // Scripted provider sees public inputs and actual tool observations, never the coordinator gold.
 function solve(id: string, x: any): unknown {
   const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
@@ -90,7 +92,11 @@ function solve(id: string, x: any): unknown {
   if (id.startsWith('code-') && x.task) return { done: true };
   return { value: x.values ? sum(x.values) : sum(x.records.map((r: any) => r.value)) };
 }
-describe('research task suite and diagnostics', () => {
+describe.skipIf(process.env.HORAE_TEST_INPUTS === 'checkout')('research task suite', () => {
+  let cards: ReturnType<typeof loadTaskCards>;
+  beforeAll(() => {
+    cards = loadTaskCards();
+  });
   it('prepares a multi-minute comparison on the same writer lease', async () => {
     const e = await evaluationFixture();
     await e.client.close();
@@ -407,6 +413,9 @@ describe('research task suite and diagnostics', () => {
     },
     600000,
   );
+});
+
+describe('research diagnostics', () => {
   it('offers discriminating alternatives and retains zero-gain candidates instead of declaring an innovation', async () => {
     const e = await evaluationFixture();
     try {

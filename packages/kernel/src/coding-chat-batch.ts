@@ -1,4 +1,4 @@
-import { disjointEdits,siblingVersion } from './coding-chat-siblings.js';
+import { disjointEdits, siblingVersion } from './coding-chat-siblings.js';
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../../contracts/src/index.js';
 import { hasDuplicateJsonKeys } from '../../contracts/src/json-member-keys.js';
@@ -31,10 +31,9 @@ export function sharedEdit(exchange: ChatExchange, index: number) {
   const { completion, slots, pointers, results } = exchange;
   const { calls } = completion;
   const first = results[0];
-  const version=siblingVersion(completion.toolBatchMode);
+  const version = siblingVersion(completion.toolBatchMode);
   if (
-    (completion.toolBatchMode !== 'atomic-replacements-v1' &&
-      !version) ||
+    (completion.toolBatchMode !== 'atomic-replacements-v1' && !version) ||
     !first ||
     slots?.length !== calls.length ||
     !slots.every((slot) => slot === 0) ||
@@ -69,8 +68,7 @@ export function sharedEdit(exchange: ChatExchange, index: number) {
       }
       const status = first.failed ? 'CONFLICT' : 'OK';
       if (!record(value) || value.status !== status) return;
-      const atomicEdit =
-        (version?'v'+version+'.':'') + binding(calls);
+      const atomicEdit = (version ? 'v' + version + '.' : '') + binding(calls);
       const content = JSON.stringify({ ...value, atomicEdit });
       const shared = alias(status, index);
       return {
@@ -137,9 +135,13 @@ export function restoredCall(pair: ChatPair, expand: (args: unknown) => unknown)
       });
     }
     if (!pair.members) return calls[0];
-    const version = pair.atomicEdit?.startsWith('v3.')?3:pair.atomicEdit?.startsWith('v4.')?4:undefined;
-    if ((version?'v'+version+'.':'') + binding(calls) !== pair.atomicEdit) return;
-    const combined = version ? disjointEdits(calls,version) : atomicReplacements(calls);
+    const version = pair.atomicEdit?.startsWith('v3.')
+      ? 3
+      : pair.atomicEdit?.startsWith('v4.')
+        ? 4
+        : undefined;
+    if ((version ? 'v' + version + '.' : '') + binding(calls) !== pair.atomicEdit) return;
+    const combined = version ? disjointEdits(calls, version) : atomicReplacements(calls);
     if (combined) return { ...calls[0]!, arguments: combined.arguments };
   } catch {
     // Bad JSON or an unresolved pin cannot establish an atomic receipt.

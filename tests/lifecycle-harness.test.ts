@@ -332,10 +332,7 @@ it('keeps actual DIRECT and DISCOVER tool continuations within the revised bound
       trials.push({ arm: task.arm, outcome });
       wireByArm.push({ arm: task.arm, attempts: wire.attempts });
       writeFileSync(
-        join(
-          'research/lifecycle-architecture-audit-20261110',
-          `l5-harness-multiturn-${task.arm}-${Date.now()}.json`,
-        ),
+        join(f.directory, `l5-harness-multiturn-${task.arm}-${Date.now()}.json`),
         JSON.stringify(
           {
             kind: 'SDK_FAKE_TRANSPORT_MECHANISM_ONLY',
@@ -628,10 +625,7 @@ function assertFakeDelivery(plan: any, task: any, outcome: any, wire: any) {
       );
     const terminal = get('evaluation-trial-closed', task.trialId);
     writeFileSync(
-      join(
-        'research/lifecycle-architecture-audit-20261110',
-        `l5-harness-host-diagnostic-${Date.now()}.json`,
-      ),
+      join(dirname(plan.dataDir), `l5-harness-host-diagnostic-${Date.now()}.json`),
       JSON.stringify(
         {
           kind: 'SDK_FAKE_TRANSPORT_MECHANISM_ONLY',

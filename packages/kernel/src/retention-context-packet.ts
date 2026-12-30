@@ -134,10 +134,16 @@ export function managerContextArtifactRetention(format: string, raw: unknown) {
     /BEGIN_CONTEXT_PACKET\n([\s\S]*?)\nEND_CONTEXT_PACKET/,
   );
   if (!match) return undefined;
-  const manifest=z.strictObject({agentMd:AgentMdManifestSchema.optional(),managerGuides:z.array(
-    z.strictObject({name:z.string(),hash:Hash,bytes:Count})).optional()}).parse(value.manifest);
+  const manifest = z
+    .strictObject({
+      agentMd: AgentMdManifestSchema.optional(),
+      managerGuides: z
+        .array(z.strictObject({ name: z.string(), hash: Hash, bytes: Count }))
+        .optional(),
+    })
+    .parse(value.manifest);
   return combineRetention(
-    retentionResult(referencedArtifacts(manifest,[['agentMd.sources.*.hash','opaque']])),
+    retentionResult(referencedArtifacts(manifest, [['agentMd.sources.*.hash', 'opaque']])),
     managerPacket(JSON.parse(match[1]!)),
     value.packet == null ? undefined : managerPacket(value.packet),
   );

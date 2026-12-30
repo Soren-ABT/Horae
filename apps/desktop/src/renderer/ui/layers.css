@@ -1,0 +1,228 @@
+/* The overlay covers interactions across the app. Leave room above the panel
+   for the native window controls, including at elevated interface zoom. */
+.ui-dialog-layer[role='presentation'] {
+  --layer-top: max(42px, env(titlebar-area-height, 0px));
+  --layer-gutter: clamp(var(--space-3), 3vmin, var(--space-6));
+  --layer-scrim: color-mix(in srgb, var(--text) 18%, transparent);
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-dialog);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(var(--layer-top) + var(--space-3)) var(--layer-gutter) var(--layer-gutter);
+  background: transparent;
+  backdrop-filter: none;
+  overscroll-behavior: contain;
+}
+
+.ui-dialog-layer.attachment-picker-overlay {
+  z-index: var(--z-picker);
+}
+
+:root[data-color-scheme='dark'] .ui-dialog-layer {
+  --layer-scrim: color-mix(in srgb, var(--text-inverse) 60%, transparent);
+}
+
+.ui-dialog-layer::before {
+  content: '';
+  position: absolute;
+  inset: var(--layer-top) 0 0;
+  pointer-events: none;
+  background: var(--layer-scrim);
+}
+
+.ui-dialog-layer > [aria-modal='true'] {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+  max-height: 100%;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sheet);
+  background: var(--surface);
+  box-shadow: var(--shadow-overlay);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.ui-dialog-layer > .rename-dialog {
+  width: min(400px, 100%);
+}
+
+.ui-dialog-layer > .project-dialog {
+  padding: clamp(var(--space-4), 3.5vmin, var(--space-6));
+  gap: var(--space-4);
+}
+
+.ui-dialog-layer .project-root-row {
+  flex: none;
+  border-color: var(--line-strong);
+  border-radius: var(--radius-lg);
+}
+
+.ui-dialog-layer .project-root-row strong {
+  font-size: var(--text-sm);
+}
+
+.ui-dialog-layer .project-root-row :is(small, button),
+.ui-dialog-layer .project-dialog .form-note {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.ui-dialog-layer .project-root-row button.selected {
+  color: var(--accent-strong);
+}
+
+.ui-dialog-layer
+  :is(.project-dialog, .hp-dialog)
+  :is(input, textarea, select):not([type='checkbox'], [type='radio']) {
+  color: var(--text);
+  background-color: var(--surface);
+  border-color: var(--line-strong);
+}
+
+.ui-dialog-layer :is(.project-dialog, .hp-dialog) input::placeholder {
+  color: var(--text-secondary);
+}
+
+.ui-dialog-layer .primary-button {
+  background-color: var(--text);
+  color: var(--text-inverse);
+}
+
+.ui-dialog-layer .primary-button:enabled:hover {
+  background-color: color-mix(in srgb, var(--text) 86%, var(--surface));
+}
+
+.ui-dialog-layer :is(button, input, textarea, select, summary, a[href]):focus-visible,
+:root [role='menu'] :is(button, [role='menuitem']):focus-visible {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: -2px;
+}
+
+.ui-dialog-layer :is(input, textarea):focus-visible:not([type='checkbox'], [type='radio']) {
+  outline-offset: -1px;
+}
+
+.ui-dialog-layer button:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+/* Native popovers already handle stacking. Keep controls in reach near edges. */
+.sidebar-menu > [role='menu'][popover] {
+  position-try-fallbacks:
+    flip-block,
+    flip-inline,
+    flip-block flip-inline;
+  max-width: calc(100dvw / var(--app-ui-scale, 1) - var(--space-4));
+  max-height: calc(100dvh / var(--app-ui-scale, 1) - var(--space-4));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--radius-lg);
+  overflow-wrap: anywhere;
+}
+
+.desktop-menubar .desktop-menu-popup,
+.app-rail .profile-popover {
+  max-height: calc(100dvh / var(--app-ui-scale, 1) - 120px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--line-strong);
+  border-radius: var(--radius-popup);
+  box-shadow: var(--shadow-menu);
+}
+
+.app-rail .profile-divider {
+  background-color: var(--line);
+}
+
+@supports (anchor-name: --active-menu-trigger) {
+  .desktop-menu-trigger[aria-expanded='true'] {
+    anchor-name: --active-menu-trigger;
+  }
+  .desktop-menubar .desktop-menu-popup {
+    position: fixed;
+    inset: auto;
+    position-anchor: --active-menu-trigger;
+    position-area: bottom span-right;
+    justify-self: start;
+    position-try-fallbacks: flip-inline;
+    margin-top: var(--space-1);
+    width: max-content;
+    max-width: calc(100dvw / var(--app-ui-scale, 1) - var(--space-4));
+  }
+}
+
+.app-rail .profile-shortcut {
+  color: var(--text-secondary);
+}
+
+.sidebar .rail-more[open] > [role='menu'] {
+  max-height: calc(100dvh / var(--app-ui-scale, 1) - 282px);
+  overscroll-behavior: contain;
+  border-radius: var(--radius-lg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion='reduced']) .ui-dialog-layer::before {
+    animation: layer-scrim-in var(--motion-fast) var(--ease-out);
+  }
+
+  :root:not([data-motion='reduced']) .ui-dialog-layer > [aria-modal='true'] {
+    animation: layer-sheet-in var(--motion-base) var(--ease-out);
+  }
+
+  :root:not([data-motion='reduced'])
+    :is(
+      .hp-menu-surface,
+      .desktop-menu-popup,
+      .profile-popover,
+      .rail-more[open] > [role='menu'],
+      .sidebar-menu > :popover-open,
+      .project-navigation-popover:popover-open,
+      .scheduled-popover,
+      .scheduled-menu:popover-open,
+      .title-conversation-menu[open] > [role='menu'],
+      .side-summary-menu[open] > [role='menu'],
+      .work-inspector-menu,
+      .workspace-tab-picker,
+      .message-more > [role='menu']
+    ) {
+    animation: layer-menu-in var(--motion-fast) var(--ease-out);
+  }
+}
+
+@keyframes layer-scrim-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes layer-sheet-in {
+  from {
+    opacity: 0;
+    translate: 0 var(--space-1);
+    scale: 0.985;
+  }
+}
+@keyframes layer-menu-in {
+  from {
+    opacity: 0;
+    scale: 0.98;
+  }
+}
+
+@media (forced-colors: active) {
+  .ui-dialog-layer > [aria-modal='true'],
+  [role='menu'] {
+    border-color: CanvasText;
+  }
+  .ui-dialog-layer :focus-visible,
+  :root [role='menu'] button:focus-visible {
+    outline-color: Highlight;
+  }
+}

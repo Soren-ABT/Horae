@@ -1,7 +1,8 @@
 import { t } from '../../i18n.js';
 import { useState } from 'react';
 import { Icon } from '../../icons.js';
-import type { LibraryFilter } from './knowledge-library.js';
+import type { LibraryFilter, LibrarySearchScope } from './library-query.js';
+import './library-search.css';
 export function LayoutIcon({ list = false }: { list?: boolean }) {
   return (
     <svg
@@ -24,25 +25,33 @@ export function LayoutIcon({ list = false }: { list?: boolean }) {
 export function LibrarySearch({
   query,
   setQuery,
+  scope,
+  setScope,
+  invalid,
   typeFilter,
   changeFilter,
 }: {
   query: string;
   setQuery: (value: string) => void;
+  scope: LibrarySearchScope;
+  setScope: (value: LibrarySearchScope) => void;
+  invalid: boolean;
   typeFilter: LibraryFilter;
   changeFilter: (value: LibraryFilter) => void;
 }) {
   const [composition, setComposition] = useState<string | null>(null);
+  const content = scope === 'content';
   return (
     <>
       <div className="library-search">
         <Icon name="search" />
 
         <input
-          aria-label={t('搜索资料名称')}
+          aria-label={content ? t('搜索资料正文') : t('搜索资料名称')}
+          aria-invalid={invalid || undefined}
           value={composition ?? query}
           maxLength={256}
-          placeholder={t('搜索名称、路径或来源')}
+          placeholder={content ? t('在本机搜索正文') : t('搜索名称、路径或来源')}
           onCompositionStart={(event) => setComposition(event.currentTarget.value)}
           onCompositionEnd={(event) => {
             setComposition(null);
@@ -66,6 +75,18 @@ export function LibrarySearch({
             <Icon name="close" size={14} />
           </button>
         )}
+        <select
+          className="library-search-scope"
+          aria-label={t('搜索范围')}
+          value={scope}
+          onChange={(event) => {
+            setScope(event.currentTarget.value as LibrarySearchScope);
+            event.currentTarget.parentElement?.querySelector('input')?.focus();
+          }}
+        >
+          <option value="metadata">{t('名称')}</option>
+          <option value="content">{t('正文')}</option>
+        </select>
       </div>
       {typeFilter !== 'all' && (
         <button

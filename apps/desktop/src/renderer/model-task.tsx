@@ -75,30 +75,7 @@ export function ModelTaskForm({
   );
 }
 
-export function ModelConfigurationForm({
-  connections,
-  busy,
-  onCreate,
-  submitLabel,
-  initialConnectionKey = '',
-  fixedBudgetMicroUsd,
-  fixedBudgetUnit,
-  canSubmit = true,
-  initialConfiguration,
-  hideTaskTitle = false,
-}: {
-  connections: ConnectionSummary[];
-  busy: string;
-  onCreate: (input: CreateModelTaskInput) => Promise<void>;
-  onConnections: () => void;
-  submitLabel: string;
-  initialConnectionKey?: string;
-  fixedBudgetMicroUsd?: number;
-  fixedBudgetUnit?: 'microUSD' | 'modelCalls';
-  canSubmit?: boolean;
-  initialConfiguration?: CreateModelTaskInput;
-  hideTaskTitle?: boolean;
-}) {
+function useConnectionOptions(connections: ConnectionSummary[]) {
   const [savedConnections, setSavedConnections] = useState<ConnectionSummary[]>([]);
   const connectionGeneration = useRef(0);
   useEffect(() => {
@@ -118,6 +95,40 @@ export function ModelConfigurationForm({
     ...savedConnections,
     ...connections.filter((item) => !savedConnections.some((saved) => saved.id === item.id)),
   ];
+  const remember = (saved: ConnectionSummary) => {
+    connectionGeneration.current++;
+    setSavedConnections((old) => [saved, ...old.filter((item) => item.id !== saved.id)]);
+  };
+  return { options, remember };
+}
+
+export function ModelConfigurationForm({
+  connections,
+  busy,
+  onCreate,
+  submitLabel,
+  initialConnectionKey = '',
+  onConnectionChange,
+  fixedBudgetMicroUsd,
+  fixedBudgetUnit,
+  canSubmit = true,
+  initialConfiguration,
+  hideTaskTitle = false,
+}: {
+  connections: ConnectionSummary[];
+  busy: string;
+  onCreate: (input: CreateModelTaskInput) => Promise<void>;
+  onConnections: () => void;
+  submitLabel: string;
+  initialConnectionKey?: string;
+  onConnectionChange?: () => void;
+  fixedBudgetMicroUsd?: number;
+  fixedBudgetUnit?: 'microUSD' | 'modelCalls';
+  canSubmit?: boolean;
+  initialConfiguration?: CreateModelTaskInput;
+  hideTaskTitle?: boolean;
+}) {
+  const { options, remember } = useConnectionOptions(connections);
   const [connectionKey, setConnectionKey] = useState(
     initialConfiguration
       ? JSON.stringify([initialConfiguration.connectionId, initialConfiguration.connectionRevision])
@@ -214,6 +225,7 @@ export function ModelConfigurationForm({
             value={connectionKey}
             onChange={(event) => {
               setConnectionKey(event.target.value);
+              onConnectionChange?.();
               setError('');
             }}
           >
@@ -262,9 +274,9 @@ export function ModelConfigurationForm({
           disabled={!!busy}
           onCancel={() => setEditing(undefined)}
           onSaved={(saved) => {
-            connectionGeneration.current++;
-            setSavedConnections((old) => [saved, ...old.filter((item) => item.id !== saved.id)]);
+            remember(saved);
             setConnectionKey(JSON.stringify([saved.id, saved.revision]));
+            onConnectionChange?.();
             setEditing(undefined);
             setError('');
           }}

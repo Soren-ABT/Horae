@@ -108,7 +108,12 @@ export class NetworkCoordinator {
     this.artifacts = new ArtifactStore(dataDir);
     this.webSearchSettings = new WebSearchSettingsService(ports, vault);
     this.papers = new PaperService(ports, dataDir, this.artifacts, dependencies);
-    this.mcp = new McpManagement(ports, vault, new ExtensionToolHost(ports, this.artifacts), this.papers);
+    this.mcp = new McpManagement(
+      ports,
+      vault,
+      new ExtensionToolHost(ports, this.artifacts),
+      this.papers,
+    );
     this.mcpApps = new McpAppHost(ports, this.mcp, this.artifacts);
     this.webSearch = {
       credential: (reference) => vault.get(reference),

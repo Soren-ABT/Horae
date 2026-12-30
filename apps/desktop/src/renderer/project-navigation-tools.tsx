@@ -1,7 +1,7 @@
 import { t } from './i18n.js';
 import { useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { Icon, type IconName } from './icons.js';
-import { navigateMenu } from './ui/menu-navigation.js';
+import { focusMenuItem, menuOwnsKey, navigateMenu } from './ui/menu-navigation.js';
 import './project-navigation-tools.css';
 
 export type ProjectNavigationSort = 'updated' | 'manual';
@@ -94,7 +94,7 @@ function ProjectToolButtons({
         popoverTarget={id}
         {...{ interestfor: id + '-options-tip' }}
         onKeyDown={(event) => {
-          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+          if (!menuOwnsKey(event) || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return;
           event.preventDefault();
           event.stopPropagation();
           onOpenKey(event.key === 'ArrowUp');
@@ -157,9 +157,10 @@ export function ProjectNavigationTools(props: ProjectNavigationToolsProps) {
     if (activeBranch && activeBranch !== key) submenu(activeBranch)?.hidePopover();
     if (!menu.matches(':popover-open')) menu.showPopover({ source: anchor });
     setActiveBranch(key);
-    if (focus) menu.querySelector('button')?.focus({ preventScroll: true });
+    if (focus) focusMenuItem(menu);
   }
   function onMenuKey(event: KeyboardEvent<HTMLElement>, key?: Branch) {
+    if (!menuOwnsKey(event)) return;
     if (event.key === 'Tab') {
       dismiss();
       event.stopPropagation();
@@ -168,6 +169,7 @@ export function ProjectNavigationTools(props: ProjectNavigationToolsProps) {
     if (event.key === 'Escape' || event.key === 'ArrowLeft') {
       event.preventDefault();
       event.stopPropagation();
+      if (event.repeat) return;
       const child = key ?? activeBranch;
       if (!child) return dismiss();
       submenu(child)?.hidePopover();
@@ -197,11 +199,7 @@ export function ProjectNavigationTools(props: ProjectNavigationToolsProps) {
           setExpanded(open);
           if (open) {
             const menu = event.currentTarget.querySelector('[role="menu"]');
-            menu
-              ?.querySelector<HTMLButtonElement>(
-                openLast.current ? 'button:last-child' : 'button:first-child',
-              )
-              ?.focus({ preventScroll: true });
+            if (menu) focusMenuItem(menu, openLast.current ? 'last' : 'first');
             openLast.current = false;
           } else setActiveBranch(null);
         }}
@@ -233,7 +231,7 @@ export function ProjectNavigationTools(props: ProjectNavigationToolsProps) {
                 if (activeBranch && activeBranch !== key) submenu(activeBranch)?.hidePopover();
               }}
               onKeyDown={(event) => {
-                if (event.key !== 'ArrowRight') return;
+                if (!menuOwnsKey(event) || event.key !== 'ArrowRight') return;
                 event.preventDefault();
                 event.stopPropagation();
                 openBranch(key, true);

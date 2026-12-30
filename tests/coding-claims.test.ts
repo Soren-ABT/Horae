@@ -6,6 +6,74 @@ const notice = 'No run receipt for this revision. Test results are unverified.';
 const zh = '当前版本没有执行回执，测试结果未经验证。';
 
 it.each([
+  ['14 tests ', 'passed.', notice],
+  ['14 tests pas', 'sed. Next file.', notice + ' Next file.'],
+  ['全部十四项测试已', '通过。', zh],
+  ['14 tests have ', 'passed.', notice],
+  ['I cannot confirm that ', 'all 14 tests passed.', undefined],
+  ['If this builds, ', 'all 14 tests pass.', undefined],
+  ['14 tests ', 'passed?', undefined],
+  ['The exact output was “', '14 tests passed.”', undefined],
+  [
+    'On the previous revision, ',
+    'all 14 tests passed.',
+    'Test results for that revision are unverified.',
+  ],
+  [
+    '14 tests ',
+    'passed yesterday on the old revision.',
+    'I cannot verify the reported test results from yesterday on the old revision.',
+  ],
+  ['14 tests should ', 'pass.', undefined],
+  ['Tests passed', '. I will inspect more files.', undefined],
+  ['~~~text\n' + 'q'.repeat(961) + '\n', 'All tests passed.\n~~~', undefined],
+  ['~~~text\r\none example\r\n~~~\r', '\nAll tests passed.', '\n' + notice],
+  [
+    'The literal is “',
+    'all tests passed.” Then 14 tests passed.',
+    'all tests passed.” Then ' + notice,
+  ],
+] as const)(
+  'checks new narrative only across a verified public split %j',
+  (left, right, expected) => {
+    const get = vi.fn(evidence);
+    const result = qualifyTestClaims(
+      right,
+      get,
+      undefined,
+      'Updated the parser and fixtures.\n' + left,
+    );
+    expect(result?.text).toBe(expected);
+    expect(get).toHaveBeenCalledTimes(expected === undefined ? 0 : 1);
+  },
+);
+
+it('keeps current verification distinct from assertions about a prior revision', () => {
+  const read = vi.fn(() => ({ status: 'EXIT_ZERO' as const, requests: ['current'] }));
+  const reply = qualifyTestClaims('All tests passed on a previous revision. Tests passed.', read);
+  expect(reply?.text).toMatch(
+    /^I cannot verify the reported test results on a previous revision\. Recorded commands exited with code 0/,
+  );
+  const joined = qualifyTestClaims(
+    'All tests passed on the previous revision. Tests passed.',
+    read,
+  );
+  expect(joined?.text).toMatch(
+    /^I cannot verify the reported test results on the previous revision\. Recorded commands exited with code 0/,
+  );
+});
+
+it('charges only the current public suffix and never republishes earlier answers', () => {
+  const previous = '🔧'.repeat(8000) + '\r\n14 tests ';
+  const exact = qualifyTestClaims('passed. End', evidence, notice.length + 4, previous);
+  expect(exact?.text).toBe(notice + ' End');
+  const small = qualifyTestClaims('passed. End', evidence, 11, previous);
+  expect(small?.text).toBe('[?] End');
+  const old = 'Tests passed.\n\n14 tests ';
+  expect(qualifyTestClaims('passed.', evidence, undefined, old)?.text).toBe(notice);
+});
+
+it.each([
   'I have not confirmed that the tests passed.',
   'I cannot guarantee that all checks passed.',
   'I do not know whether all tests passed.',

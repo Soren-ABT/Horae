@@ -1,0 +1,26 @@
+.composer-picker .task-picker-content {
+  display: contents;
+}
+.composer-picker .task-picker-content > :not(.chat-model-directory),
+.composer-picker .chat-model-directory .picker-back {
+  flex-shrink: 0;
+}
+.composer-picker .chat-model-directory .picker-heading {
+  overflow-wrap: anywhere;
+  gap: var(--space-1);
+}
+.composer-picker .chat-model-directory .picker-results {
+  scroll-padding-block-start: 30px;
+}
+.composer-picker .chat-model-directory .chat-model-provider {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+  line-height: 1.5;
+}
+.composer-picker .picker-match-count {
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  padding: 3px 10px;
+}

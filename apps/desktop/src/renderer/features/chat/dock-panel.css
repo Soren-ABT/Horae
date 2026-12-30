@@ -31,6 +31,31 @@
   overflow-x: auto;
   scrollbar-width: thin;
   padding: 2px;
+  scroll-padding-inline: 2px;
+  overscroll-behavior-x: contain;
+}
+.dock-tab-number {
+  flex: none;
+  min-width: 16px;
+  line-height: 16px;
+  padding-inline: 2px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  background: var(--surface-sunken);
+}
+.dock-tab.is-active .dock-tab-number {
+  color: var(--accent-strong);
+  background: var(--surface);
+}
+.dock-panel .dock-tab.is-active:has([role='tab']:focus-visible) {
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+.dock-panel .dock-tab .dock-tab-close:focus-visible {
+  color: var(--accent-strong);
+  background-color: var(--surface-sunken);
 }
 .dock-tab {
   display: flex;
@@ -288,7 +313,8 @@
 .workspace[data-workbench] > .main-pane > .main-surface {
   overflow: visible;
 }
-.workspace[data-workbench='split'] > .topbar {
+/* Keep the portal controls inside the visible chat column across theme and chunk load order. */
+.workspace[data-screen='chat'][data-workbench='split'] > .topbar {
   padding-right: calc(var(--workbench-width, 440px) + 16px);
 }
 .workspace[data-workbench='full'] > .topbar {

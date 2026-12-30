@@ -298,7 +298,10 @@ it('offers only eligible unresolved point IDs from a complete sealed report and 
   const guidance = render(packet());
   expect(guidance).toContain('可以直接输出答复正文');
   expect(guidance).not.toContain('"eligibleRefs":');
-  const choices = { eligibleRefs: [...refs, reserved, open], reservationRefsWhenCited: [refs[0], reserved] };
+  const choices = {
+    eligibleRefs: [...refs, reserved, open],
+    reservationRefsWhenCited: [refs[0], reserved],
+  };
   const receipt = (
     selected: string[],
     reservationRefs: string[],

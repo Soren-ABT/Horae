@@ -66,8 +66,10 @@ import {
 } from '../apps/desktop/src/renderer/workspace-research-read.js';
 import { useWorkspaceHistoryRead } from '../apps/desktop/src/renderer/workspace-history-read.js';
 import { useWorkspacePermissionRead } from '../apps/desktop/src/renderer/workspace-permission-read.js';
+import { useWorkspaceWriteSync } from '../apps/desktop/src/renderer/workspace-write-sync.js';
 import { useWorkspaceSubmissionReads } from '../apps/desktop/src/renderer/workspace-submission-reads.js';
 import { useSelectedTaskReads } from '../apps/desktop/src/renderer/selected-task-reads.js';
+import { useDesktopCatalogReads } from '../apps/desktop/src/renderer/desktop-catalog-reads.js';
 import {
   useMessagePage,
   type MessagePageCursor,
@@ -207,6 +209,114 @@ function readFixture(resource: Resource) {
 }
 
 describe('production workspace hook read lifetimes', () => {
+  it.each(['permission-preset', 'research-propose', 'research-check', 'project-bind'])(
+    'holds the next dependent action after %s until its task revision is visible',
+    async (label) => {
+      vi.useFakeTimers();
+      const task = { id: 'task', revision: 7 };
+      const ports = {
+        busy: '',
+        isPending: () => false,
+        perform: async (_label: string, run: () => Promise<unknown>) => {
+          await run();
+        },
+      };
+      const ui = () => render(() => useWorkspaceWriteSync(task, ports));
+      const run = vi.fn(async () => {});
+      await ui().perform(label, run);
+      expect(ui().busy).toBe(label);
+      expect(ui().isPending(label)).toBe(true);
+      await ui().perform('workspace-enable', run);
+      expect(run).toHaveBeenCalledOnce();
+      await ui().perform('project-import', run);
+      expect(run).toHaveBeenCalledTimes(2);
+      task.revision++;
+      expect(ui().busy).toBe('');
+      await ui().perform('workspace-enable', run);
+      expect(run).toHaveBeenCalledTimes(3);
+      task.id = 'another';
+      expect(ui().busy).toBe('');
+      await expect(
+        ui().perform('research-check', async () => {
+          throw Error('conflict');
+        }),
+      ).rejects.toThrow('conflict');
+      expect(ui().busy).toBe('');
+    },
+  );
+
+  it('retries a failed selected-task read on the next desktop snapshot without repeating writes', async () => {
+    vi.useFakeTimers();
+    const f = readFixture('selected-task');
+    vi.mocked(window.horae.getUserTask).mockRejectedValueOnce(new Error('temporarily unavailable'));
+    f.update();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.ports.setError).toHaveBeenCalledWith('temporarily unavailable');
+    f.update();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(window.horae.getUserTask).toHaveBeenCalledTimes(1);
+    f.ports.latestView.current = f.ports.view = { ...f.ports.view };
+    f.update();
+    await vi.advanceTimersByTimeAsync(8050);
+    expect(f.values()).toHaveLength(1);
+    f.ports.latestView.current = f.ports.view = { ...f.ports.view };
+    f.update();
+    await vi.advanceTimersByTimeAsync(8050);
+    expect(window.horae.getUserTask).toHaveBeenCalledTimes(2);
+    expect(f.submitUserMessage).not.toHaveBeenCalled();
+  });
+
+  it('hydrates the desktop once, then refreshes on navigation, events and the normal timer', async () => {
+    vi.useFakeTimers();
+    let change = () => {};
+    const unsubscribe = vi.fn();
+    vi.stubGlobal('window', {
+      horae: {
+        onChange(fn: () => void) {
+          change = fn;
+          return unsubscribe;
+        },
+      },
+    });
+    const ports = {
+      desktopRead: {},
+      readers: { current: [] },
+      refresh: vi.fn(async () => {}),
+      selected: null as string | null,
+      showArchived: false,
+      pageCursor: null,
+      shutdown: { current: false },
+    };
+    const update = () => render(() => useDesktopCatalogReads(ports as never));
+    update();
+    update();
+    expect(ports.refresh).toHaveBeenCalledTimes(1);
+    ports.selected = 'task-b';
+    update();
+    expect(ports.refresh).toHaveBeenCalledTimes(2);
+    change();
+    expect(ports.refresh).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(ports.refresh).toHaveBeenCalledTimes(4);
+    unmount();
+    expect(unsubscribe).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(ports.refresh).toHaveBeenCalledTimes(4);
+  });
+
+  it('issues one initial task read, including after an authority change with the same revision', async () => {
+    vi.useFakeTimers();
+    const f = readFixture('selected-task');
+    f.update();
+    await vi.advanceTimersByTimeAsync(8050);
+    expect(f.counts()).toEqual({ started: 1, active: 0, maximum: 1 });
+    f.task.view.task.authorizationVersion++;
+    f.update();
+    await vi.advanceTimersByTimeAsync(8050);
+    expect(f.counts()).toEqual({ started: 2, active: 0, maximum: 1 });
+    expect(f.values()).toHaveLength(2);
+  });
+
   it('reads the public tail together with the selected run', async () => {
     vi.useFakeTimers();
     const fixture = readFixture('selected-task');

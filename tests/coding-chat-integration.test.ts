@@ -13,6 +13,68 @@ import {
   type Wire,
 } from './helpers/coding-chat-fixture.js';
 
+it('binds a byte-identical project read to a fresh workspace receipt and never reuses it after an edit', async () => {
+  const initial = '// ' + '多字节🔎'.repeat(64) + '\r\n' + original;
+  const proposed = initial.replace('answer = 1', 'answer = 42');
+  // The source uses both CRLF and LF. A full workspace write normalizes
+  // mixed endings to LF, so its result must carry the new bytes and hash.
+  const changed = proposed.replace('\r\n', '\n');
+  const { wires, saved, result } = await runScripted(
+    (history) => {
+      const i = history.length,
+        current = history.at(-1)!;
+      if (i === 1 || i === 4)
+        return reply(i, 'project_read', { path, offsetBytes: 0, maxBytes: 8192 });
+      if (i === 2 || i === 5)
+        return reply(i, 'workspace_read', { path, offsetBytes: 0, maxBytes: 8192 });
+      if (i === 3) {
+        const row = receipt(current);
+        expect(row).toEqual({
+          status: 'OK',
+          truncated: false,
+          manifestHashAndRevisionHashFrom: 'workspaceAccess',
+          payload: {
+            kind: 'read',
+            path,
+            offsetBytes: 0,
+            bytesRead: Buffer.byteLength(initial),
+            textMatchesProjectRead: 'projectToolObservations[0].payload.text',
+          },
+          sourceRefs: [{ artifactHash: hash(initial) }],
+        });
+        return reply(
+          i,
+          'workspace_edit',
+          write(
+            packet(current).workspaceAccess.revisionHash,
+            row.sourceRefs[0].artifactHash,
+            proposed,
+          ),
+        );
+      }
+      return reply(i);
+    },
+    'Update the exported value in answer.mjs to 42 and preserve the header. Compare snapshot and saved contents.',
+    10,
+    undefined,
+    initial,
+  );
+  expect(saved).toBe(changed);
+  expect(wires).toHaveLength(6);
+  expect(result.run.reason).toBe('DELIVERED');
+  expect(result.toolRequests.map((r) => r.resultStatus)).toEqual(Array(5).fill('OK'));
+  for (const i of [1, 4]) expect(receipt(wires[i]!).payload.text).toBe(initial);
+  expect(receipt(wires[5]!)).toMatchObject({
+    payload: { path, text: changed },
+    sourceRefs: [{ artifactHash: hash(changed) }],
+  });
+  expect(receipt(wires[5]!).payload).not.toHaveProperty('textMatchesProjectRead');
+  for (const [i, current] of wires.slice(1).entries()) {
+    const previous = wires[i]!;
+    expect(current.messages.slice(0, previous.messages.length)).toEqual(previous.messages);
+  }
+});
+
 function steps(wires: Wire[]) {
   const i = wires.length;
   const current = wires.at(-1)!;
@@ -156,6 +218,42 @@ it.each(['old revision', 'old file', 'unissued receipt'] as const)(
   },
 );
 
+it('corrects an omitted pin target with one fresh call, no duplicate edit and no forced reread', async () => {
+  const { wires, result, saved } = await runScripted((history) => {
+    const i = history.length;
+    if (i <= 2) return steps(history);
+    if (i === 3)
+      return reply(i, 'workspace_edit', {
+        expectedRevisionHash: '@1',
+        edits: [{ op: 'write', expectedHash: '@1', content: final }],
+      });
+    if (i === 4) return reply(i, 'workspace_edit', write('@1', '@1', final));
+    if (i === 5) return reply(i, 'workspace_read', { path, offsetBytes: 0, maxBytes: 16384 });
+    return reply(i);
+  });
+  expect(wires).toHaveLength(6);
+  expect(result.run.reason).toBe('DELIVERED');
+  expect(saved).toBe(final);
+  const rejected = receipt(wires[3]!);
+  expect(rejected).toMatchObject({
+    status: 'INVALID_ARGUMENTS',
+    reason: expect.any(String),
+    retry: expect.stringContaining('edits[0].path'),
+  });
+  expect(rejected.retry).not.toContain('workspace_read');
+  expect(receipt(wires[4]!)).toMatchObject({ status: 'OK', nextRevisionHash: '@2' });
+  expect(result.toolRequests.map((r) => r.call.name)).toEqual([
+    'workspace.list',
+    'workspace.edit',
+    'workspace.edit',
+    'workspace.read',
+  ]);
+  for (const [j, current] of wires.slice(1).entries()) {
+    const previous = wires[j]!;
+    expect(current.messages.slice(0, previous.messages.length)).toEqual(previous.messages);
+  }
+});
+
 it('keeps cycle advice with its own repeated reads and starts a new literal read after a write', async () => {
   const { wires, result, saved } = await runScripted((history) => {
     const i = history.length;
@@ -217,7 +315,11 @@ it('resolves two distinct hashes from one multi-file receipt and preserves an un
   }, 'Update answer.mjs to export 42 and create second.mjs containing a saved comment. Check both changes.');
   expect(result.run.reason).toBe('DELIVERED');
   expect(wires).toHaveLength(7);
-  expect(receipt(wires[2]!)).toEqual({status:'OK',nextRevisionHash:'@1',updated:[path, second]});
+  expect(receipt(wires[2]!)).toEqual({
+    status: 'OK',
+    nextRevisionHash: '@1',
+    updated: [path, second],
+  });
   expect(receipt(wires[5]!).payload.text).toBe('// saved\n');
   expect(receipt(wires[6]!).payload.text).toBe(final);
   expect(result.toolRequests[2]!.call.arguments).toMatchObject({

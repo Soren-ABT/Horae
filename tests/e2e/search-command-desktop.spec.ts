@@ -1,3 +1,4 @@
+import { captureDesktopPage } from './helpers/capture-desktop-page.js';
 import { evidenceDirectory } from './helpers/evidence.js';
 import { seedHistoricalTask } from '../helpers/desktop-resources.js';
 import { test, expect, _electron as electron, type ElectronApplication } from '@playwright/test';
@@ -44,17 +45,7 @@ test('native global search pages registered metadata and opens commands without 
         requestAnimationFrame(() => requestAnimationFrame(() => done())),
       );
     });
-    const screenshot = await application!.evaluate(async ({ BrowserWindow }) => {
-      const window = BrowserWindow.getAllWindows()[0]!;
-      window.webContents.invalidate();
-      await window.capturePage(undefined, { stayHidden: true });
-      return {
-        png: (await window.capturePage(undefined, { stayHidden: true })).toPNG().toString('base64'),
-        visible: window.isVisible(),
-      };
-    });
-    expect(screenshot.visible).toBe(false);
-    writeFileSync(join(evidence, name + '.png'), Buffer.from(screenshot.png, 'base64'));
+    await captureDesktopPage(application!, page, 'search-command', name);
   };
   try {
     kernel = await KernelClient.open(dataDir);

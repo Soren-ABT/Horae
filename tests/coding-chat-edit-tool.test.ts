@@ -2,7 +2,11 @@ import { Ajv, type SchemaObject } from 'ajv';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { expect, it } from 'vitest';
 import { canonicalJson } from '../packages/contracts/src/index.js';
-import { chatEditTool, expandedChatEdit } from '../packages/kernel/src/coding-chat-edit-tool.js';
+import {
+  chatEditTool,
+  codingChatTool,
+  expandedChatEdit,
+} from '../packages/kernel/src/coding-chat-edit-tool.js';
 import { receiptTools } from '../packages/kernel/src/coding-chat-receipts.js';
 import { nativeToolSchemas } from '../packages/kernel/src/tool-registry.js';
 
@@ -96,4 +100,69 @@ it('restores the exact prior declaration after canonical storage, preserving sou
   partial.properties.edits.items.oneOf.pop();
   const narrow = { ...edit, parameters: partial };
   expect(chatEditTool(narrow)).toBe(narrow);
+});
+
+it('keeps typed shared fields in every closed branch and rejects cross-layout changes', () => {
+  const parameters = JSON.parse(JSON.stringify(packed.parameters));
+  const { items } = parameters.properties.edits;
+  expect(items.properties).toMatchObject({
+    op: { type: 'string' },
+    path: { type: 'string', minLength: 1, maxLength: 1024 },
+    content: { type: 'string', maxLength: 65_536 },
+  });
+  for (const row of items.oneOf) {
+    expect(row.additionalProperties).toBe(false);
+    expect(row.properties.path).toEqual({});
+    expect(row.properties.op.type).toBeUndefined();
+    if (row.properties.op.const === 'append') expect(row.properties.content.minLength).toBe(1);
+  }
+  const afterDrop = structuredClone(parameters);
+  delete afterDrop.properties.edits.items.properties.content;
+  expect(expandedChatEdit(afterDrop)).toBeUndefined();
+  items.oneOf[0].properties.op.type = 'string';
+  expect(expandedChatEdit(parameters)).toBeUndefined();
+});
+
+it('reopens the earlier nullable union but rejects a hybrid carrying only some old fields', () => {
+  const parameters = JSON.parse(canonicalJson(packed.parameters));
+  const { items } = parameters.properties.edits;
+  const hash = items.properties.expectedHash;
+  expect(hash.type).toEqual(['string', 'null']);
+  expect(hash.pattern).toEqual(parameters.properties.expectedRevisionHash.pattern);
+  items.properties.expectedHash = {
+    oneOf: [{ type: 'null' }, { type: 'string', pattern: hash.pattern }],
+  };
+  expect(expandedChatEdit(parameters)).toBeUndefined();
+  const branches = JSON.parse(canonicalJson(edit.parameters)).properties.edits.items.oneOf;
+  for (const n of [4, 5]) {
+    const field = n === 4 ? 'content' : 'hunks';
+    items.oneOf[n].properties[field] = branches[n].properties[field];
+  }
+  expect(expandedChatEdit(parameters)).toEqual(edit.parameters);
+  items.oneOf[4].properties.content.minLength = 0;
+  expect(expandedChatEdit(parameters)).toBeUndefined();
+});
+
+it('only shortens host read labels, preserving the snapshot and working copy distinction', () => {
+  const reads = nativeToolSchemas([
+    'project.list',
+    'project.read',
+    'project.search',
+    'workspace.list',
+    'workspace.read',
+    'workspace.search',
+  ]);
+  expect(reads).toHaveLength(6);
+  for (const tool of reads) {
+    const next = codingChatTool(tool);
+    expect(next.parameters).toBe(tool.parameters);
+    expect(next.name).toBe(tool.name);
+    expect(next.description).toContain(
+      tool.name.startsWith('project.') ? 'snapshot' : 'working copy',
+    );
+    expect(next.description!.length).toBeLessThan(tool.description!.length);
+    const custom = { ...tool, description: tool.description + ' Restricted.' };
+    expect(codingChatTool(custom)).toBe(custom);
+    expect(codingChatTool(next)).toBe(next);
+  }
 });

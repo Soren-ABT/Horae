@@ -136,7 +136,10 @@ export const ApprovalEndpoints = {
   },
   'desktop.getUserApprovals': handleGetUserApprovals,
   'desktop.getApprovalEditPreview': (ports: ApprovalPorts, raw: unknown) =>
-    ports.client.request('control.approvalEditPreview', GetApprovalEditPreviewInputSchema.parse(raw)),
+    ports.client.request(
+      'control.approvalEditPreview',
+      GetApprovalEditPreviewInputSchema.parse(raw),
+    ),
   'desktop.configureUserApproval': handleConfigureUserApproval,
   'desktop.decideUserApproval': handleDecideUserApproval,
 };

@@ -1,4 +1,4 @@
-import {offerReadCopy} from './read-request.js';
+import { offerReadCopy } from './read-request.js';
 import { turnDeliveryProgress } from './file-delivery.js';
 import { turnRequestedRead } from './read-proof.js';
 import { previousToolRecovery } from './tool-recovery.js';
@@ -391,11 +391,18 @@ export class RootTurnContexts {
         ? { cluster: this.host.clusterContext(task.id) }
         : {}),
     };
-    if(toolSurface&&offerReadCopy(source.requestedRead,source.deliveryProgress,toolSurface.advertisedTools)){
-      const names=toolSurface.advertisedTools;
-      const surfaceHash=toolSurfaceDigest(toolSurface.mode,userToolContextSchema(names,true),names);
-      data.capabilities.surfaceHash=surfaceHash;
-      source.toolSurface={...toolSurface,surfaceHash};
+    if (
+      toolSurface &&
+      offerReadCopy(source.requestedRead, source.deliveryProgress, toolSurface.advertisedTools)
+    ) {
+      const names = toolSurface.advertisedTools;
+      const surfaceHash = toolSurfaceDigest(
+        toolSurface.mode,
+        userToolContextSchema(names, true),
+        names,
+      );
+      data.capabilities.surfaceHash = surfaceHash;
+      source.toolSurface = { ...toolSurface, surfaceHash };
     }
     return compiler
       ? compiler.compile(source, agentMd)

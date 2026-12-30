@@ -32,6 +32,10 @@ const noWrite =
   /(?:禁止|不要|不得|请勿|无需|不能|别)\s*(?:新建|创建|写入|修改|编辑|删除|改动)|\b(?:do not|don't|never|without)\s+(?:modify|change|edit|write|create|writing|editing|modifying)\b/iu;
 const exactCopy =
   /(?:逐字复制|原样复制|完整复制|一字不差|字节完全一致|\b(?:copy|duplicate)\b.{0,70}\b(?:exactly|verbatim|unchanged|byte.for.byte)\b|\b(?:exact|verbatim|identical) copy\b)/iu;
+// Object labels can look like workspace paths. Only a tool explicitly bound
+// to this source changes its namespace. A later mention cannot waive a file read.
+const objectSource =
+  /^(?:\s+(?:with|using|via)\s+|\s*[,，]?\s*(?:使用|通过|用)\s*)(?:objects\.read|\x60objects\.read\x60)(?=$|[\s,，。；;!?！？]|\.(?:\s|$))/iu;
 export function requestedRead(input: string): ReadIntent | undefined {
   if (!input || input.length > USER_TASK_LIMITS.messageBytes || unrequested.test(input)) return;
   const first = verb.exec(input);
@@ -47,6 +51,7 @@ export function requestedRead(input: string): ReadIntent | undefined {
   )
     return;
   const tail = rest.slice(token[0].length);
+  if (objectSource.test(tail)) return;
   if (
     /^(?:\.[\p{L}\p{N}_.-]|的(?:路径|文件名)|\s+(?:or|and)\s+[\w.-]+\.\w+(?=$|[. ,]))/iu.test(tail)
   )

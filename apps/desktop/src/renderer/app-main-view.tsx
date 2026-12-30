@@ -392,6 +392,7 @@ type AppShellProps = BranchRoutesProps & {
   setNavigation: AppController['setNavigation'];
   setMessageNavigation: AppController['setMessageNavigation'];
   projectEditor: AppController['projectEditor'];
+  beginProjectSave: AppController['beginProjectSave'];
 };
 export function AppShell(props: AppShellProps) {
   const commands = createAppShellCommands(props);

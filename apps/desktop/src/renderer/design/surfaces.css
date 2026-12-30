@@ -55,12 +55,12 @@
     corner-shape: var(--curve-control);
   }
 }
-.chat-composer-dock .chat-composer {
-  border-radius: var(--radius-composer);
-  box-shadow: 0 2px 8px rgb(0 0 0 / 4%);
-}
-.chat-composer-dock .chat-composer:focus-within {
-  border-color: color-mix(in srgb, var(--text-secondary) 38%, var(--line));
+.chat-composer-dock .chat-composer:has(.chat-input:focus) {
+  --focus-ink: var(--mode-ink, var(--accent-strong));
+  border-color: color-mix(in srgb, var(--focus-ink) 45%, var(--line-strong));
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--focus-ink) 8%, transparent),
+    var(--shadow-composer);
 }
 .dock-panel-body > .activity-stream {
   border-top: 0;

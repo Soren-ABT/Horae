@@ -1,4 +1,5 @@
 import { useLayoutEffect, useState, type RefObject } from 'react';
+import { viewportOffset } from '../../scroll-geometry.js';
 
 type Mark = { top: number; block?: number; offset?: number };
 type Place = { source: boolean; formatted: Mark; raw: Mark };
@@ -19,17 +20,16 @@ function mark(view: HTMLElement, source: boolean): Mark {
     else hi = mid;
   }
   const block = blocks[lo];
-  return block ? { top, block: lo, offset: block.getBoundingClientRect().top - y } : { top };
+  return block
+    ? { top, block: lo, offset: viewportOffset(view, block.getBoundingClientRect().top) }
+    : { top };
 }
 
 function restore(view: HTMLElement, saved: Mark) {
   const block =
     saved.block === undefined ? null : view.querySelector('.chat-content')?.children[saved.block];
   view.scrollTop = block
-    ? view.scrollTop +
-      block.getBoundingClientRect().top -
-      view.getBoundingClientRect().top -
-      (saved.offset ?? 0)
+    ? view.scrollTop + viewportOffset(view, block.getBoundingClientRect().top) - (saved.offset ?? 0)
     : saved.top;
 }
 

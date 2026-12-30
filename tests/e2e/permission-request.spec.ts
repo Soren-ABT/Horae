@@ -1,3 +1,4 @@
+import { listenHttpFixture } from '../helpers/loopback-http.js';
 import { expect, test, type ElectronApplication } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -187,7 +188,7 @@ for (const scenario of [
           res.write('data: ' + JSON.stringify({ ...common, ...fields }) + '\n\n');
         res.end('data: [DONE]\n\n');
       });
-      await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+      await listenHttpFixture(server);
       const endpoint = 'http://127.0.0.1:' + (server.address() as AddressInfo).port + '/v1';
       let app: ElectronApplication | undefined;
       try {

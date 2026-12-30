@@ -1,6 +1,6 @@
 {
   "name": "@horae/desktop",
-  "version": "0.0.4",
+  "version": "0.1.0-preview.1",
   "private": true,
   "license": "Apache-2.0",
   "description": "A local desktop workspace for research, writing and coding with AI agents.",

@@ -1,29 +1,65 @@
 import { t } from './i18n.js';
-import { useEffect, useId, useRef, useState } from 'react';
-import type { DesktopSnapshot } from '../shared/types.js';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from './icons.js';
+import { visibleElement } from './ui/focus-surface.js';
+import { focusMenuItem, menuOwnsKey, navigateMenu } from './ui/menu-navigation.js';
+import { usePopupMenu } from './ui/popup-menu.js';
 import {
   searchSettings,
   settingsGroups,
   settingsLabels,
+  type SettingsEntry,
   type SettingsSection,
 } from './features/settings/registry.js';
-import { AppearanceSettings } from './features/settings/appearance.js';
-import { BrowserSettings } from './features/settings/browser-settings.js';
-import { BrowserConnectionsSettings } from './features/settings/browser-connections.js';
-import { GeneralSettings } from './features/settings/general.js';
-import { AgentMdSettingsPage } from './features/settings/agent-md-settings.js';
-import { NotificationSettings } from './features/settings/notifications.js';
-import { StorageSettings } from './features/settings/storage.js';
-import { ArchiveSettings } from './features/settings/archive.js';
-import { ShortcutSettings } from './features/settings/shortcuts.js';
-import { DataSettings } from './features/settings/data.js';
-import { ImportSettings } from './features/settings/import.js';
-import { UsageSettings } from './features/settings/usage.js';
-import { AboutSettings } from './features/settings/about.js';
-
 export { settingsLabels };
 export type { SettingsSection };
+
+function SettingsCategory({
+  entry,
+  selected,
+  matched,
+  query,
+  onSelect,
+}: {
+  entry: SettingsEntry;
+  selected: boolean;
+  matched: string[] | undefined;
+  query: string;
+  onSelect: (section: SettingsSection) => void;
+}) {
+  const label = t(entry.label);
+  const description = t(entry.description);
+  const name = matched && label.toLocaleLowerCase();
+  const terms =
+    matched &&
+    Array.from(new Set(matched.map((term) => t(term)))).filter(
+      (term) => !name?.includes(term.toLocaleLowerCase()),
+    );
+  const hint = name?.includes(query) ? undefined : terms?.[0];
+  const detail = terms?.length
+    ? [
+        description,
+        ...terms.filter(
+          (term) => !description.toLocaleLowerCase().includes(term.toLocaleLowerCase()),
+        ),
+      ].join(' · ')
+    : description;
+  return (
+    <button
+      className={selected ? 'selected' : ''}
+      aria-current={selected ? 'page' : undefined}
+      title={detail}
+      aria-description={hint ? detail : undefined}
+      onClick={() => onSelect(entry.id)}
+    >
+      <Icon name={entry.icon} size={16} />
+      <span>
+        {label}
+        {hint && <small aria-hidden="true">{hint}</small>}
+      </span>
+    </button>
+  );
+}
 
 export function SettingsNavigation({
   section,
@@ -34,30 +70,55 @@ export function SettingsNavigation({
 }) {
   const [query, setQuery] = useState('');
   const search = useRef<HTMLInputElement>(null);
-  const firstResult = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLElement>(null);
+  const previousSection = useRef(section);
   const categoriesId = useId();
-  const searching = query.trim().length > 0;
+  const normalized = query.trim().toLocaleLowerCase();
+  const searching = normalized.length > 0;
   const hits = searchSettings(query);
-  const hitIds = new Set(hits.map((hit) => hit.id));
+  const matches = new Map(hits.map((hit) => [hit.id, hit.matched]));
   const groups = settingsGroups.map((group) => ({
     ...group,
-    entries: searching ? group.entries.filter((entry) => hitIds.has(entry.id)) : group.entries,
+    entries: searching ? group.entries.filter((entry) => matches.has(entry.id)) : group.entries,
   }));
   const count = groups.reduce((total, group) => total + group.entries.length, 0);
-  const matchedTerms = Array.from(new Set(hits.flatMap((hit) => hit.matched))).slice(0, 6);
   const clear = () => {
     setQuery('');
     search.current?.focus();
   };
-  useEffect(() => {
-    search.current?.focus();
+  useLayoutEffect(() => {
+    if (visibleElement(search.current)) search.current.focus({ preventScroll: true });
   }, []);
-  useEffect(() => {
-    const page = document.querySelector<HTMLElement>('.settings-page');
-    if (page) page.scrollTop = 0;
-  }, [section]);
+  useLayoutEffect(() => {
+    const changed = previousSection.current !== section;
+    const nav = list.current;
+    if (!nav) return;
+    const selected = nav.querySelector<HTMLElement>('[aria-current="page"]');
+    // A shortcut or history entry can point outside the current filter.
+    if (changed && searching && !selected) {
+      setQuery('');
+      return;
+    }
+    previousSection.current = section;
+    if (searching && !changed) nav.scrollTop = 0;
+    else {
+      if (changed && nav.contains(nav.ownerDocument.activeElement)) {
+        selected?.focus({ preventScroll: true });
+      }
+      const nearest = { block: 'nearest', inline: 'nearest', container: 'nearest' } as const;
+      selected?.scrollIntoView(nearest);
+    }
+  }, [query, searching, section]);
   return (
-    <div className="settings-navigation">
+    <div
+      className="settings-navigation"
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || !query || !menuOwnsKey(event)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) clear();
+      }}
+    >
       <h2 className="settings-nav-heading">{t('设置')}</h2>
       <div className="settings-search">
         <Icon name="search" size={16} />
@@ -70,17 +131,13 @@ export function SettingsNavigation({
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-            if (searching && hits[0] && (event.key === 'ArrowDown' || event.key === 'Enter')) {
-              event.preventDefault();
-              firstResult.current?.focus();
-              if (event.key === 'Enter') onSelect(hits[0].id);
-              return;
-            }
-            if (event.key !== 'Escape' || !query) return;
+            if (!menuOwnsKey(event) || !list.current || !count) return;
+            if (event.key !== 'ArrowDown' && !(searching && event.key === 'Enter')) return;
             event.preventDefault();
             event.stopPropagation();
-            clear();
+            if (event.repeat) return;
+            focusMenuItem(list.current, 'first');
+            if (event.key === 'Enter' && hits[0]) onSelect(hits[0].id);
           }}
         />
         {query && (
@@ -92,27 +149,39 @@ export function SettingsNavigation({
       {searching && count > 0 && (
         <p className="settings-search-hits" role="status">
           {t('找到 {count} 个分类', { count })}
-          {matchedTerms.length > 0 && ' · ' + matchedTerms.map((term) => t(term)).join(' · ')}
         </p>
       )}
-      <nav id={categoriesId} className="settings-category-list" aria-label={t('设置分类')}>
+      <nav
+        ref={list}
+        id={categoriesId}
+        className="settings-category-list"
+        aria-label={t('设置分类')}
+        onKeyDown={(event) => {
+          if (!menuOwnsKey(event)) return;
+          if (
+            event.key === 'ArrowUp' &&
+            event.target === event.currentTarget.querySelector('button')
+          ) {
+            event.preventDefault();
+            event.stopPropagation();
+            search.current?.focus();
+          } else navigateMenu(event);
+        }}
+      >
         {groups.map(
           (group) =>
             group.entries.length > 0 && (
               <section className="settings-nav-group" key={group.title} aria-label={t(group.title)}>
                 <h3>{t(group.title)}</h3>
                 {group.entries.map((entry) => (
-                  <button
+                  <SettingsCategory
                     key={entry.id}
-                    ref={entry.id === hits[0]?.id ? firstResult : undefined}
-                    className={section === entry.id ? 'selected' : ''}
-                    aria-current={section === entry.id ? 'page' : undefined}
-                    title={t(entry.description)}
-                    onClick={() => onSelect(entry.id)}
-                  >
-                    <Icon name={entry.icon} size={16} />
-                    {t(settingsLabels[entry.id])}
-                  </button>
+                    entry={entry}
+                    selected={section === entry.id}
+                    matched={matches.get(entry.id)}
+                    query={normalized}
+                    onSelect={onSelect}
+                  />
                 ))}
               </section>
             ),
@@ -130,7 +199,7 @@ export function SettingsNavigation({
     </div>
   );
 }
-const PROFILE_KEY = 'horae.display-profile.v1';
+export const PROFILE_KEY = 'horae.display-profile.v1';
 export function loadDisplayName(): string {
   try {
     const data: unknown = JSON.parse(localStorage.getItem(PROFILE_KEY) ?? 'null');
@@ -160,52 +229,24 @@ export function ProfileMenu({
   disabled?: boolean;
   compact?: boolean;
 }) {
-  const [open, setOpen] = useState(false),
-    root = useRef<HTMLDivElement>(null),
-    trigger = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const outside = (e: PointerEvent) => {
-      if (!root.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const key = (e: KeyboardEvent) => {
-      if (
-        e.key === 'Escape' &&
-        !e.defaultPrevented &&
-        !document.querySelector('[data-search-palette-open]')
-      ) {
-        e.preventDefault();
-        setOpen(false);
-        trigger.current?.focus();
-      }
-    };
-    document.addEventListener('pointerdown', outside);
-    document.addEventListener('keydown', key);
-    root.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
-    return () => {
-      document.removeEventListener('pointerdown', outside);
-      document.removeEventListener('keydown', key);
-    };
-  }, [open]);
+  const [open, setOpen] = useState(false);
+  const menu = usePopupMenu(open, () => setOpen(false));
+  const menuId = useId();
   const choose = (section: SettingsSection) => {
-    setOpen(false);
+    menu.dismiss();
     onOpen(section);
   };
   return (
-    <div
-      ref={root}
-      className={'profile-anchor' + (compact ? ' profile-compact' : '')}
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
-      }}
-    >
+    <div ref={menu.root} className={'profile-anchor' + (compact ? ' profile-compact' : '')}>
       <button
-        ref={trigger}
+        ref={menu.trigger}
         className="profile-trigger"
         aria-label={t('个人与设置')}
         title={t('个人与设置')}
         aria-haspopup="menu"
         aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        onKeyDown={(event) => menu.onTriggerKeyDown(event, () => setOpen(true))}
         onClick={() => setOpen((v) => !v)}
       >
         <span className="profile-avatar">
@@ -220,28 +261,18 @@ export function ProfileMenu({
       </button>
       {open && (
         <div
+          id={menuId}
           className="profile-popover"
           role="menu"
           aria-label={t('个人菜单')}
-          onKeyDown={(e) => {
-            if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
-            e.preventDefault();
-            const items = Array.from(
-              e.currentTarget.querySelectorAll<HTMLButtonElement>(
-                '[role="menuitem"]:not(:disabled)',
-              ),
-            );
-            const current = items.indexOf(document.activeElement as HTMLButtonElement);
-            const next =
-              e.key === 'Home'
-                ? 0
-                : e.key === 'End'
-                  ? items.length - 1
-                  : (current + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
-            items[next]?.focus();
-          }}
+          onKeyDown={menu.onMenuKeyDown}
         >
-          <button role="menuitem" className="profile-person" onClick={() => choose('profile')}>
+          <button
+            role="menuitem"
+            tabIndex={-1}
+            className="profile-person"
+            onClick={() => choose('profile')}
+          >
             <span className="profile-avatar">
               {name === '本地用户' ? 'H' : Array.from(name).slice(0, 2).join('')}
             </span>
@@ -251,29 +282,30 @@ export function ProfileMenu({
             </span>
           </button>
           <div className="profile-divider" />
-          <button role="menuitem" onClick={() => choose('usage')}>
+          <button role="menuitem" tabIndex={-1} onClick={() => choose('usage')}>
             <Icon name="usage" />
             {t('使用情况')}
           </button>
-          <button role="menuitem" onClick={() => choose('presets')}>
+          <button role="menuitem" tabIndex={-1} onClick={() => choose('presets')}>
             <Icon name="gear" />
             {t('设置')}
             <span className="profile-shortcut">Ctrl ,</span>
           </button>
-          <button role="menuitem" onClick={() => choose('profile')}>
+          <button role="menuitem" tabIndex={-1} onClick={() => choose('profile')}>
             <Icon name="user" />
             {t('个人资料')}
           </button>
           <div className="profile-divider" />
-          <button role="menuitem" onClick={() => choose('about')}>
+          <button role="menuitem" tabIndex={-1} onClick={() => choose('about')}>
             <Icon name="info" />
             {t('关于 Horae')}
           </button>
           <button
             role="menuitem"
+            tabIndex={-1}
             disabled={disabled}
             onClick={() => {
-              setOpen(false);
+              menu.dismiss();
               onExit();
             }}
           >
@@ -284,97 +316,4 @@ export function ProfileMenu({
       )}
     </div>
   );
-}
-import { McpSettings } from './features/settings/mcp-settings.js';
-export function PersonalSettings({
-  section,
-  name,
-  onName,
-  snapshot,
-  onOpenSamples,
-}: {
-  /**
-   * `models` and `presets` are rendered by `ModelResourceSettings`/`RunPresetSettings`,
-   * which need the resource catalog and the navigation snapshot. Excluding them here
-   * means a missing branch is a compile error instead of a blank page.
-   */
-  section: Exclude<SettingsSection, 'models' | 'presets' | 'reasoning' | 'globalMemory'>;
-  name: string;
-  onName: (name: string) => void;
-  snapshot: DesktopSnapshot | null;
-  onOpenSamples?: () => void;
-}) {
-  const [draft, setDraft] = useState(name),
-    [notice, setNotice] = useState('');
-  if (section === 'browser') return <BrowserSettings />;
-  if (section === 'mcp') return <McpSettings snapshot={snapshot} />;
-  if (section === 'browserConnections') return <BrowserConnectionsSettings />;
-  if (section === 'general') return <GeneralSettings />;
-  if (section === 'agentMd') return <AgentMdSettingsPage />;
-  if (section === 'notifications') return <NotificationSettings />;
-  if (section === 'storage') return <StorageSettings />;
-  if (section === 'archive') return <ArchiveSettings />;
-  if (section === 'shortcuts') return <ShortcutSettings />;
-  if (section === 'data') return <DataSettings />;
-  if (section === 'import') return <ImportSettings />;
-  if (section === 'usage') return <UsageSettings snapshot={snapshot} />;
-  if (section === 'about') return <AboutSettings {...(onOpenSamples ? { onOpenSamples } : {})} />;
-  if (section === 'appearance') return <AppearanceSettings />;
-  if (section === 'profile')
-    return (
-      <section className="personal-view">
-        <h1>{t('个人资料')}</h1>
-        <p className="lead">{t('名称和头像仅在这台设备上显示。')}</p>
-        <form
-          className="personal-settings-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const value = draft.trim();
-            if (!value) return;
-            try {
-              localStorage.setItem(PROFILE_KEY, JSON.stringify({ name: value }));
-              onName(value);
-              setNotice(t('个人资料已保存。'));
-            } catch {
-              setNotice(t('无法保存本地偏好，请检查应用存储权限。'));
-            }
-          }}
-        >
-          <div className="settings-value-row">
-            <div className="settings-row-copy">
-              <strong>{t('个人头像')}</strong>
-              <p>{t('取显示名称的前两个字。')}</p>
-            </div>
-            <div className="personal-avatar profile-avatar">
-              {!draft.trim() || draft.trim() === '本地用户'
-                ? 'H'
-                : Array.from(draft.trim()).slice(0, 2).join('')}
-            </div>
-          </div>
-          <div className="settings-value-row">
-            <div className="settings-row-copy">
-              <label htmlFor="display-name">{t('显示名称')}</label>
-              <p id="display-name-description">{t('最多 40 个字符，不会发送给模型。')}</p>
-            </div>
-            <input
-              id="display-name"
-              aria-describedby="display-name-description"
-              value={draft}
-              maxLength={40}
-              required
-              onChange={(e) => {
-                setDraft(e.target.value);
-                setNotice('');
-              }}
-            />
-          </div>
-          <div className="settings-form-actions">
-            <span role="status">{notice}</span>
-            <button className="primary-button" disabled={!draft.trim()}>
-              {t('保存个人资料')}
-            </button>
-          </div>
-        </form>
-      </section>
-    );
 }

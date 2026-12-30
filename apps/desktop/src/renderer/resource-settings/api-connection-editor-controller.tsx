@@ -6,19 +6,29 @@ import type {
   SaveApiConnectionInput,
 } from '../../../../../packages/contracts/src/model-resources.js';
 import { SaveApiConnectionInputSchema } from '../../../../../packages/contracts/src/model-resources.js';
+import { LoopbackEndpointSchema } from '../../../../../packages/contracts/src/endpoints.js';
 import {
   backendUsesVault,
   plainOpenAI,
 } from '../../../../../packages/contracts/src/model-backend.js';
 import { resourceError } from './resource-presentation.js';
+import {
+  connectionBaseUrl,
+  connectionServices,
+  type ConnectionService,
+} from './connection-services.js';
 export type ApiConnectionEditorProps = {
   initial?: ApiConnectionSummary | undefined;
+  service?: ConnectionService | undefined;
+  embeddingRole?: boolean;
   connections: ApiConnectionSummary[];
   onSave: (value: SaveApiConnectionInput) => Promise<void>;
   onCancel: () => void;
 };
 export function useApiConnectionEditorController({
   initial,
+  service,
+  embeddingRole = false,
   connections,
   onSave,
   onCancel,
@@ -31,11 +41,13 @@ export function useApiConnectionEditorController({
     };
   }, []);
   const [id] = useState(() => initial?.id ?? crypto.randomUUID());
-  const [label, setLabel] = useState(initial?.label ?? '');
+  const [label, setLabel] = useState(initial?.label ?? (service?.endpoint ? t(service.label) : ''));
   const [provider, setProvider] = useState<SaveApiConnectionInput['provider'] | 'openai-chat'>(
-    initial?.backend?.kind === 'openai-chat' ? 'openai-chat' : (initial?.provider ?? 'openai-chat'),
+    initial?.backend?.kind === 'openai-chat'
+      ? 'openai-chat'
+      : (initial?.provider ?? service?.protocol ?? 'openai-chat'),
   );
-  const [endpoint, setEndpoint] = useState(initial?.endpoint ?? '');
+  const [endpoint, setEndpoint] = useState(initial?.endpoint ?? service?.endpoint ?? '');
   const [apiKey, setApiKey] = useState('');
   const [quotaGroupId, setQuotaGroupId] = useState(initial?.quotaGroupId ?? id);
   const [concurrency, setConcurrency] = useState(initial?.quota.concurrency ?? 2);
@@ -54,15 +66,7 @@ export function useApiConnectionEditorController({
     if (pending.current) return;
     if (backendUsesVault(initial?.backend) && !apiKey.trim() && !sameTarget)
       return setError(t('填写该服务的 API Key。'));
-    const address = endpoint.trim().replace(/\/+$/, '');
-    const suffix = {
-      'openai-chat': '/chat/completions',
-      openai: '/responses',
-      anthropic: '/v1/messages',
-      google: '/v1beta/models',
-    }[provider];
-    const baseUrl =
-      !initial && address.endsWith(suffix) ? address.slice(0, -suffix.length) : address;
+    const baseUrl = initial ? initial.endpoint : connectionBaseUrl(endpoint, provider);
     let defaultLabel: string;
     try {
       defaultLabel = new URL(baseUrl).hostname;
@@ -107,6 +111,8 @@ export function useApiConnectionEditorController({
   };
   return {
     initial,
+    service,
+    embeddingRole,
     connections,
     onCancel,
     id,
@@ -115,7 +121,15 @@ export function useApiConnectionEditorController({
     provider,
     setProvider,
     endpoint,
-    setEndpoint,
+    setEndpoint: (next: string) => {
+      // A manually edited address must not inherit a key typed for another service.
+      if (initial || next === endpoint) return;
+      setApiKey('');
+      if (connectionServices.some((s) => s.endpoint === endpoint && label === t(s.label)))
+        setLabel('');
+      if (LoopbackEndpointSchema.safeParse(next.trim()).success) setProvider('openai-chat');
+      setEndpoint(next);
+    },
     apiKey,
     setApiKey,
     quotaGroupId,

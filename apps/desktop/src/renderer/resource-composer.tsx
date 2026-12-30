@@ -1,6 +1,8 @@
 import { t } from './i18n.js';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ChatModelList } from './features/chat/chat-model-list.js';
+import { chatModelNames } from './features/chat/chat-model-names.js';
+import { menuOwnsKey } from './ui/menu-navigation.js';
 import {
   ultraPinKeys,
   type UltraRole,
@@ -12,9 +14,20 @@ import type {
   ResourcePreferences,
 } from '../../../../packages/contracts/src/model-resources.js';
 import { Icon, type IconName } from './icons.js';
+import { Segmented } from './ui/index.js';
 
 export function collaborationIcon(strategy: ResourcePreferences['strategy']): IconName {
   return strategy === 'ULTRA' ? 'cluster' : 'agent';
+}
+
+export function collaborationChoices() {
+  return (['SINGLE', 'ULTRA'] as const).map((value) => ({
+    value,
+    label: value === 'ULTRA' ? 'Ultra' : t('单执行者'),
+    icon: collaborationIcon(value),
+    description:
+      value === 'ULTRA' ? t('指挥者拆分任务，执行者分工处理') : t('同一模型持续推进任务'),
+  }));
 }
 
 export function collaborationSelection(
@@ -69,18 +82,9 @@ export function resourceReady(catalog: ModelResourceCatalog) {
 }
 export function chatModelLabel(
   catalog: ModelResourceCatalog,
-  model: { label: string; apiConnectionId: string },
+  model: { label: string; apiConnectionId: string; id?: string; modelEntryId?: string },
 ) {
-  const { label, apiConnectionId } = model;
-  const ambiguous = catalog.models.some(
-    (other) =>
-      other.enabled &&
-      other.capabilities.structuredText &&
-      other.apiConnectionId !== apiConnectionId &&
-      other.label === label,
-  );
-  const source = ambiguous && catalog.connections.find((api) => api.id === apiConnectionId);
-  return source ? label + ' · ' + source.label : label;
+  return chatModelNames(catalog).label(model);
 }
 export function resourceModelLabel(catalog: ModelResourceCatalog) {
   const { pool, chosen } = rootSelection(catalog);
@@ -131,6 +135,7 @@ function Overview({
       type="button"
       role="menuitem"
       className="picker-item picker-role"
+      data-role-page={page}
       aria-label={name + ' · ' + value}
       title={name + ' · ' + value}
       onClick={() => navigate(page)}
@@ -142,24 +147,15 @@ function Overview({
   );
   return (
     <>
-      <div className="picker-modes" role="group" aria-label={t('协作方式')}>
-        {(['SINGLE', 'ULTRA'] as const).map((strategy) => (
-          <button
-            key={strategy}
-            type="button"
-            role="menuitemradio"
-            aria-checked={prefs.strategy === strategy}
-            disabled={disabled}
-            onClick={() => {
-              if (prefs.strategy !== strategy)
-                void onChange(collaborationSelection(prefs.strategy, strategy));
-            }}
-          >
-            <Icon name={collaborationIcon(strategy)} size={16} />
-            {strategy === 'ULTRA' ? 'Ultra' : t('单执行者')}
-          </button>
-        ))}
-      </div>
+      <Segmented
+        menu
+        className="picker-modes"
+        label={t('协作方式')}
+        value={prefs.strategy}
+        disabled={!!disabled}
+        options={collaborationChoices()}
+        onChange={(strategy) => void onChange(collaborationSelection(prefs.strategy, strategy))}
+      />
       {ultra ? (
         (['COMMANDER', 'LARGE_EXECUTOR', 'SMALL_EXECUTOR'] as const).map((role) =>
           row(role, roleLabel(role), roleSummary(catalog, role)),
@@ -169,24 +165,22 @@ function Overview({
           {row('chat', t('聊天模型'), resourceModelLabel(catalog))}
           {(prefs.executorPool === 'SMALL_EXECUTOR' ||
             poolChoices(catalog, 'SMALL_EXECUTOR').choices.length > 0) && (
-            <div role="group" aria-label={t('执行模型池')} className="picker-modes picker-pools">
-              {(['LARGE_EXECUTOR', 'SMALL_EXECUTOR'] as const).map((executorPool) => (
-                <button
-                  type="button"
-                  role="menuitemradio"
-                  key={executorPool}
-                  aria-checked={!prefs.pinnedModelEntryId && prefs.executorPool === executorPool}
-                  disabled={disabled}
-                  onClick={() => void onChange({ executorPool, pinnedModelEntryId: null })}
-                >
-                  {roleLabel(executorPool)}
-                </button>
-              ))}
-            </div>
+            <Segmented
+              menu
+              label={t('执行模型池')}
+              className="picker-modes picker-pools"
+              disabled={!!disabled}
+              value={prefs.pinnedModelEntryId ? null : prefs.executorPool}
+              options={(['LARGE_EXECUTOR', 'SMALL_EXECUTOR'] as const).map((value) => ({
+                value,
+                label: roleLabel(value),
+              }))}
+              onChange={(executorPool) => void onChange({ executorPool, pinnedModelEntryId: null })}
+            />
           )}
         </>
       )}
-      <p className="picker-hint" role="status">
+      <p className="picker-hint" role="status" data-issue={!!issue}>
         {issue ?? t('这里的选择会保存为新会话默认设置。')}
       </p>
     </>
@@ -206,36 +200,53 @@ export function ResourceComposerOptions({
   );
   const [returnToRoles, setReturnToRoles] = useState(initialView === 'overview');
   const root = useRef<HTMLDivElement>(null);
+  const returnPage = useRef<Page | null>(null);
   const overview = page === 'overview' || (page === 'chat') === ultra;
   useLayoutEffect(() => {
     const panel = root.current;
     if (!panel) return;
+    const source =
+      overview && returnPage.current
+        ? panel.querySelector<HTMLButtonElement>('[data-role-page="' + returnPage.current + '"]')
+        : null;
     const input = panel.querySelector<HTMLInputElement>('input');
     const active = panel.querySelector<HTMLButtonElement>(
       'button[aria-checked="true"]:not(:disabled)',
     );
-    (input ?? active ?? panel.querySelector<HTMLButtonElement>('button:not(:disabled)'))?.focus({
+    (
+      source ??
+      input ??
+      active ??
+      panel.querySelector<HTMLButtonElement>('button:not(:disabled)')
+    )?.focus({
       preventScroll: true,
     });
   }, [page, overview]);
+  useLayoutEffect(() => {
+    // A native disabled button can lose focus during a preferences write.
+    // Restore only inside this still-open picker, never over another control.
+    const panel = root.current;
+    if (disabled || !panel || document.activeElement !== document.body || panel.closest('[inert]'))
+      return;
+    panel
+      .querySelector<HTMLElement>('input, button[aria-checked="true"]:enabled')
+      ?.focus({ preventScroll: true });
+  }, [disabled, ultra]);
   const navigate = (next: Page) => {
+    if (next !== 'overview') returnPage.current = next;
     setReturnToRoles(true);
     setPage(next);
   };
   return (
     <div
       className="picker-content"
+      data-level={overview ? 'roles' : 'models'}
       ref={root}
       onKeyDown={(event) => {
-        if (
-          !event.nativeEvent.isComposing &&
-          event.key === 'Escape' &&
-          !overview &&
-          returnToRoles
-        ) {
+        if (menuOwnsKey(event) && event.key === 'Escape' && !overview && returnToRoles) {
           event.preventDefault();
           event.stopPropagation();
-          setPage('overview');
+          if (!event.repeat) setPage('overview');
         }
       }}
     >
@@ -292,6 +303,7 @@ function ModelChoices({
   return (
     <>
       <ChatModelList
+        catalog={catalog}
         choices={single ? all : choices}
         other={other}
         addLabel={single ? '' : t('加入{role}并使用', { role: roleLabel(page) })}
@@ -302,7 +314,11 @@ function ModelChoices({
         onSelect={(id) => void select(id)}
         heading={
           <>
-            {single ? t('选择模型') : page === 'COMMANDER' ? t('指定指挥者') : roleLabel(page)}
+            {single
+              ? t('新会话默认模型')
+              : t('新会话 · {role}', {
+                  role: page === 'COMMANDER' ? t('指定指挥者') : roleLabel(page),
+                })}
             <button
               className="picker-back"
               type="button"

@@ -1,14 +1,11 @@
 import { t } from './i18n.js';
+import { useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from './icons.js';
 import type { SearchPaletteModel } from './search-palette-controller.js';
-import {
-  categoryOrder,
-  categoryLabel,
-  type SearchQueryContext,
-  type ResultRow,
-} from './search-palette-types.js';
+import { type SearchQueryContext, type ResultRow } from './search-palette-types.js';
 import { SearchResultRow } from './search-result-row.js';
+import { SearchCategories } from './search-categories.js';
 import { SearchMessageGroup } from './search-message-group.js';
 import { SearchMetadataGroup } from './search-metadata-group.js';
 import { searchPaletteKeyDown } from './search-palette-keyboard.js';
@@ -31,18 +28,11 @@ export function SearchPaletteView(model: SearchPaletteModel) {
         aria-label={t('搜索与命令')}
       >
         <SearchPaletteInput {...model} />
-        <div className="search-categories" role="group" aria-label={t('搜索分类')}>
-          {categoryOrder.map((value) => (
-            <button
-              type="button"
-              key={value}
-              aria-pressed={model.category === value}
-              onClick={() => model.changeCategory(value)}
-            >
-              {categoryLabel(value)}
-            </button>
-          ))}
-        </div>
+        <SearchCategories
+          category={model.category}
+          changeCategory={model.changeCategory}
+          focusQuery={() => model.input.current?.focus({ preventScroll: true })}
+        />
         {model.category === 'messages' && <SearchMessageFilters {...model} />}
         <SearchPaletteResults {...model} />
         <footer className="search-palette-footer" aria-hidden="true">
@@ -64,6 +54,9 @@ export function SearchPaletteView(model: SearchPaletteModel) {
 
 function SearchPaletteInput({
   input,
+  highlighted,
+  id,
+  category,
   query,
   search,
   totalHits,
@@ -72,7 +65,16 @@ function SearchPaletteInput({
   dismiss,
 }: Pick<
   SearchPaletteModel,
-  'input' | 'query' | 'search' | 'totalHits' | 'changeQuery' | 'clearQuery' | 'dismiss'
+  | 'input'
+  | 'highlighted'
+  | 'id'
+  | 'category'
+  | 'query'
+  | 'search'
+  | 'totalHits'
+  | 'changeQuery'
+  | 'clearQuery'
+  | 'dismiss'
 >) {
   return (
     <header className="search-palette-input-row">
@@ -81,7 +83,11 @@ function SearchPaletteInput({
         ref={input}
         type="search"
         aria-label={t('搜索 Horae：聊天、项目、资料与命令')}
-        placeholder={t('搜索 Horae')}
+        aria-controls={`${id}-results`}
+        aria-description={
+          highlighted && t('按 Enter 打开“{name}”，按 ↑↓ 选择', { name: highlighted.label })
+        }
+        placeholder={category === 'commands' ? t('查找操作') : t('搜索 Horae')}
         value={query}
         maxLength={256}
         onChange={(event) => changeQuery(event.target.value)}
@@ -153,17 +159,21 @@ function SearchMessageFilters({
 }
 
 function SearchPaletteResults(model: SearchPaletteModel) {
+  const results = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (results.current) results.current.scrollTop = 0;
+  }, [model.category, model.search]);
   const renderRow = (row: ResultRow) => (
     <SearchResultRow
       key={row.key}
       row={row}
-      selectedKey={model.selectedKey}
+      selectedKey={model.highlighted?.key ?? null}
       setSelectedKey={model.setSelectedKey}
       dismiss={model.dismiss}
     />
   );
   return (
-    <div className="search-palette-results" id={`${model.id}-results`}>
+    <div className="search-palette-results" id={`${model.id}-results`} ref={results}>
       {model.allEmpty && (
         <p className="search-group-note" role="status">
           {t('没有匹配的结果')}
@@ -174,6 +184,18 @@ function SearchPaletteResults(model: SearchPaletteModel) {
           <section className="search-result-group" aria-label={t('快捷操作')}>
             <header>
               <h2>{t('快捷操作')}</h2>
+              {model.category === 'all' && model.commandCount > model.commandRows.length && (
+                <button
+                  type="button"
+                  className="search-all-commands"
+                  onClick={() => {
+                    model.changeCategory('commands');
+                    model.input.current?.focus({ preventScroll: true });
+                  }}
+                >
+                  {t('全部操作')} <Icon name="chevron" size={13} />
+                </button>
+              )}
             </header>
             {model.commandRows.map(renderRow)}
             {model.category === 'commands' && model.commandRows.length < model.commandCount && (

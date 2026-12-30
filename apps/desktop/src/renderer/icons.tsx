@@ -3,6 +3,10 @@ import { horaeGlyphs } from './design/horae-glyphs.js';
 import { kimiGlyphs } from './design/kimi-glyphs.js';
 
 const paths = {
+  'composer-docked':
+    'M5 3.5h14a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2ZM7 14h10v3H7z',
+  'composer-centered':
+    'M5 3.5h14a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2ZM7 10.5h10v3H7z',
   save: 'M5 3.5h11L20.5 8v11a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 19V5A1.5 1.5 0 0 1 5 3.5ZM8 3.5v6h8v-6M8 20v-6.5h8V20',
   table:
     'M5 4.5h14a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2ZM3 9.5h18M3 14.5h18M9 9.5v10',

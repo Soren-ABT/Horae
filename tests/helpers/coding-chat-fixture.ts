@@ -104,10 +104,17 @@ export async function runScripted(
   goal = 'Update answer.mjs to export the value 42 and check the resulting file.',
   maxSteps = 10,
   inspect?: (work: string) => void,
+  initialText = original,
+  modules: Readonly<Record<string, string>> = {},
 ) {
   const profile = mkdtempSync(join(tmpdir(), 'horae-chat-profile-'));
   const work = mkdtempSync(join(tmpdir(), 'horae-chat-work-'));
-  writeFileSync(join(work, path), original);
+  writeFileSync(join(work, path), initialText);
+  for (const [file, content] of Object.entries(modules)) {
+    if (!/^[a-z][a-z0-9-]*\.mjs$/.test(file) || file === path)
+      throw new Error('UNEXPECTED_FIXTURE_MODULE');
+    writeFileSync(join(work, file), content, { flag: 'wx' });
+  }
   const data = join(profile, 'runtime');
   mkdirSync(data);
   const client = await KernelClient.open(data);
@@ -157,6 +164,7 @@ export async function runScripted(
     if (errors.length) throw errors[0];
     const result = (await service.handle('desktop.userTask', { taskId })) as {
       run: { reason: string };
+      messages: { role: string; kind: string; excerpt: string }[];
       toolRequests: { call: { name: string; arguments: unknown }; resultStatus: string | null }[];
     };
     inspect?.(work);

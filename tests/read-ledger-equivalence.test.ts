@@ -48,8 +48,14 @@ async function fixture() {
   };
 }
 function currentChatCapabilities(old: NonNullable<ReturnType<Engine['userGet']>>) {
-  const { configureCollaboration, ...actions } = old.allowedActions as typeof old.allowedActions & { configureCollaboration: boolean };
-  return { ...old, allowedActions: { ...actions, configureCluster: configureCollaboration, review: false }, modelAvailability: { primary: 'AVAILABLE' } };
+  const { configureCollaboration, ...actions } = old.allowedActions as typeof old.allowedActions & {
+    configureCollaboration: boolean;
+  };
+  return {
+    ...old,
+    allowedActions: { ...actions, configureCluster: configureCollaboration, review: false },
+    modelAvailability: { primary: 'AVAILABLE' },
+  };
 }
 function equivalent(f: Awaited<ReturnType<typeof fixture>>) {
   expect(f.engine.view(ACTIVE_TASK)).toEqual(f.old.view(ACTIVE_TASK));

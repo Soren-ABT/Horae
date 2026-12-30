@@ -5,6 +5,7 @@ import type { UserMessageRecord } from '../../contracts/src/user-task.js';
 import { nativeToolWireName } from '../../providers/src/native-conversation.js';
 import type { ArtifactStore, Store } from '../../storage/src/index.js';
 import { declaresNativeFunction } from './native-dialogue-control.js';
+import { intactRootRequest } from './loop-request.js';
 import { closedEditArguments, interruptedEditArguments } from './native-write-interruption.js';
 import { advertisedToolsInPrompt } from './native-tool-proposal.js';
 import { missingTextToolCall, textToolCandidate } from './text-tool-proposal.js';
@@ -55,6 +56,15 @@ function failedTool(
   facts: ModelResultFacts,
   response: () => string,
 ): ToolRecovery | undefined {
+  if (
+    (facts.answerInterrupted || facts.nativeWriteTruncated) &&
+    (facts.emptyReply ||
+      facts.nativeToolAbsent ||
+      facts.nativeToolDiscarded ||
+      facts.textWriteTruncated ||
+      (facts.answerInterrupted && facts.nativeWriteTruncated))
+  )
+    return;
   if (
     facts.emptyReply &&
     facts.terminal &&
@@ -146,6 +156,65 @@ function currentAttempt(task: Task, operationId: string, facts: ModelResultFacts
   );
 }
 
+function usableBill({ billing }: ModelResultFacts) {
+  return (
+    billing?.status === 'UNPRICED' ||
+    (billing?.status === 'KNOWN' && !billing.exceedsDeclaredTokenCeiling)
+  );
+}
+
+// A sealed prose cutoff can be followed by a native write cutoff before
+// any tool was submitted. Only the two adjacent attempts may cross that
+// boundary. No partial arguments or prior instructions are reused.
+function priorPublicCutoff(
+  store: Pick<Store, 'getRecord'>,
+  task: Task,
+  turn: UserResultContext['turn'],
+  prior: UserResultContext['turn'],
+  previous: ModelResultFacts & { taskId?: string; operationId?: string },
+  current: ModelResultFacts,
+  issued: ModelExecutionRecord,
+  artifacts?: Pick<ArtifactStore, 'read'>,
+) {
+  if (
+    prior.ordinal !== turn.ordinal - 1 ||
+    prior.taskId !== task.id ||
+    prior.inputVersion !== task.inputVersion ||
+    prior.contractVersion !== task.contractVersion ||
+    prior.reasoningAdvisory ||
+    prior.duringDialogue ||
+    prior.dialogueReportWorkUnitId ||
+    prior.legacyDialogueReportWorkUnitId ||
+    prior.collaboration?.phase === 'REVIEW' ||
+    prior.operationId === turn.operationId ||
+    previous.taskId !== task.id ||
+    previous.operationId !== prior.operationId ||
+    !artifacts ||
+    !usableBill(previous) ||
+    prior.responseArtifactHash !== previous.responseArtifactHash ||
+    !current.streamArtifactHash ||
+    previous.streamArtifactHash === current.streamArtifactHash ||
+    !current.nativeWriteTruncated ||
+    !currentAttempt(
+      task,
+      prior.operationId,
+      previous,
+      store.getRecord<Operation>('operation', prior.operationId),
+    )
+  )
+    return false;
+  const model = store.getRecord<ModelExecutionRecord>('model-execution', prior.operationId);
+  return (
+    !!model &&
+    current.billing.profileHash === issued.priceProfileHash &&
+    previous.billing.profileHash === model.priceProfileHash &&
+    intactRootRequest(artifacts, prior, model) &&
+    intactRootRequest(artifacts, turn, issued) &&
+    !!model.request.native &&
+    failedTool(model.request, previous, () => '') === 'answer'
+  );
+}
+
 /** Only the tail of the current run matters. A settled operation with a
  * proposal establishes a new checkpoint. Never replay a dispatched effect. */
 export function planToolRecovery(
@@ -158,15 +227,15 @@ export function planToolRecovery(
     facts,
     responseText,
     toolProtocolError,
+    artifacts,
   }: Pick<
     UserResultContext,
     'task' | 'turn' | 'run' | 'facts' | 'responseText' | 'toolProtocolError'
-  >,
+  > & { artifacts?: Pick<ArtifactStore, 'read'> },
 ): ToolRecovery | undefined {
   if (
     (!toolProtocolError && facts.reason !== 'truncated' && !facts.emptyReply) ||
-    !['KNOWN', 'UNPRICED'].includes(facts.billing.status) ||
-    (facts.billing.status === 'KNOWN' && facts.billing.exceedsDeclaredTokenCeiling) ||
+    !usableBill(facts) ||
     run.state !== 'ACTIVE' ||
     run.taskId !== task.id ||
     run.inputVersion !== task.inputVersion ||
@@ -226,6 +295,7 @@ export function planToolRecovery(
   }
   let total = 0;
   let consecutive = 0;
+  let switched = false;
   for (const sibling of history) {
     if (sibling.reasoning || sibling.proposalKind !== null) continue;
     const previous = store.getRecord<ModelResultFacts>('model-result', sibling.operationId);
@@ -247,8 +317,14 @@ export function planToolRecovery(
         previous.partialResponseArtifactHash === facts.partialResponseArtifactHash
       )
         return;
+    } else if (previous.answerInterrupted) {
+      if (
+        mode !== 'write' ||
+        !priorPublicCutoff(store, task, turn, sibling, previous, facts, model, artifacts)
+      )
+        return;
+      switched = true;
     } else {
-      if (previous.answerInterrupted) return;
       if (previous.reason === 'truncated') {
         if (previous.hasErrors || previous.nativeCompletionHash) return;
       } else if (
@@ -257,7 +333,7 @@ export function planToolRecovery(
       )
         return;
     }
-    if (++consecutive >= (mode === 'answer' ? 8 : 3)) return;
+    if (++consecutive >= (mode === 'answer' ? 8 : 3) || (switched && consecutive > 1)) return;
   }
   return mode;
 }
