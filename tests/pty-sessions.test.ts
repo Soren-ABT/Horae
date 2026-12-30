@@ -56,7 +56,7 @@ function waitForOutput(client: HoraeClient, ref: TerminalRef, from: number, patt
       const match = pattern.exec(stripVTControlCharacters(content));
       expect(
         match,
-        `waiting for ${pattern} after byte ${from}, received through ${after}: ${content.slice(-2000)}`,
+        `waiting for ${pattern} after byte ${from}, received through ${after}: ${JSON.stringify(content.slice(-2000))}`,
       ).not.toBeNull();
       return { after, match: match! };
     },
@@ -161,18 +161,18 @@ test.skipIf(process.platform !== 'win32')(
       await second.writeTerminal(ref, transferred, 1, input);
       await second.writeTerminal(ref, transferred, 1, input);
       const nextOutput = await waitForOutput(second, ref, firstOutput.after, /PTY_NEXT:2:99/);
-      // Wait for an active PowerShell loop, not a marker printed before the
-      // first cmdlet starts. A missed Ctrl+C leaves a visible sequence of ticks.
+      // Use built-in .NET operations so the shell need not discover or load
+      // any modules. The second tick proves the loop is already running.
       await second.writeTerminal(
         ref,
         transferred,
         2,
-        'for ($tick = 1; $tick -le 100; $tick++) { Start-Sleep -Milliseconds 250; ' +
-          "[Console]::WriteLine(('PTY_' + 'WAIT:' + $tick)) }\r",
+        'for ($tick = 1; $tick -le 100; $tick++) { ' +
+          "[Console]::WriteLine(('PTY_' + 'WAIT:' + $tick)); [Threading.Thread]::Sleep(250) }\r",
       );
       const waiting = await waitForOutput(second, ref, nextOutput.after, /PTY_WAIT:2\b/);
       await second.writeTerminal(ref, transferred, 3, '\x03');
-      // PowerShell flushes its pending input while interrupting Start-Sleep.
+      // PowerShell flushes pending input when interrupting the loop.
       // ConPTY may move the cursor instead of writing a trailing space.
       const prompt = await waitForOutput(second, ref, waiting.after, /PS [^\r\n>]+>/);
       await second.writeTerminal(
